@@ -1,0 +1,15 @@
+{
+  "name": "diakoptis",
+  "version": "0.2.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node start.mjs",
+    "build": "node build.mjs",
+    "test": "node test/home.mjs && node test/speedport.mjs && node test/tv.mjs && node test/pack.mjs"
+  }
+}

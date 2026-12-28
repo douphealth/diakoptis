@@ -1,0 +1,109 @@
+// TP-Link Deco: speaks to the router's own web interface inside the home. Nothing goes to the internet.
+import https from 'node:https';
+import http from 'node:http';
+import crypto from 'node:crypto';
+
+const b64u = hex => Buffer.from(hex.length % 2 ? '0' + hex : hex, 'hex').toString('base64url');
+const rsaKey = ([n, e]) => ({ bytes: Math.ceil(n.length / 2), key: crypto.createPublicKey({ key: { kty: 'RSA', n: b64u(n), e: b64u(e) }, format: 'jwk' }) });
+// The router's page pads with PKCS#1 v1.5 and writes hex.
+const rsa = (k, text) => {
+  const src = Buffer.from(text, 'utf8'), step = k.bytes - 11; let out = '';
+  for (let i = 0; i < src.length; i += step) out += crypto.publicEncrypt({ key: k.key, padding: crypto.constants.RSA_PKCS1_PADDING }, src.subarray(i, i + step)).toString('hex');
+  return out;
+};
+const digits = () => { let s = String(1 + crypto.randomInt(9)); while (s.length < 16) s += crypto.randomInt(10); return s; };
+const name64 = s => { try { const t = Buffer.from(String(s || ''), 'base64').toString('utf8'); return /\uFFFD/.test(t) ? String(s) : t.trim(); } catch { return String(s || ''); } };
+export const mac = s => String(s || '').replace(/[^0-9a-f]/gi, '').toUpperCase().replace(/(..)(?=.)/g, '$1:');
+const wire = m => mac(m).replace(/:/g, '-');
+
+export class RouterError extends Error { constructor(code, message, more = {}) { super(message); this.code = code; Object.assign(this, more); } }
+
+export class Deco {
+  constructor(host, { port, plain = false } = {}) { this.host = host; this.port = port || (plain ? 80 : 443); this.plain = plain; this.stok = null; this.cookie = ''; this.queue = Promise.resolve(); this.kind = 'deco'; }
+  static flow = true;
+
+  static async probe(host, opt) {
+    const d = new Deco(host, opt);
+    try { const k = await d.#open('/login?form=keys', { operation: 'read' }); return Array.isArray(k.result?.password) ? { kind: 'deco' } : null; } catch { return null; }
+  }
+
+  #raw(path, body, type) {
+    return new Promise((ok, no) => {
+      const data = Buffer.from(body), lib = this.plain ? http : https;
+      const q = lib.request({ host: this.host, port: this.port, method: 'POST', path: `/cgi-bin/luci/;stok=${this.stok || ''}${path}`, rejectUnauthorized: false, timeout: 9000,
+        headers: { 'Content-Type': type, 'Content-Length': data.length, ...(this.cookie ? { Cookie: this.cookie } : {}) } }, s => {
+        const set = s.headers['set-cookie']; if (set) this.cookie = set.map(c => c.split(';')[0]).join('; ');
+        const parts = []; s.on('data', c => parts.push(c)); s.on('end', () => {
+          const text = Buffer.concat(parts).toString('utf8');
+          if (s.statusCode === 403 || s.statusCode === 401) return no(new RouterError('session', 'signed out'));
+          if (s.statusCode !== 200) return no(new RouterError('router', 'http ' + s.statusCode));
+          try { ok(JSON.parse(text)); } catch { no(new RouterError(text.trim() ? 'router' : 'session', 'no json')); }
+        });
+      });
+      q.on('timeout', () => q.destroy(new RouterError('away', 'timeout'))); q.on('error', e => no(e instanceof RouterError ? e : new RouterError('away', e.code || e.message))); q.end(data);
+    });
+  }
+  #open(path, obj) { return this.#raw(path, JSON.stringify(obj), 'application/json'); }
+
+  async #sealed(path, obj, login) {
+    const c = crypto.createCipheriv('aes-128-cbc', this.aes.key, this.aes.iv);
+    const data = Buffer.concat([c.update(JSON.stringify(obj), 'utf8'), c.final()]).toString('base64');
+    const s = this.seq + data.length, sign = rsa(this.signKey, (login ? `k=${this.aes.key}&i=${this.aes.iv}&` : '') + `h=${this.hash}&s=${s}`);
+    // Announced as JSON, as the router's own page does. As a form the router answers "no such callback".
+    const r = await this.#raw(path, `sign=${sign}&data=${encodeURIComponent(data)}`, 'application/json');
+    if (!r.data) { if (r.error_code || r.errorcode) throw new RouterError(/timeout/i.test(r.error_code || r.errorcode) ? 'session' : 'router', String(r.error_code || r.errorcode)); throw new RouterError('session', 'empty'); }
+    const d = crypto.createDecipheriv('aes-128-cbc', this.aes.key, this.aes.iv);
+    let out; try { out = JSON.parse(Buffer.concat([d.update(Buffer.from(r.data, 'base64')), d.final()]).toString('utf8')); } catch { throw new RouterError('session', 'cannot read answer'); }
+    return out;
+  }
+
+  async login(password) {
+    this.stok = null; this.cookie = '';
+    const keys = await this.#open('/login?form=keys', { operation: 'read' }), auth = await this.#open('/login?form=auth', { operation: 'read' });
+    const pw = rsaKey(keys.result.password); this.signKey = rsaKey(auth.result.key); this.seq = Number(auth.result.seq);
+    this.aes = { key: digits(), iv: digits() }; this.hash = crypto.createHash('md5').update('admin' + password).digest('hex');
+    const r = await this.#sealed('/login?form=login', { params: { password: rsa(pw, password) }, operation: 'login' }, true);
+    if (r.error_code || r.errorcode || !r.result?.stok) {
+      const c = Number(r.error_code || r.errorcode), left = r.result?.attemptsAllowed;
+      if (c === -5002) throw new RouterError('password', 'wrong password', { left });
+      if (c === -5001) throw new RouterError('busy', 'someone else is signed in');
+      if (c === -5003 || c === -5007) throw new RouterError('locked', 'too many tries');
+      throw new RouterError('router', 'login ' + (r.error_code || r.errorcode) + (r.msg ? ' ' + r.msg : ''));
+    }
+    this.stok = r.result.stok; this.password = password; return true;
+  }
+
+  // One question at a time; signs in again once if the router forgot us (it keeps a single sign-in).
+  ask(path, obj) {
+    const run = async () => {
+      if (!this.stok) { if (!this.password) throw new RouterError('password', 'not signed in'); await this.login(this.password); }
+      try { return await this.#sealed(path, obj); }
+      catch (e) { if (e.code !== 'session') throw e; await this.login(this.password); return this.#sealed(path, obj); }
+    };
+    const p = this.queue.then(run, run); this.queue = p.catch(() => {}); return p;
+  }
+  async #ok(path, obj) { const r = await this.ask(path, obj); if (r.error_code) throw new RouterError('router', String(r.error_code)); return r.result; }
+
+  async clients() {
+    const r = await this.#ok('/admin/client?form=client_list', { operation: 'read', params: { device_mac: 'default' } });
+    return (Array.isArray(r?.client_list) ? r.client_list : []).map(c => ({ mac: mac(c.mac), ip: c.ip && c.ip !== 'UNKNOWN' ? c.ip : '', name: name64(c.name), type: c.client_type || '', online: c.online !== false,
+      down: Number(c.down_speed) || 0, up: Number(c.up_speed) || 0, wired: c.wire_type === 'wired' || /wired/i.test([].concat(c.connection_type || '').join()), band: [].concat(c.connection_type || '').join(',') }));
+  }
+  async blocked() {
+    const r = await this.#ok('/admin/client?form=black_list', { operation: 'list' }), l = r?.client_list;
+    if (!Array.isArray(l)) { if (l && typeof l === 'object' && !Object.keys(l).length) return []; throw new RouterError('unsupported', 'no block list'); }
+    return l.map(c => ({ mac: mac(c.mac), name: name64(c.name), type: c.client_type || '' }));
+  }
+  // Changes one or more devices, then reads the list again: only what the router confirms counts as done.
+  async setBlocked(list, on) {
+    const now = new Set((await this.blocked()).map(b => b.mac)), todo = list.filter(d => now.has(mac(d.mac)) !== on);
+    if (todo.length) await this.#ok('/admin/client?form=black_list', { operation: on ? 'block' : 'unblock', params: { client_list: on
+      ? todo.map(d => ({ mac: wire(d.mac), name: Buffer.from(d.name || 'device', 'utf8').toString('base64'), client_type: d.type || 'other' })) : todo.map(d => wire(d.mac)) } });
+    const after = new Set((await this.blocked()).map(b => b.mac));
+    return { blocked: after, missed: list.filter(d => after.has(mac(d.mac)) !== on).map(d => mac(d.mac)) };
+  }
+  async nodes() {
+    const r = await this.#ok('/admin/device?form=device_list', { operation: 'read' });
+    return (r?.device_list || []).map(n => ({ mac: mac(n.mac), ip: n.device_ip || '', name: n.custom_nickname ? name64(n.custom_nickname) : (n.nickname || '').replace(/_/g, ' '), model: n.device_model || '', main: n.role === 'master', online: n.group_status === 'connected' || n.inet_status === 'online' }));
+  }
+}

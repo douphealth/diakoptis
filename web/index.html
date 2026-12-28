@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="el" class="night">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Διακόπτης</title>
+<meta name="description" content="Όλες οι συσκευές του σπιτιού σε ένα τηλεχειριστήριο.">
+<meta name="theme-color" content="#14243a">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="manifest" href="app.webmanifest">
+<link rel="preload" href="fonts/commissioner-greek.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <section class="stage" aria-label="Το σπίτι">
+    <header class="bar">
+      <strong class="mark"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M20 3 37 17v18a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V17z" fill="#c2613f"/><rect x="13" y="15" width="14" height="19" rx="7" fill="#fff4d8"/><circle cx="20" cy="22" r="5" fill="#2b1d14"/></svg><span id="mark"></span></strong>
+      <span class="grow"></span>
+      <button class="chip" id="phoneBtn" type="button"></button>
+      <button class="chip" id="langBtn" type="button"></button>
+    </header>
+    <div class="house" id="house"></div>
+    <div class="tip" id="tip" hidden></div>
+  </section>
+  <main class="panel" id="panel">
+    <div id="notice"></div>
+    <section class="head"><h1 id="headline"></h1><p id="sub"></p></section>
+    <section class="master" id="master"></section>
+    <section class="groups" id="groups"></section>
+    <section id="who"></section>
+    <div class="tabs" id="tabs" role="group"></div>
+    <div id="list"></div>
+    <footer id="foot"></footer>
+  </main>
+</div>
+<nav class="dock" id="dock" aria-label="Remote" hidden></nav>
+<dialog id="sheet"></dialog>
+<div class="toast" id="toast" role="status" hidden></div>
+<noscript>Χρειάζεται JavaScript.</noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>

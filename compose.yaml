@@ -1,0 +1,10 @@
+services:
+  diakoptis:
+    build: .
+    network_mode: host   # it has to see the home network itself; works on Linux, not in Docker Desktop
+    env_file: .env
+    volumes:
+      - data:/data
+    restart: unless-stopped
+volumes:
+  data:
