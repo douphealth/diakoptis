@@ -2,6 +2,8 @@
 
 Όλες οι συσκευές του σπιτιού σε ένα τηλεχειριστήριο: ποιος είναι στο Wi-Fi, κόψε ή άνοιξε το ίντερνετ σε όποια συσκευή θέλεις.
 
+**Ζωντανά:** https://diakoptis.pages.dev/
+
 ![Η σελίδα](site/share.jpg)
 
 Έχει δύο κομμάτια, γιατί μια σελίδα στο ίντερνετ δεν μπορεί να μιλήσει στο router ενός σπιτιού:
@@ -11,13 +13,19 @@
 | **Η σελίδα** (`site/`) | Στο ίντερνετ, π.χ. Cloudflare Pages | Ένα ζωντανό σπίτι για δοκιμή, και το αρχείο για κατέβασμα |
 | **Το πρόγραμμα** (`src/`, `web/`) | Σε έναν υπολογιστή στο σπίτι | Ο αληθινός έλεγχος, μέσα από το κεντρικό router |
 
-## Ανέβασε τη σελίδα (Cloudflare Pages)
+## Ανέβασε μια αλλαγή στη σελίδα
 
-1. Στο Cloudflare: **Workers & Pages → Create → Pages → Connect to Git** και διάλεξε αυτό το αποθετήριο.
-2. Build command: `node build.mjs`. Build output directory: `dist`.
-3. Environment variable: `SITE_URL` = η διεύθυνση της σελίδας, π.χ. `https://diakoptis.pages.dev`. Χωρίς αυτήν η σελίδα δουλεύει, αλλά μένει κρυφή από τη Google.
+Η σελίδα είναι το έργο `diakoptis` στο Cloudflare Pages. Μια αλλαγή στο GitHub δεν ανεβαίνει μόνη της. Σε PowerShell, μέσα στον φάκελο:
 
-Από τερματικό: `node build.mjs` και μετά `npx wrangler pages deploy`. Δεν χρειάζεται `npm install`.
+```powershell
+$env:SITE_URL = 'https://diakoptis.pages.dev'
+node build.mjs
+npx wrangler pages deploy
+```
+
+Δεν χρειάζεται `npm install`. Χωρίς το `SITE_URL` η σελίδα δουλεύει, αλλά μένει κρυφή από τη Google.
+
+**Σε άλλο λογαριασμό, με αυτόματη ενημέρωση από το GitHub:** Workers & Pages → Create → Pages → Connect to Git, Build command `node build.mjs`, Build output directory `dist`, και `SITE_URL` με τη δική του διεύθυνση.
 
 Όποιος έχει τη διεύθυνση μπορεί να κατεβάσει το πρόγραμμα δωρεάν.
 
