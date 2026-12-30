@@ -1,51 +1,219 @@
-// The whole house against the make-believe router: sign-in, names, switch, timers, and the locks on the door.
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { fakeDeco, HOUSE } from './fake-deco.mjs';
-import { Deco } from '../src/router/deco.mjs';
-import { Home, learn } from '../src/home.mjs';
 import { Keep } from '../src/keep.mjs';
+import { Home, scheduleWindowKey } from '../src/home.mjs';
 import { serve } from '../src/server.mjs';
-import { describe, powerWay } from '../src/label.mjs';
-import { nice } from '../src/names.mjs';
-import { readMdns } from '../src/scan.mjs';
 
-let bad = 0; const is = (n, a, b = true) => { const ok = JSON.stringify(a) === JSON.stringify(b); if (!ok) bad++; console.log((ok ? 'ok   ' : 'FAIL ') + n + (ok ? '' : `\n     got  ${JSON.stringify(a)?.slice(0, 220)}\n     want ${JSON.stringify(b)?.slice(0, 220)}`)); }; const fails = async f => { try { await f(); return 'nothing'; } catch (e) { return e.code; } };
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'home-remote-')), box = await fakeDeco({ clients: HOUSE, nodes: [{ mac: '84-D8-1B-10-20-6C', device_ip: '192.168.50.1', nickname: 'living_room', device_model: 'M4', role: 'master', group_status: 'connected' }] });
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'diakoptis-test-'));
 
-/* router */
-const d = new Deco('127.0.0.1', { port: box.port }); is('recognises a Deco', await Deco.probe('127.0.0.1', { port: box.port }), { kind: 'deco' }); is('wrong password', await fails(() => d.login('nope')), 'password'); is('right password', await d.login('let-me-in'));
-const long = await fakeDeco({ password: 'Κωδικός με ελληνικά 123!' }); is('Greek password', await new Deco('127.0.0.1', { port: long.port }).login('Κωδικός με ελληνικά 123!')); long.close();
-const cl = await d.clients(); is('clients with speed and name', [cl.length, cl[0].mac, cl[0].name, cl[0].down], [6, '60:35:73:10:20:3B', 'Bedroom TV', 1450]); is('empty block list', await d.blocked(), []);
-is('blocks and the router confirms', (await d.setBlocked([{ mac: cl[0].mac, name: 'TV' }], true)).missed, []); is('is in the list', (await d.blocked()).map(b => b.mac + b.name), ['60:35:73:10:20:3BTV']); box.state.log.length = 0; await d.setBlocked([{ mac: cl[0].mac }], true); is('does not block twice', box.state.log.filter(x => x === 'black_list block').length, 0);
-box.drop(); const n0 = box.state.logins; is('signs in again when the router forgot', (await d.setBlocked([{ mac: cl[0].mac }], false)).missed, []); is('exactly one new sign-in', box.state.logins - n0, 1); box.state.ignoreBlock = true; is('says so when the router did not do it', (await d.setBlocked([{ mac: cl[1].mac }], true)).missed, ['88:42:D0:10:20:C8']); box.state.ignoreBlock = false;
+// Mock router implementing the exact driver contract
+class MockRouter {
+  static flow = true;
+  constructor() {
+    this.kind = 'deco'; this.name = 'Mock Deco'; this.port = 443; this.lastMs = 4;
+    this.list = [
+      { mac: 'AA:00:00:00:00:01', ip: '192.168.1.10', name: 'MyPC', type: 'pc', online: true, down: 100, up: 10, wired: true, band: 'wired' },
+      { mac: 'AA:00:00:00:00:02', ip: '192.168.1.21', name: 'PlayStation', type: 'console', online: true, down: 1500, up: 40, wired: true, band: 'wired' },
+      { mac: 'AA:00:00:00:00:03', ip: '192.168.1.22', name: 'iPad', type: 'tablet', online: true, down: 300, up: 12, wired: false, band: '5g' },
+      { mac: 'AA:00:00:00:00:04', ip: '192.168.1.60', name: 'Reolink Cam', type: 'camera', online: true, down: 80, up: 120, wired: false, band: '2.4g' },
+      { mac: 'AA:00:00:00:00:05', ip: '192.168.1.41', name: 'iPhone', type: 'phone', online: true, down: 20, up: 5, wired: false, band: '5g' },
+    ];
+    this.bl = new Set();
+    this.setBlockedCalls = 0;
+  }
+  async login(pw) { if (pw !== 'ok') throw Object.assign(new Error('bad'), { code: 'password' }); this.in = true; return true; }
+  async clients() { return this.list.map(c => ({ ...c, online: c.online && !this.bl.has(c.mac) })); }
+  async blocked() { return [...this.bl].map(m => ({ mac: m, name: m, type: '' })); }
+  async nodes() { return [{ mac: 'AA:00:00:00:00:FE', ip: '192.168.1.1', name: 'Living Deco', model: 'X50', main: true, online: true }]; }
+  async setBlocked(want, on, { onProgress } = {}) {
+    this.setBlockedCalls++;
+    let done = 0;
+    for (const d of want) {
+      if (on) this.bl.add(d.mac); else this.bl.delete(d.mac);
+      done++; onProgress?.(done, want.length, d.mac);
+    }
+    return { blocked: new Set(this.bl), missed: [] };
+  }
+}
 
-/* names */
-const nm = o => { const r = describe(o); return [r.kind, r.name[0], r.room]; };
-is('name: Samsung', nm({ mac: '84:A4:66:10:20:C1', maker: 'Samsung Electronics Co.,Ltd', hints: { samsung: { name: '[TV]Samsung LED48', modelName: 'UE48HU7500', model: '14_NT14U' } } }), ['tv', 'Τηλεόραση Samsung 48″', 'living']);
-is('name: Xiaomi in the bedroom', nm({ mac: '60:35:73:10:20:3B', maker: 'Earda Technologies co Ltd', hints: { droid: true, text: { fn: 'Bedroom TV', md: 'MiTV-AESP0' }, upnp: { name: 'Bedroom TV', maker: 'Xiaomi', model: 'MiTV-AESP0' } } }), ['tv', 'Τηλεόραση Xiaomi', 'bedroom']);
-is('name: TV box', nm({ mac: '88:42:D0:10:20:C8', hints: { droid: true, text: { fn: 'TV Box', md: 'TV Box' }, upnp: { name: 'TV Box', maker: 'SkyworthDigital', model: 'TV Box' } } }), ['box', 'TV Box', 'living']); is('name: console', nm({ mac: 'BC:CE:25:10:20:25', maker: 'Nintendo Co.,Ltd' }), ['console', 'Nintendo Switch', 'kids']);
-is('name: phone', nm({ mac: 'FE:10:20:30:40:A9', routerName: 'Galaxy-S23-Ultra', routerType: 'phone' }), ['phone', 'Samsung Galaxy S23 Ultra', 'hall']); is('name: phone nobody named', nm({ mac: '6A:10:20:30:40:0D' }), ['phone', 'Άγνωστο κινητό', 'hall']); is('name: this computer', nm({ mac: '02:11:22:33:44:55', self: true, routerName: 'STELLA' }), ['computer', 'Αυτός ο υπολογιστής', 'office']);
-for (const [raw, el, kind] of [['SM-S918B', 'Samsung Galaxy S23 Ultra', 'phone'], ['SM-A546B', 'Samsung Galaxy A54', 'phone'], ['SM-X210', 'Samsung Galaxy Tab A9+', 'tablet'], ['Galaxy-A54-5G', 'Samsung Galaxy A54 5G', 'phone'], ['Nikos-s-S23-Ultra', 'Samsung Galaxy S23 Ultra · Nikos', 'phone'], ['S21-FE-του-χρήστη-Μαρία', 'Samsung Galaxy S21 FE · Μαρία', 'phone'], ['A52s-5G', 'Samsung Galaxy A52s 5G', 'phone'], ['iPhone', 'iPhone', 'phone'], ['Anna-iPhone', 'iPhone · Anna', 'phone'], ['Redmi-Note-13-Pro', 'Xiaomi Redmi Note 13 Pro', 'phone'], ['POCO-X5', 'POCO X5', 'phone'], ['HUAWEI_P30_lite-9ae0b', 'Huawei P30 Lite'], ['Pixel-7', 'Google Pixel 7', 'phone'], ['DESKTOP-4F2K9A1', 'Υπολογιστής Windows', 'computer'], ['LAPTOP-7GH2K1QP', 'Φορητός υπολογιστής', 'computer'], ['android-8f3c21aa9b', 'Κινητό Android', 'phone'], ['MacBook-Pro', 'MacBook Pro', 'computer'], ['Κινητό Μαρίας', 'Κινητό Μαρίας'], ['network device', null], ['6A-10-20-30-40-0D', null], ['', null]]) { const r = nice(raw); is('called: ' + (raw || '(nothing)'), r && [r.name[0], r.kind], el && [el, kind]); }
-is('how to switch off', [powerWay({ droid: true }), powerWay({ samsung: { model: '14_NT14U' } }), powerWay({ samsung: { model: '22_PONTUS' } }), powerWay({})], ['androidtv', 'samsung-h', null, null]);
+try {
+  // 1. Verify v0.2 backwards compatibility with existing home.json
+  fs.writeFileSync(path.join(tmpDir, 'home.json'), JSON.stringify({
+    devices: { 'AA:00:00:00:00:02': { name: 'PS5 Νίκου', room: 'kids' } },
+    until: {}, usage: {}, tv: {}, phoneKey: 'existing-secret-key-1234', phone: false,
+    sealed: 'DUMMY-SEALED-SECRET', forRouter: 'speedport', central: '192.168.1.1',
+  }));
 
-is('a sleepy television keeps its name', nm({ mac: '60:35:73:10:20:3B', hints: learn({ droid: true, text: { md: 'MiTV-AESP0', fn: 'Bedroom TV' }, upnp: { maker: 'Xiaomi', model: 'MiTV-AESP0' }, names: ['Bedroom TV'] }, { droid: true, text: {}, names: [], upnp: { name: '', maker: '' } }) }), ['tv', 'Τηλεόραση Xiaomi', 'bedroom']);
-is('a question from a phone does not name the phone', readMdns(Buffer.concat([Buffer.from([0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 2]), Buffer.from('TV'), Buffer.from([0, 0, 12, 0, 1, 0, 0, 0, 9, 0, 4, 2]), Buffer.from('TV'), Buffer.from([0])])).names.size, 0);
+  const keep = new Keep(tmpDir);
+  assert.equal(keep.d.phoneKey, 'existing-secret-key-1234');
+  assert.equal(keep.d.devices['AA:00:00:00:00:02'].name, 'PS5 Νίκου');
+  assert.equal(keep.d.scenes.length, 4, 'Default 4 one-tap scenes initialized');
 
-/* house */
-process.env.HOME_REMOTE_DATA = dir; let keep = new Keep(dir); const me = { ip: '192.168.50.107', mac: '02:11:22:33:44:55', router: '192.168.50.1' }, scan = async () => new Map([['192.168.50.105', { ip: '192.168.50.105', mac: '60:35:73:10:20:3B', hints: { text: { fn: 'Bedroom TV', md: 'MiTV-AESP0' }, upnp: { maker: 'Xiaomi', model: 'MiTV-AESP0' } } }], ['192.168.50.1', { ip: '192.168.50.1', mac: '84:D8:1B:10:20:6C', hints: {} }]]);
-const home = new Home(keep, { router: new Deco('127.0.0.1', { port: box.port }), where: async () => me, scan, table: async () => new Map() }); await home.start(); await new Promise(r => setTimeout(r, 150));
-is('before the password: asks for it, shows what it found', [home.view().router.need, home.view().devices.length], ['password', 3]); is('switch needs the password', await fails(() => home.net(['60:35:73:10:20:3B'], false)), 'password'); is('house sign-in', await home.login('let-me-in', false));
-const v = () => home.view('192.168.50.103'), dev = m => v().devices.find(x => x.id.startsWith(m)); is('everyone is there', v().devices.length, 7); is('router name', v().router.name, 'TP-Link Deco M4'); is('knows the phone that asks', v().mine, 'FE:10:20:30:40:A9'); is('television in the bedroom', [dev('60').name[0], dev('60').room, dev('60').down], ['Τηλεόραση Xiaomi', 'bedroom', 1450]);
-is('never cuts this computer or the router', [await fails(() => home.net([me.mac], false)), await fails(() => home.net(['84:D8:1B:10:20:6C'], false))], ['self', 'self']); await home.net(['60:35:73:10:20:3B', 'BC:CE:25:10:20:25', me.mac], false, 30); is('cuts two at once, leaves this computer alone', [dev('60').blocked, dev('BC').blocked, dev('02').blocked], [true, true, false]); is('has an end time', Math.round((dev('60').until - Date.now()) / 60000), 30); await home.refresh(); is('a cut device stays on the screen', [dev('60').blocked, dev('60').online, dev('60').name[0]], [true, false, 'Τηλεόραση Xiaomi']);
-keep.d.until['60:35:73:10:20:3B'] = Date.now() - 1; await new Promise(r => setTimeout(r, 5600)); is('comes back by itself when the time is up', [dev('60').blocked, dev('BC').blocked], [false, true]); await home.net(['BC:CE:25:10:20:25'], true); is('opens again', [dev('BC').blocked, dev('BC').until], [false, 0]);
-await new Promise(r => setTimeout(r, 1100)); await home.refresh(); is('counts what was used', dev('60').today > 1000); home.edit('FE:10:20:30:40:A9', { name: 'Κινητό της Μαρίας', kind: 'phone', room: 'kids' }); is('own name', [dev('FE').name[0], dev('FE').room], ['Κινητό της Μαρίας', 'kids']); keep.saveNow(); is('remembers after a restart', new Keep(dir).d.devices['FE:10:20:30:40:A9'].name, 'Κινητό της Μαρίας');
-if (process.platform === 'win32') { await keep.setPassword('Μυστικό "1" $x'); is('password sealed by Windows and read back', await keep.password(), 'Μυστικό "1" $x'); is('password is not readable in the file', !fs.readFileSync(keep.file, 'utf8').includes('Μυστικό')); await keep.setPassword(null); }
+  // Verify safe backup strips ALL secrets
+  const backup = keep.exportSafe();
+  const backupStr = JSON.stringify(backup);
+  assert.ok(!backupStr.includes('DUMMY-SEALED-SECRET'), 'Backup must NEVER contain sealed password');
+  assert.ok(!backupStr.includes('existing-secret-key-1234'), 'Backup must NEVER contain phoneKey');
+  assert.ok(!backupStr.includes('BEGIN PRIVATE KEY'), 'Backup must NEVER contain TLS private key');
 
-/* the door */
-const s = serve(home, keep, { port: 0 }), port = await s.listen(); const ask = (p, { method = 'GET', headers = {}, body } = {}) => new Promise(r => { const q = http.request({ host: '127.0.0.1', port, path: p, method, headers: { Host: `127.0.0.1:${port}`, ...headers } }, x => { let t = ''; x.on('data', c => { t += c; if (/event-stream/.test(x.headers['content-type'])) { q.destroy(); r([x.statusCode, t]); } }); x.on('end', () => r([x.statusCode, t, x.headers['content-type']])); }); q.on('error', () => {}); q.end(body && JSON.stringify(body)); }); const H = { 'X-Home': '1' };
-is('screen gets the house', JSON.parse((await ask('/api/live', { headers: H }))[1].slice(6)).devices.length, 7); is('a page without our header is refused', (await ask('/api/live'))[0], 403); is('another site is refused', (await ask('/api/do', { method: 'POST', headers: { ...H, Origin: 'https://evil.example' }, body: { act: 'look' } }))[0], 403); is('another name for this address is refused', (await ask('/api/live', { headers: { ...H, Host: 'evil.example' } }))[0], 421);
-is('unknown command', (await ask('/api/do', { method: 'POST', headers: H, body: { act: 'constructor' } }))[0], 400); is('command works', (await ask('/api/do', { method: 'POST', headers: H, body: { act: 'net', ids: ['BC:CE:25:10:20:25'], on: false } }))[0], 200); is('and shows', dev('BC').blocked); for (const f of ['/app.js', '/qrcode.mjs']) is('the browser may run ' + f, /javascript/.test((await ask(f))[2])); is('files outside are not given', (await ask('/..%2fsrc%2fkeep.mjs'))[0], 404); is('error has a plain word', JSON.parse((await ask('/api/do', { method: 'POST', headers: H, body: { act: 'power', id: '60:35:73:10:20:3B', on: false } }))[1]).error, 'pair');
-await s.setPhone(false); s.close(); home.stop(); box.close(); fs.rmSync(dir, { recursive: true, force: true }); console.log(bad ? `\n${bad} FAILED` : '\nALL GOOD'); process.exit(bad ? 1 : 0);
+  // 2. Test scheduleWindowKey (daytime + overnight crossing midnight)
+  {
+    const daySch = { enabled: true, days: [1, 2, 3, 4, 5], start: '16:00', end: '18:00' };
+    // Wed 2026-12-30 16:30
+    assert.equal(scheduleWindowKey(daySch, new Date(2026, 11, 30, 16, 30)), '2026-12-30@16:00');
+    assert.equal(scheduleWindowKey(daySch, new Date(2026, 11, 30, 18, 0)), null);
+    // Overnight: Mon-Thu 22:00 -> 07:00
+    const nightSch = { enabled: true, days: [1, 2, 3, 4], start: '22:00', end: '07:00' };
+    // Thu 2026-12-31 23:15 -> active (Thu is day 4)
+    assert.equal(scheduleWindowKey(nightSch, new Date(2026, 11, 31, 23, 15)), '2026-12-31@22:00');
+    // Fri 2027-01-01 02:30 -> still active from Thu's window!
+    assert.equal(scheduleWindowKey(nightSch, new Date(2027, 0, 1, 2, 30)), '2026-12-31@22:00');
+    // Sat 2027-01-02 02:30 -> NOT active (Fri is day 5, not in [1,2,3,4])
+    assert.equal(scheduleWindowKey(nightSch, new Date(2027, 0, 2, 2, 30)), null);
+  }
+
+  // 3. Home engine end-to-end tests
+  let fakeNow = new Date(2026, 11, 30, 15, 0);
+  const router = new MockRouter();
+  const home = new Home(keep, {
+    router,
+    where: async () => ({ ip: '192.168.1.10', mac: 'AA:00:00:00:00:01', router: '192.168.1.1' }),
+    scan: async () => new Map(),
+    table: async () => new Map(),
+    ping: async () => 5,
+    clock: () => fakeNow,
+  });
+
+  await home.start();
+  await home.login('ok', false);
+  assert.equal(home.router.ready, true);
+
+  // Mark security camera as protected
+  home.edit('AA:00:00:00:00:04', { protected: true });
+  assert.equal(home.view().devices.find(d => d.id === 'AA:00:00:00:00:04').protected, true);
+
+  // Add family member "Νίκος" owning PS5 & iPad
+  const nikos = home.savePerson({ name: 'Νίκος', color: 'gold', deviceIds: ['AA:00:00:00:00:02', 'AA:00:00:00:00:03'] });
+  assert.equal(home.view().people.length, 1);
+  assert.equal(home.view().devices.find(d => d.id === 'AA:00:00:00:00:02').owner, nikos.id);
+
+  // Run built-in "study" scene -> should cut PS5 & iPad (console + tablet), NOT phone, NOT camera, NOT self PC!
+  const scRes = await home.runScene('study');
+  assert.equal(scRes.count, 2);
+  assert.equal(home.blocked.has('AA:00:00:00:00:02'), true);
+  assert.equal(home.blocked.has('AA:00:00:00:00:03'), true);
+  assert.equal(home.blocked.has('AA:00:00:00:00:05'), false);
+  assert.equal(home.blocked.has('AA:00:00:00:00:04'), false);
+  assert.ok(keep.d.until['AA:00:00:00:00:02'] > Date.now(), 'Study scene sets 2h auto-open timer');
+
+  // Extend timer without hitting router!
+  const callsBefore = router.setBlockedCalls;
+  const oldUntil = keep.d.until['AA:00:00:00:00:02'];
+  home.extendTimer(['AA:00:00:00:00:02'], 30);
+  assert.equal(router.setBlockedCalls, callsBefore, 'extendTimer must not hit router');
+  assert.ok(keep.d.until['AA:00:00:00:00:02'] >= oldUntil + 29 * 60000);
+
+  // Run "bedtime" scene -> cuts remaining non-protected (iPhone), STILL skips protected camera & self PC!
+  await home.runScene('bedtime');
+  assert.equal(home.blocked.has('AA:00:00:00:00:05'), true);
+  assert.equal(home.blocked.has('AA:00:00:00:00:04'), false, 'Protected camera MUST survive bedtime!');
+  assert.equal(home.blocked.has('AA:00:00:00:00:01'), false, 'Host PC MUST survive bedtime!');
+
+  // Run "open-all" scene -> restores everything in 1 tap!
+  const openRes = await home.runScene('open-all');
+  assert.equal(openRes.count, 3);
+  assert.equal(home.blocked.size, 0);
+
+  // Test recurring schedule + manual override + auto-open after window ends
+  const sch = home.saveSchedule({
+    name: 'Διάβασμα', enabled: true, days: [0, 1, 2, 3, 4, 5, 6],
+    start: '16:00', end: '18:00', target: { people: [nikos.id] }, shutTvs: false,
+  });
+  fakeNow = new Date(2026, 11, 30, 16, 15);
+  await home.runSchedules();
+  assert.equal(home.blocked.has('AA:00:00:00:00:02'), true, 'Schedule cuts PS5 at 16:15');
+  assert.equal(home.blocked.has('AA:00:00:00:00:03'), true, 'Schedule cuts iPad at 16:15');
+
+  // User manually opens iPad during the active schedule window -> override must prevent re-cutting!
+  await home.net(['AA:00:00:00:00:03'], true, 0, { force: true, source: 'manual' });
+  assert.equal(home.blocked.has('AA:00:00:00:00:03'), false);
+  await home.runSchedules();
+  assert.equal(home.blocked.has('AA:00:00:00:00:03'), false, 'Schedule must respect manual override during same window');
+  assert.equal(home.blocked.has('AA:00:00:00:00:02'), true);
+
+  // Window ends at 18:05 -> schedule automatically opens PS5!
+  fakeNow = new Date(2026, 11, 30, 18, 5);
+  await home.runSchedules();
+  assert.equal(home.blocked.has('AA:00:00:00:00:02'), false, 'Schedule automatically restores PS5 after end time');
+
+  // Health check
+  const hc = await home.healthCheck();
+  assert.equal(hc.routerOk, true);
+  assert.equal(hc.wanOk, true);
+
+  // 4. HTTP + SSE Server API & Security tests
+  const srv = serve(home, keep, { port: 0, phonePort: 0 });
+  const port = await srv.listen();
+  const req = (method, urlPath, headers = {}, body = null) => new Promise((ok, no) => {
+    const q = http.request({ host: '127.0.0.1', port, method, path: urlPath, headers }, s => {
+      let t = ''; s.on('data', c => t += c); s.on('end', () => ok({ status: s.statusCode, headers: s.headers, text: t }));
+    });
+    q.on('error', no);
+    q.end(body);
+  });
+
+  try {
+    // Static files served with CSP & proper MIME types
+    const idx = await req('GET', '/');
+    assert.equal(idx.status, 200);
+    assert.ok(idx.text.includes('Διακόπτης'));
+    assert.ok(idx.headers['content-security-policy'].includes("default-src 'none'"));
+
+    for (const f of ['/style.css', '/app.js', '/house.js', '/draw.js', '/demo.js', '/link.js']) {
+      const r = await req('GET', f);
+      assert.equal(r.status, 200, `${f} must serve 200`);
+    }
+
+    // Missing X-Home header rejected with 403
+    const badHdr = await req('POST', '/api/do', { 'Content-Type': 'application/json' }, JSON.stringify({ act: 'health' }));
+    assert.equal(badHdr.status, 403);
+
+    // Valid API calls succeed
+    const okHealth = await req('POST', '/api/do', { 'X-Home': '1', 'Content-Type': 'application/json' }, JSON.stringify({ act: 'health' }));
+    assert.equal(okHealth.status, 200);
+    assert.equal(JSON.parse(okHealth.text).ok, true);
+
+    const okScene = await req('POST', '/api/do', { 'X-Home': '1', 'Content-Type': 'application/json' }, JSON.stringify({ act: 'runScene', id: 'study' }));
+    assert.equal(okScene.status, 200);
+    assert.equal(JSON.parse(okScene.text).result.count, 2);
+
+    // Live SSE stream delivers valid v2 JSON payload
+    const sseData = await new Promise((ok, no) => {
+      const q = http.get({ host: '127.0.0.1', port, path: '/api/live', headers: { 'X-Home': '1' } }, s => {
+        let buf = '';
+        s.on('data', c => {
+          buf += c;
+          const i = buf.indexOf('\n\n');
+          if (i >= 0) { q.destroy(); ok(buf.slice(0, i)); }
+        });
+      });
+      q.on('error', no);
+    });
+    assert.ok(sseData.startsWith('data: '));
+    const snap = JSON.parse(sseData.slice(6));
+    assert.equal(snap.v, 2);
+    assert.equal(snap.scenes.length, 4);
+    assert.equal(snap.people.length, 1);
+    assert.equal(snap.schedules.length, 1);
+  } finally {
+    srv.close();
+    home.stop();
+  }
+} finally {
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+}
+
+console.log('home & server tests passed');

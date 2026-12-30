@@ -8,16 +8,107 @@ import { makeCert } from './tv/cert.mjs';
 
 const ps = (script, input) => new Promise((ok, no) => { const c = execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 20000 }, (e, o) => e ? no(e) : ok(String(o).trim())); c.stdin.end(input); });
 
+export const DEFAULT_SCENES = () => ([
+  { id: 'open-all', builtin: true, name: ['Όλα ανοιχτά', 'All online'], desc: ['Ανοίγει ξανά όλες τις συσκευές', 'Restore internet to all devices'], icon: 'sun', color: 'sea', mode: 'open', target: { all: true }, minutes: 0, shutTvs: false },
+  { id: 'study', builtin: true, name: ['Διάβασμα', 'Study time'], desc: ['Κόβει TV, παιχνίδια & τάμπλετ για 2 ώρες', 'Pause TVs, games & tablets for 2h'], icon: 'book', color: 'gold', mode: 'cut', target: { kinds: ['tv', 'box', 'console', 'tablet'] }, minutes: 120, shutTvs: true },
+  { id: 'dinner', builtin: true, name: ['Τραπέζι', 'Dinner'], desc: ['Κόβει κινητά, TV & παιχνίδια για 1 ώρα', 'Pause phones, TVs & games for 1h'], icon: 'utensils', color: 'brick', mode: 'cut', target: { kinds: ['phone', 'tablet', 'tv', 'box', 'console'] }, minutes: 60, shutTvs: true },
+  { id: 'bedtime', builtin: true, name: ['Καληνύχτα', 'Goodnight'], desc: ['Κλείνει όλα εκτός προστατευμένων ως 07:00', 'Quiet house until 07:00 (keeps protected)'], icon: 'moon', color: 'indigo', mode: 'cut', target: { all: true }, untilHour: 7, minutes: 0, shutTvs: true },
+]);
+
 export class Keep {
   constructor(dir = process.env.HOME_REMOTE_DATA || path.join(os.homedir(), '.home-remote')) {
     this.dir = dir; this.file = path.join(dir, 'home.json'); fs.mkdirSync(dir, { recursive: true });
     let d = null; for (const f of [this.file, this.file + '.old']) { try { d = JSON.parse(fs.readFileSync(f, 'utf8')); break; } catch {} }
-    this.d = Object.assign({ devices: {}, until: {}, usage: {}, tv: {}, phoneKey: crypto.randomBytes(16).toString('base64url'), phone: false }, d || {});
+    this.d = Object.assign({
+      devices: {}, until: {}, usage: {}, tv: {},
+      phoneKey: crypto.randomBytes(16).toString('base64url'), phone: false,
+      people: [], scenes: null, schedules: [], schedCut: {}, log: [],
+      prefs: {},
+    }, d || {});
+    if (!Array.isArray(this.d.people)) this.d.people = [];
+    if (!Array.isArray(this.d.scenes) || !this.d.scenes.length) this.d.scenes = DEFAULT_SCENES();
+    if (!Array.isArray(this.d.schedules)) this.d.schedules = [];
+    if (!this.d.schedCut || typeof this.d.schedCut !== 'object') this.d.schedCut = {};
+    if (!Array.isArray(this.d.log)) this.d.log = [];
+    this.d.prefs = Object.assign({ theme: 'auto', manualRouter: '', alertNewDevices: true }, this.d.prefs || {});
     if (!this.d.remote) { this.d.remote = { ...makeCert('Home Remote'), device: crypto.randomUUID() }; this.save(); }
   }
   save() { clearTimeout(this.t); this.t = setTimeout(() => this.saveNow(), 400); this.t.unref?.(); }
   saveNow() { clearTimeout(this.t); try { const n = this.file + '.new'; fs.writeFileSync(n, JSON.stringify(this.d)); if (fs.existsSync(this.file)) fs.copyFileSync(this.file, this.file + '.old'); fs.renameSync(n, this.file); } catch (e) { console.error('could not save:', e.message); } }
   dev(m) { return this.d.devices[m] ||= {}; }
+
+  // Safe backup export: strips passwords, private keys, certificates, and phone tokens.
+  exportSafe() {
+    const devices = {};
+    for (const [m, k] of Object.entries(this.d.devices || {})) {
+      const o = {};
+      if (k.name) o.name = k.name;
+      if (k.kind) o.kind = k.kind;
+      if (k.room) o.room = k.room;
+      if (k.owner) o.owner = k.owner;
+      if (k.protected) o.protected = true;
+      if (k.note) o.note = k.note;
+      if (Object.keys(o).length) devices[m] = o;
+    }
+    return {
+      v: 2,
+      exportedAt: Date.now(),
+      devices,
+      people: this.d.people,
+      scenes: this.d.scenes,
+      schedules: this.d.schedules.map(({ overrides, ...s }) => s),
+      prefs: { theme: this.d.prefs.theme, alertNewDevices: this.d.prefs.alertNewDevices },
+    };
+  }
+
+  importSafe(data) {
+    if (!data || typeof data !== 'object') throw Object.assign(new Error('invalid backup'), { code: 'invalid' });
+    if (data.devices && typeof data.devices === 'object') {
+      for (const [m, k] of Object.entries(data.devices)) {
+        if (!/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/i.test(m) || !k || typeof k !== 'object') continue;
+        const d = this.dev(m.toUpperCase());
+        if (typeof k.name === 'string') d.name = k.name.trim().slice(0, 40) || undefined;
+        if (typeof k.kind === 'string') d.kind = k.kind.slice(0, 12);
+        if (typeof k.room === 'string') d.room = k.room.slice(0, 12);
+        if (typeof k.owner === 'string') d.owner = k.owner.slice(0, 32) || undefined;
+        if (typeof k.protected === 'boolean') d.protected = k.protected;
+        if (typeof k.note === 'string') d.note = k.note.trim().slice(0, 120) || undefined;
+      }
+    }
+    if (Array.isArray(data.people)) {
+      this.d.people = data.people.slice(0, 20).filter(p => p && p.id && p.name).map(p => ({
+        id: String(p.id).slice(0, 32), name: String(p.name).trim().slice(0, 30),
+        color: String(p.color || 'gold').slice(0, 16), icon: String(p.icon || 'user').slice(0, 16),
+      }));
+    }
+    if (Array.isArray(data.scenes) && data.scenes.length) {
+      this.d.scenes = data.scenes.slice(0, 16).filter(s => s && s.id && s.name).map(s => ({
+        id: String(s.id).slice(0, 32), builtin: !!s.builtin,
+        name: Array.isArray(s.name) ? s.name.slice(0, 2).map(x => String(x).slice(0, 36)) : [String(s.name).slice(0, 36), String(s.name).slice(0, 36)],
+        desc: Array.isArray(s.desc) ? s.desc.slice(0, 2).map(x => String(x).slice(0, 80)) : undefined,
+        icon: String(s.icon || 'zap').slice(0, 20), color: String(s.color || 'brick').slice(0, 16),
+        mode: s.mode === 'open' ? 'open' : 'cut', target: s.target && typeof s.target === 'object' ? s.target : { all: true },
+        minutes: Math.max(0, Math.min(1440, Number(s.minutes) || 0)),
+        untilHour: s.untilHour != null && s.untilHour !== '' ? Math.max(0, Math.min(23, Number(s.untilHour))) : undefined,
+        shutTvs: !!s.shutTvs,
+      }));
+    }
+    if (Array.isArray(data.schedules)) {
+      this.d.schedules = data.schedules.slice(0, 24).filter(s => s && s.id && s.start && s.end).map(s => ({
+        id: String(s.id).slice(0, 32), name: String(s.name || 'Πρόγραμμα').slice(0, 40), enabled: !!s.enabled,
+        days: Array.isArray(s.days) ? s.days.map(Number).filter(n => n >= 0 && n <= 6) : [0, 1, 2, 3, 4, 5, 6],
+        start: String(s.start).slice(0, 5), end: String(s.end).slice(0, 5),
+        target: s.target && typeof s.target === 'object' ? s.target : { all: true },
+        shutTvs: !!s.shutTvs,
+      }));
+    }
+    if (data.prefs && typeof data.prefs === 'object') {
+      if (['auto', 'day', 'night'].includes(data.prefs.theme)) this.d.prefs.theme = data.prefs.theme;
+      if (typeof data.prefs.alertNewDevices === 'boolean') this.d.prefs.alertNewDevices = data.prefs.alertNewDevices;
+    }
+    this.saveNow();
+    return true;
+  }
 
   // The router password is sealed by Windows for this user account; elsewhere it is only kept in memory.
   async setPassword(p) { if (!p) { delete this.d.sealed; this.saveNow(); return true; } if (process.platform !== 'win32') return false;

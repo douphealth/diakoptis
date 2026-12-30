@@ -16,10 +16,42 @@ const name64 = s => { try { const t = Buffer.from(String(s || ''), 'base64').toS
 export const mac = s => String(s || '').replace(/[^0-9a-f]/gi, '').toUpperCase().replace(/(..)(?=.)/g, '$1:');
 const wire = m => mac(m).replace(/:/g, '-');
 
+function normBand(raw, wired) {
+  if (wired) return 'wired';
+  const s = String(raw || '');
+  if (/6g|band6/i.test(s)) return '6g';
+  if (/5g|band5/i.test(s)) return '5g';
+  if (/2\.?4|band2/i.test(s)) return '2.4g';
+  return s ? 'wifi' : '';
+}
+
 export class RouterError extends Error { constructor(code, message, more = {}) { super(message); this.code = code; Object.assign(this, more); } }
 
+class PriorityQueue {
+  constructor() { this.hi = []; this.lo = []; this.busy = false; }
+  run(job, high = false) {
+    return new Promise((resolve, reject) => {
+      (high ? this.hi : this.lo).push({ job, resolve, reject });
+      this.#pump();
+    });
+  }
+  async #pump() {
+    if (this.busy) return;
+    const item = this.hi.shift() || this.lo.shift();
+    if (!item) return;
+    this.busy = true;
+    try { item.resolve(await item.job()); }
+    catch (e) { item.reject(e); }
+    finally { this.busy = false; this.#pump(); }
+  }
+}
+
 export class Deco {
-  constructor(host, { port, plain = false } = {}) { this.host = host; this.port = port || (plain ? 80 : 443); this.plain = plain; this.stok = null; this.cookie = ''; this.queue = Promise.resolve(); this.kind = 'deco'; }
+  constructor(host, { port, plain = false } = {}) {
+    this.host = host; this.port = port || (plain ? 80 : 443); this.plain = plain;
+    this.stok = null; this.cookie = ''; this.q = new PriorityQueue(); this.kind = 'deco';
+    this.lastMs = null;
+  }
   static flow = true;
 
   static async probe(host, opt) {
@@ -29,11 +61,12 @@ export class Deco {
 
   #raw(path, body, type) {
     return new Promise((ok, no) => {
-      const data = Buffer.from(body), lib = this.plain ? http : https;
+      const t0 = Date.now(), data = Buffer.from(body), lib = this.plain ? http : https;
       const q = lib.request({ host: this.host, port: this.port, method: 'POST', path: `/cgi-bin/luci/;stok=${this.stok || ''}${path}`, rejectUnauthorized: false, timeout: 9000,
         headers: { 'Content-Type': type, 'Content-Length': data.length, ...(this.cookie ? { Cookie: this.cookie } : {}) } }, s => {
         const set = s.headers['set-cookie']; if (set) this.cookie = set.map(c => c.split(';')[0]).join('; ');
         const parts = []; s.on('data', c => parts.push(c)); s.on('end', () => {
+          this.lastMs = Date.now() - t0;
           const text = Buffer.concat(parts).toString('utf8');
           if (s.statusCode === 403 || s.statusCode === 401) return no(new RouterError('session', 'signed out'));
           if (s.statusCode !== 200) return no(new RouterError('router', 'http ' + s.statusCode));
@@ -74,36 +107,43 @@ export class Deco {
   }
 
   // One question at a time; signs in again once if the router forgot us (it keeps a single sign-in).
-  ask(path, obj) {
+  ask(path, obj, high = false) {
     const run = async () => {
       if (!this.stok) { if (!this.password) throw new RouterError('password', 'not signed in'); await this.login(this.password); }
       try { return await this.#sealed(path, obj); }
       catch (e) { if (e.code !== 'session') throw e; await this.login(this.password); return this.#sealed(path, obj); }
     };
-    const p = this.queue.then(run, run); this.queue = p.catch(() => {}); return p;
+    return this.q.run(run, high);
   }
-  async #ok(path, obj) { const r = await this.ask(path, obj); if (r.error_code) throw new RouterError('router', String(r.error_code)); return r.result; }
+  async #ok(path, obj, high = false) { const r = await this.ask(path, obj, high); if (r.error_code) throw new RouterError('router', String(r.error_code)); return r.result; }
 
   async clients() {
-    const r = await this.#ok('/admin/client?form=client_list', { operation: 'read', params: { device_mac: 'default' } });
-    return (Array.isArray(r?.client_list) ? r.client_list : []).map(c => ({ mac: mac(c.mac), ip: c.ip && c.ip !== 'UNKNOWN' ? c.ip : '', name: name64(c.name), type: c.client_type || '', online: c.online !== false,
-      down: Number(c.down_speed) || 0, up: Number(c.up_speed) || 0, wired: c.wire_type === 'wired' || /wired/i.test([].concat(c.connection_type || '').join()), band: [].concat(c.connection_type || '').join(',') }));
+    const r = await this.#ok('/admin/client?form=client_list', { operation: 'read', params: { device_mac: 'default' } }, false);
+    return (Array.isArray(r?.client_list) ? r.client_list : []).map(c => {
+      const rawBand = [].concat(c.connection_type || '').join(',');
+      const wired = c.wire_type === 'wired' || /wired/i.test(rawBand);
+      return { mac: mac(c.mac), ip: c.ip && c.ip !== 'UNKNOWN' ? c.ip : '', name: name64(c.name), type: c.client_type || '', online: c.online !== false,
+        down: Number(c.down_speed) || 0, up: Number(c.up_speed) || 0, wired, band: normBand(rawBand, wired) };
+    });
   }
-  async blocked() {
-    const r = await this.#ok('/admin/client?form=black_list', { operation: 'list' }), l = r?.client_list;
+  async blocked(high = false) {
+    const r = await this.#ok('/admin/client?form=black_list', { operation: 'list' }, high), l = r?.client_list;
     if (!Array.isArray(l)) { if (l && typeof l === 'object' && !Object.keys(l).length) return []; throw new RouterError('unsupported', 'no block list'); }
     return l.map(c => ({ mac: mac(c.mac), name: name64(c.name), type: c.client_type || '' }));
   }
   // Changes one or more devices, then reads the list again: only what the router confirms counts as done.
-  async setBlocked(list, on) {
-    const now = new Set((await this.blocked()).map(b => b.mac)), todo = list.filter(d => now.has(mac(d.mac)) !== on);
-    if (todo.length) await this.#ok('/admin/client?form=black_list', { operation: on ? 'block' : 'unblock', params: { client_list: on
-      ? todo.map(d => ({ mac: wire(d.mac), name: Buffer.from(d.name || 'device', 'utf8').toString('base64'), client_type: d.type || 'other' })) : todo.map(d => wire(d.mac)) } });
-    const after = new Set((await this.blocked()).map(b => b.mac));
+  async setBlocked(list, on, { onProgress } = {}) {
+    const now = new Set((await this.blocked(true)).map(b => b.mac)), todo = list.filter(d => now.has(mac(d.mac)) !== on);
+    if (todo.length) {
+      await this.#ok('/admin/client?form=black_list', { operation: on ? 'block' : 'unblock', params: { client_list: on
+        ? todo.map(d => ({ mac: wire(d.mac), name: Buffer.from(d.name || 'device', 'utf8').toString('base64'), client_type: d.type || 'other' })) : todo.map(d => wire(d.mac)) } }, true);
+      onProgress?.(todo.length, todo.length, mac(todo[todo.length - 1].mac));
+    }
+    const after = new Set((await this.blocked(true)).map(b => b.mac));
     return { blocked: after, missed: list.filter(d => after.has(mac(d.mac)) !== on).map(d => mac(d.mac)) };
   }
   async nodes() {
-    const r = await this.#ok('/admin/device?form=device_list', { operation: 'read' });
+    const r = await this.#ok('/admin/device?form=device_list', { operation: 'read' }, false);
     return (r?.device_list || []).map(n => ({ mac: mac(n.mac), ip: n.device_ip || '', name: n.custom_nickname ? name64(n.custom_nickname) : (n.nickname || '').replace(/_/g, ' '), model: n.device_model || '', main: n.role === 'master', online: n.group_status === 'connected' || n.inet_status === 'online' }));
   }
 }

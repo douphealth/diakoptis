@@ -1,21 +1,29 @@
-# Διακόπτης (Homeswitch)
+# Διακόπτης (Homeswitch) 1.0
 
-Όλες οι συσκευές του σπιτιού σε ένα τηλεχειριστήριο: ποιος είναι στο Wi-Fi, κόψε ή άνοιξε το ίντερνετ σε όποια συσκευή θέλεις.
+Όλο το δίκτυο του σπιτιού και το κεντρικό router σε ένα one-stop τηλεχειριστήριο: ποιος είναι στο Wi-Fi, σενάρια με ένα πάτημα, μέλη οικογένειας, αυτόματα προγράμματα, προστατευμένες συσκευές και έλεγχος τηλεοράσεων.
 
 **Ζωντανά:** https://diakoptis.pages.dev/
 
 ![Η σελίδα](site/share.jpg)
 
-Έχει δύο κομμάτια, γιατί μια σελίδα στο ίντερνετ δεν μπορεί να μιλήσει στο router ενός σπιτιού:
+Έχει δύο κομμάτια, γιατί μια σελίδα στο ίντερνετ δεν μπορεί να μιλήσει απευθείας στο router ενός σπιτιού:
 
 | | Πού τρέχει | Τι είναι |
 |---|---|---|
-| **Η σελίδα** (`site/`) | Στο ίντερνετ, π.χ. Cloudflare Pages | Ένα ζωντανό σπίτι για δοκιμή, και το αρχείο για κατέβασμα |
+| **Η σελίδα** (`site/`) | Cloudflare Pages (`diakoptis.pages.dev`) | Ζωντανό διαδραστικό demo (`/demo/`) και το πακέτο για κατέβασμα |
 | **Το πρόγραμμα** (`src/`, `web/`) | Σε έναν υπολογιστή στο σπίτι | Ο αληθινός έλεγχος, μέσα από το κεντρικό router |
+
+## Τι περιλαμβάνει η v1.0
+
+- **Σενάρια «Με ένα πάτημα»**: Όλα ανοιχτά, Διάβασμα (2 ώρες), Τραπέζι (1 ώρα), Καληνύχτα (ως 07:00) + απεριόριστα δικά σου κουμπιά με άμεσο Undo.
+- **Διαδραστικό Σπίτι**: Κλικ σε οποιαδήποτε συσκευή μέσα στο σπίτι ανοίγει άμεσο quick-control popover (Κόψε/Άνοιξε, 1 ώρα, TV on/off, Λεπτομέρειες), ετικέτες δωματίων με άμεσο κόψιμο, οπτικά badges, δυναμικά κύματα Wi-Fi, HUD τηλεμετρίας και επιλογή θέματος (Αυτόματο / Μέρα / Νύχτα).
+- **Προστατευμένες συσκευές & Μέλη οικογένειας**: Κλείδωσε κάμερες/έξυπνες πρίζες ώστε να μην κόβονται ποτέ από μαζικούς διακόπτες, και έλεγξε όλες τις συσκευές ενός μέλους με 1 πάτημα.
+- **Αυτόματο Πρόγραμμα (Schedules)**: Ημερήσια/νυχτερινά ωράρια (π.χ. `22:00 – 07:00`) με έτοιμα πρότυπα και έξυπνο manual override.
+- **Κέντρο Router & Δικτύου**: Priority queue, αυτόματη επανασύνδεση Speedport αν λήξει το session, ζωντανή μπάρα προόδου, έλεγχος latency router & internet, ζώνες 5 GHz / 2.4 GHz / Καλώδιο, Wake-on-LAN, ειδοποίηση νέας συσκευής, ιστορικό κινήσεων, και ασφαλής εξαγωγή/εισαγωγή ρυθμίσεων (χωρίς κωδικούς).
 
 ## Ανέβασε μια αλλαγή στη σελίδα
 
-Η σελίδα είναι το έργο `diakoptis` στο Cloudflare Pages. Μια αλλαγή στο GitHub δεν ανεβαίνει μόνη της. Σε PowerShell, μέσα στον φάκελο:
+Η σελίδα είναι το έργο `diakoptis` στο Cloudflare Pages (`wrangler.jsonc`). Σε PowerShell, μέσα στον φάκελο:
 
 ```powershell
 $env:SITE_URL = 'https://diakoptis.pages.dev'
@@ -23,52 +31,31 @@ node build.mjs
 npx wrangler pages deploy
 ```
 
-Δεν χρειάζεται `npm install`. Χωρίς το `SITE_URL` η σελίδα δουλεύει, αλλά μένει κρυφή από τη Google.
-
-**Σε άλλο λογαριασμό, με αυτόματη ενημέρωση από το GitHub:** Workers & Pages → Create → Pages → Connect to Git, Build command `node build.mjs`, Build output directory `dist`, και `SITE_URL` με τη δική του διεύθυνση.
-
-Όποιος έχει τη διεύθυνση μπορεί να κατεβάσει το πρόγραμμα δωρεάν.
+Δεν χρειάζεται `npm install`.
 
 ## Βάλε το πρόγραμμα στο σπίτι
 
-**Windows 10 ή 11:** διπλό κλικ στο `Start.cmd`. Φτιάχνει εικονίδιο στην επιφάνεια εργασίας. Αν λείπει το Node.js, ρωτάει και το κατεβάζει από το nodejs.org, και το ανοίγει μόνο αν ταιριάζει με το επίσημο αποτύπωμα. Για να ξεκινάει μαζί με τα Windows: `Start.cmd -WithWindows`.
+**Windows 10 ή 11:** διπλό κλικ στο `Start.cmd`. Φτιάχνει εικονίδιο στην επιφάνεια εργασίας. Αν λείπει το Node.js, ρωτάει και το κατεβάζει από το nodejs.org με έλεγχο SHA-256. Για εκκίνηση μαζί με τα Windows: `Start.cmd -WithWindows`.
 
-**Mac, Linux** (Node 22 ή νεότερο): `node start.mjs`. Δεν έχει δοκιμαστεί. Ο κωδικός του router δεν αποθηκεύεται εκεί.
+**Mac, Linux** (Node 22+): `node start.mjs`.
 
-**Μικρός υπολογιστής που μένει πάντα ανοιχτός** (Linux με Docker): αντίγραψε το `env.example` σε `.env`, γράψε τον κωδικό του router και τρέξε `docker compose up -d`. Το `docker compose logs` γράφει τη διεύθυνση για τα κινητά. Δεν έχει δοκιμαστεί.
+**Docker (Linux):** αντίγραψε το `env.example` σε `.env`, γράψε τον κωδικό του router και τρέξε `docker compose up -d`.
 
 ## Με τι δουλεύει
 
 | | Τι κάνει | Πόσο σίγουρο είναι |
 |---|---|---|
-| Cosmote Speedport Plus 2 | Δείχνει, κόβει και ανοίγει. Δεν δίνει ταχύτητα ανά συσκευή | Δοκιμασμένο σε αληθινό |
-| TP-Link Deco ως κεντρικό router | Το ίδιο, και ταχύτητα ανά συσκευή | Μόνο με ψεύτικο router στις δοκιμές |
-| Android TV, Google TV | Ανάβει και κλείνει, με κωδικό μία φορά | Μόνο στις δοκιμές |
-| Samsung 2014 και 2015 | Κλείνει. Το άναμμα μπορεί να μη γίνεται | Μόνο στις δοκιμές |
+| Cosmote Speedport Plus 2 | Δείχνει συσκευές & ζώνη (5GHz/2.4GHz/Ethernet), κόβει & ανοίγει με auto-relogin & priority queue | Δοκιμασμένο σε αληθινό |
+| TP-Link Deco ως κεντρικό router | Το ίδιο + ζωντανή ταχύτητα ανά συσκευή & κόμβοι Mesh | Δοκιμασμένο σε προσομοίωση |
+| Android TV, Google TV | Ανάβει και κλείνει, με κωδικό μία φορά | Δοκιμασμένο σε προσομοίωση |
+| Samsung 2014 και 2015 | Κλείνει (άναμμα με Wake-on-LAN) | Δοκιμασμένο σε προσομοίωση |
 
-Τα κινητά χάνουν μόνο το ίντερνετ του σπιτιού, όχι τα δεδομένα τους. Ένα δεύτερο router πρέπει να δουλεύει ως Access Point, αλλιώς κρύβει τις συσκευές από το κεντρικό. Κάθε κόψιμο διαβάζεται ξανά από το router πριν η οθόνη πει ότι έγινε. Το router και ο υπολογιστής που τρέχει το πρόγραμμα δεν κόβονται ποτέ.
+## Για προγραμματιστές
 
-## Ασφάλεια
-
-- Τίποτα δεν φεύγει από το σπίτι. Ονόματα, χρήση και ζευγαρώματα μένουν στον φάκελο `.home-remote` του χρήστη.
-- Ο κωδικός του router αποθηκεύεται μόνο αν το ζητήσεις, κλειδωμένος από τα Windows.
-- Απαντάει μόνο σε αυτόν τον υπολογιστή. Κινητά μπαίνουν μόνο αφού πατήσεις «Στο κινητό», με μυστική διεύθυνση, μέσα στο Wi-Fi.
-- Το `.env` δεν ανεβαίνει ποτέ στο GitHub.
-
-## For developers
-
-No packages to install: Node 22 or newer is enough. Nothing runs on GitHub by itself.
-
-| Command | What it does |
+| Εντολή | Τι κάνει |
 |---|---|
-| `node start.mjs` | Starts the program, opens `http://127.0.0.1:8795/` (`?demo=1` shows the invented house) |
-| `node build.mjs` | Makes `dist/`: page, demo, download, security headers |
-| `npm test` | Program, routers, televisions, and on Windows a full install in a throw-away folder |
-| `node test/site.mjs <pictures> <folder with puppeteer-core>` | Walks through the page at seven screen sizes |
-| `node test/play.mjs`, then `node test/screen.mjs <address> <pictures> <folder with puppeteer-core>` | Walks through the program |
+| `node start.mjs` | Ξεκινάει το πρόγραμμα και ανοίγει το `http://127.0.0.1:8795/` (`?demo=1` για δοκιμαστικό σπίτι) |
+| `node build.mjs` | Φτιάχνει το `dist/`: σελίδα, live demo, Windows zip, headers ασφαλείας |
+| `npm test` | Όλα τα tests (`speedport`, `home`, `tv`, `demo`, και πλήρες Windows packaging/install test `pack`) |
 
-Settings: `PORT`, `HOME_REMOTE_DATA`, `ROUTER_USER`, `ROUTER_PASSWORD`, `PHONE=1` (opens the door for phones and prints the link), `SITE_URL` (build only).
-
-Protocol knowledge: [rdkcentral/webui](https://github.com/rdkcentral/webui), [ha-deco](https://github.com/dkwolf1/ha-deco), [tplink-deco-api](https://github.com/roquerodrigo/tplink-deco-api), [androidtvremote2](https://github.com/tronikos/androidtvremote2), [samsung-tv-ws-api](https://github.com/xchwarze/samsung-tv-ws-api). Included parts and their licences: [NOTICE.md](NOTICE.md).
-
-An independent program, not connected with Cosmote, TP-Link, Samsung or Google.
+Περισσότερα για άδειες τρίτων: [NOTICE.md](NOTICE.md). Ανεξάρτητο πρόγραμμα, χωρίς σχέση με την Cosmote, την TP-Link, τη Samsung ή τη Google.

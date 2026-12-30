@@ -10,6 +10,17 @@ const run = (f, a) => new Promise(r => execFile(f, a, { windowsHide: true, timeo
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const isHome = ip => /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
 
+// Fast TCP latency probe (returns ms or null if unreachable). Zero telemetry, pure socket connect.
+export function tcpPing(host, port, ms = 2000) {
+  return new Promise(r => {
+    const t0 = Date.now();
+    const c = net.connect({ host, port });
+    const timer = setTimeout(() => { c.destroy(); r(null); }, ms);
+    c.on('connect', () => { clearTimeout(timer); c.destroy(); r(Math.max(1, Date.now() - t0)); });
+    c.on('error', () => { clearTimeout(timer); r(null); });
+  });
+}
+
 // The home address of this computer and the router, also when a VPN is on.
 export async function whereAmI() {
   const own = Object.entries(os.networkInterfaces()).flatMap(([n, l]) => (l || []).filter(a => a.family === 'IPv4' && !a.internal && isHome(a.address)).map(a => ({ ...a, card: n })));

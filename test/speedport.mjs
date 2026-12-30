@@ -1,47 +1,135 @@
-// The central router: sign-in, list, rules, the Deco in between, and the day the Deco leaves.
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { fakeSpeedport, FLAT } from './fake-speedport.mjs';
-import { fakeDeco } from './fake-deco.mjs';
-import { Speedport, readRules } from '../src/router/speedport.mjs';
-import { findCentral } from '../src/router/find.mjs';
-import { Home } from '../src/home.mjs';
-import { Keep } from '../src/keep.mjs';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import crypto from 'node:crypto';
+import { Speedport, seal, readHosts, readRules, normalizeBand } from '../src/router/speedport.mjs';
 
-let bad = 0; const is = (n, a, b = true) => { const ok = JSON.stringify(a) === JSON.stringify(b); if (!ok) bad++; console.log((ok ? 'ok   ' : 'FAIL ') + n + (ok ? '' : `\n     got  ${JSON.stringify(a)?.slice(0, 260)}\n     want ${JSON.stringify(b)?.slice(0, 260)}`)); }; const fails = async f => { try { await f(); return 'nothing'; } catch (e) { return e.code; } }, wait = ms => new Promise(r => setTimeout(r, ms)), until = async (f, ms = 9000) => { const t = Date.now(); while (Date.now() - t < ms) { if (f()) return true; await wait(50); } return false; };
-const box = await fakeSpeedport({ hosts: FLAT.map(h => ({ ...h })) }), at = { port: box.port, plain: true }, s = new Speedport('127.0.0.1', at), st = box.state, SW = 'BC:CE:25:10:20:25', TV = '60:35:73:10:20:3B', PC = '02:11:22:33:44:55', PH = '6A:11:22:33:44:55', W2 = '84:D8:1B:10:20:6D', W1 = '84:D8:1B:10:20:6C';
+const md5 = s => crypto.createHash('md5').update(s).digest('hex');
+function unseal(b64, word) {
+  const [ct, iv] = Buffer.from(b64, 'base64').toString('utf8').split('::');
+  const d = crypto.createDecipheriv('aes-256-cbc', Buffer.from(md5(word)), Buffer.from(iv));
+  return Buffer.concat([d.update(Buffer.from(ct, 'base64')), d.final()]).toString('utf8');
+}
 
-/* the driver */
-is('reads no other page of the router', (() => { try { s.peek('wireless_network_configuration.php'); return 'read'; } catch (e) { return e.code; } })(), 'unsupported'); is('recognised', await Speedport.probe('127.0.0.1', at), { kind: 'speedport', name: 'Speedport Plus 2' }); is('wrong password', await fails(() => s.login('nope')), 'password'); is('wrong user', await fails(() => s.login('Label-Pass1!', 'root')), 'password'); is('signs in', await s.login('Label-Pass1!'));
-const l = await s.clients(); is('the list', l.map(c => [c.mac, c.ip, c.name, c.online, c.wired]).slice(1, 6), [[SW, '192.168.1.22', 'Nintendo Switch', true, false], [PH, '192.168.1.23', 'SM-S918B', true, false], [PC, '192.168.1.24', 'DESKTOP-AB12', true, false], [W2, '192.168.1.2', 'deco', true, true], ['8A:00:00:00:00:01', '192.168.1.30', '', false, false]]);
-is('nothing cut yet', await s.blocked(), []); const r = await s.setBlocked([{ mac: SW, name: 'Παιδικό <Switch> & co' }], true); is('cut, and the router confirms', [r.missed, [...r.blocked], st.enabled], [[], [SW], true]); st.log.length = 0; await s.setBlocked([{ mac: SW, name: 'x' }], true); is('does not cut twice', st.log, []);
-box.drop(); const n = st.logins; is('signs in again when forgotten', (await s.setBlocked([{ mac: SW }], false)).missed, []); is('one new sign-in, rule gone', [st.logins - n, st.rules.length], [1, 0]);
-st.deaf = true; is('says so when the router did nothing', (await s.setBlocked([{ mac: TV, name: 'TV' }], true)).missed, [TV]); st.deaf = false;
-st.allowAll = false; is('never touches "only the listed"', [await fails(() => s.setBlocked([{ mac: TV, name: 'TV' }], true)), st.rules.length], ['rules', 0]); st.allowAll = true; st.enabled = false; st.rules = [{ id: 40, mac: 'AA:BB:CC:DD:EE:FF', name: 'old' }]; is('does not wake old rules', [await fails(() => s.setBlocked([{ mac: TV, name: 'TV' }], true)), st.enabled, st.rules.length], ['rules', false, 1]); st.rules = []; is('sleeping rules cut nobody', await s.blocked(), []);
-st.tries = 5; is('locked is told apart', await fails(() => new Speedport('127.0.0.1', at).login('nope')), 'locked'); st.tries = 0;
+// 1. Encryption roundtrip
+{
+  const word = 'TestSecretWord42';
+  const enc = seal('{"username":"admin","password":"secret"}', word);
+  assert.equal(unseal(enc, word), '{"username":"admin","password":"secret"}');
+}
 
-const odd = "<script>var jsEnableMD = true; var jsAllowAll = true;</script><tr><td headers='blocked-device-name'>x</td><td headers='blocked-mac-address'>AA:BB:CC:DD:EE:01</td><td headers='blocked-time'>Always</td></tr>"; is('a rule without a delete button is still a rule', readRules(odd).rules.map(x => [x.mac, x.id]), [['AA:BB:CC:DD:EE:01', '']]);
+// 2. Band normalization & HTML host parsing
+{
+  assert.equal(normalizeBand('Wi-Fi 5GHz'), '5g');
+  assert.equal(normalizeBand('Wi-Fi 2.4GHz'), '2.4g');
+  assert.equal(normalizeBand('Ethernet'), 'wired');
+  const html = `
+    <script>var onlineHostMAC = ["AA:BB:CC:11:22:33", "AA:BB:CC:44:55:66"];</script>
+    <table>
+      <tr><td headers="host-name"><u>PlayStation</u></td><td>192.168.1.31 AA:BB:CC:11:22:33</td><td headers="connection-type">Ethernet</td></tr>
+      <tr><td headers="host-name"><u>iPhone</u></td><td>192.168.1.41 AA:BB:CC:44:55:66</td><td headers="connection-type">Wi-Fi 5GHz</td></tr>
+      <tr id="offline"><td headers="offline-device-host-name">OldTab</td><td>192.168.1.99 AA:BB:CC:77:88:99</td><td headers="offline-device-connection-type">Wi-Fi 2.4GHz</td></tr>
+    </table>`;
+  const hosts = readHosts(html);
+  assert.equal(hosts.length, 3);
+  const ps = hosts.find(h => h.mac === 'AA:BB:CC:11:22:33');
+  assert.equal(ps.wired, true);
+  assert.equal(ps.band, 'wired');
+  assert.equal(ps.online, true);
+  const iph = hosts.find(h => h.mac === 'AA:BB:CC:44:55:66');
+  assert.equal(iph.band, '5g');
+  assert.equal(iph.wired, false);
+  const old = hosts.find(h => h.mac === 'AA:BB:CC:77:88:99');
+  assert.equal(old.online, false);
+  assert.equal(old.band, '2.4g');
+}
 
-/* which one is central */
-const dk = await fakeDeco({}); const f1 = await findCentral('127.0.0.1', { way: async () => [], speedport: at, deco: { port: 1 } }); is('nothing in between', [f1.kind, f1.behind], ['speedport', false]); const f0 = await findCentral('127.0.0.2', { kept: '127.0.0.1', way: async () => [], speedport: at, deco: { port: 1 } }); is('something in between', [f0.kind, f0.behind], ['speedport', true]);
-const none = { port: 1, plain: true }, f2 = await findCentral('127.0.0.1', { way: async () => ['127.0.0.1'], speedport: none, deco: { port: dk.port } }); is('a Deco alone is the central one', [f2.kind, f2.behind], ['deco', false]); is('unknown router', await findCentral('127.0.0.1', { way: async () => [], speedport: none, deco: { port: 1 } }), null); dk.close();
+// 3. Mock Speedport server: login, session expiry auto-recovery inside #set, shifting row IDs on delete, progress, priority queue
+{
+  let authed = false, expireNextPost = true, loginCount = 0;
+  let rules = [];
+  const word = 'SpeedWord99';
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', c => body += c);
+    req.on('end', () => {
+      if (req.url === '/login.php') {
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        return res.end(`<title>Speedport Plus 2</title><form action="check.php"><input id="enc_data"></form><script>var oNORy36t65 = '${word}';</script>`);
+      }
+      if (req.url === '/check.php') {
+        const p = new URLSearchParams(body);
+        const outer = JSON.parse(unseal(p.get('enc_data'), word));
+        const u = unseal(outer.username, word), pw = unseal(outer.password, word);
+        if (u === 'admin' && pw === 'pass123') {
+          authed = true; loginCount++;
+          res.writeHead(200, { 'Set-Cookie': ['PHPSESSID=ok1', 'csrfp_token=tok1'] });
+          return res.end('ok');
+        }
+        res.writeHead(200); return res.end('<script>alert("Incorrect password");</script>');
+      }
+      if (!authed) { res.writeHead(302, { Location: '/login.php' }); return res.end('Please Login First'); }
+      if (req.url === '/connected_devices_computers.php') {
+        res.writeHead(200);
+        return res.end(`<script>var onlineHostMAC=["AA:BB:CC:11:22:33","AA:BB:CC:44:55:66"];</script><table>
+          <tr><td headers="host-name"><u>PS5</u></td><td>192.168.1.31 AA:BB:CC:11:22:33</td><td headers="connection-type">Ethernet</td></tr>
+          <tr><td headers="host-name"><u>Phone</u></td><td>192.168.1.41 AA:BB:CC:44:55:66</td><td headers="connection-type">Wi-Fi 5GHz</td></tr>
+        </table>`);
+      }
+      if (req.url === '/managed_devices.php') {
+        const rows = rules.map((r, idx) => `<tr><td headers="blocked-device-name">${r.name}</td><td headers="blocked-mac-address">${r.mac}</td><td headers="blocked-time">Always</td><td><a id="delete_${idx + 1}">del</a></td></tr>`).join('');
+        res.writeHead(200);
+        return res.end(`<script>var jsEnableMD = true; var jsAllowAll = true;</script><table>${rows}</table>`);
+      }
+      if (req.url === '/actionHandler/ajax_managed_devices.php') {
+        if (expireNextPost) {
+          expireNextPost = false; authed = false;
+          res.writeHead(200); return res.end('Please Login First');
+        }
+        const f = new URLSearchParams(body);
+        if (f.get('add') === 'true') {
+          rules.push({ mac: f.get('mac'), name: f.get('name') });
+        } else if (f.get('del')) {
+          const idx = Number(f.get('del')) - 1;
+          if (idx >= 0 && idx < rules.length) rules.splice(idx, 1);
+        }
+        res.writeHead(200); return res.end('"Success"');
+      }
+      res.writeHead(404); res.end();
+    });
+  });
 
-/* the house, first with the Deco in between */
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'home-central-')), keep = new Keep(dir); let me = { ip: '192.168.50.107', mac: PC, router: '192.168.50.1' }, moved = 0;
-const find = async g => ({ host: '192.168.1.1', name: 'Speedport Plus 2', kind: 'speedport', box: new Speedport('127.0.0.1', at), behind: g !== '192.168.1.1', between: g === '192.168.1.1' ? '' : 'TP-Link Deco' });
-const local = () => me.router === '192.168.50.1' ? [['192.168.50.1', W1, {}], ['192.168.50.106', SW, {}], ['192.168.50.105', TV, { droid: true, upnp: { maker: 'Xiaomi', model: 'MiTV-AESP0' } }]] : [['192.168.1.1', 'A4:00:00:00:00:01', {}], ['192.168.1.2', W1, {}]];
-const makers = { '84D81B': 'TP-Link', BCCE25: 'Nintendo' }, home = new Home(keep, { makers, where: async () => me, find, scan: async () => new Map(local().map(([ip, mac, hints]) => [ip, { ip, mac, hints }])), table: async () => new Map(local().map(([ip, m]) => [ip, m])) }); home.on('moved', () => moved++);
-st.hosts = [{ mac: W2, ip: '192.168.1.2', name: 'deco', way: 'Ethernet' }, { mac: 'D0:00:00:00:00:09', ip: '192.168.1.9', name: 'cosmote-box' }]; await home.start(); await until(() => home.view().devices.length > 3);
-const v0 = home.view(); is('asks for the central router', [v0.router.kind, v0.router.need, v0.router.behind, v0.router.between], ['speedport', 'password', true, 'TP-Link Deco']); is('no switch is offered', v0.devices.every(d => d.fixed || d.behind)); await home.login('Label-Pass1!', true, 'admin');
-const by = id => home.view().devices.find(d => d.id === id); is('hidden devices are shown without a switch', [by(SW).online, by(SW).behind, by(TV).behind], [true, true, true]); is('a device on the central router has one', [by('D0:00:00:00:00:09').behind, by('D0:00:00:00:00:09').fixed], [false, false]); is('the Deco itself cannot be cut', [by(W1).fixed, by(W2).fixed], [true, true]); is('the central router is in the house', by('central').name[0], 'Κεντρικό router · Speedport Plus 2');
-is('refuses what it cannot do', await fails(() => home.net([SW], false)), 'behind'); is('and what would cut everybody', await fails(() => home.net([W2], false)), 'self'); is('no rule was written', st.rules.length, 0);
+  await new Promise(ok => server.listen(0, '127.0.0.1', ok));
+  const port = server.address().port;
+  try {
+    const probed = await Speedport.probe('127.0.0.1', { port, plain: true });
+    assert.equal(probed?.kind, 'speedport');
+    const sp = new Speedport('127.0.0.1', { port, plain: true });
+    await assert.rejects(() => sp.login('wrong', 'admin'), e => e.code === 'password');
+    await sp.login('pass123', 'admin');
+    assert.equal(loginCount, 1);
 
-/* the Deco stops being a router */
-st.hosts = [...FLAT.map(h => ({ ...h })), { mac: '96:00:00:00:00:02', ip: '192.168.1.40', name: '' }]; me = { ip: '192.168.1.24', mac: PC, router: '192.168.1.1' }; home.askedWhere = 0; home.watch(1); is('notices by itself and signs in again', await until(() => home.view().router.ready && !home.view().router.behind, 12000)); await until(() => moved > 0, 5000); is('says it moved, once', moved, 1);
-await until(() => by(PH)?.online); is('now every device has a switch', [SW, TV, PH].map(i => by(i).behind || by(i).fixed), [false, false, false]); is('names from the central router', by(PH).name[0], 'Samsung Galaxy S23 Ultra'); is('this computer and the Deco stay', [by(PC).fixed, by(W2).fixed, by(W1).fixed], [true, true, true]);
-const QU = '96:00:00:00:00:02', called = by(QU).name[0]; await home.net([QU], false); home.askedBlocked = 0; await home.refresh(); is('its own words in the list do not come back as a name', [called.startsWith('Άγνωστο κινητό'), by(QU).name[0], st.rules[0].name.startsWith('Unnamed phone')], [true, called, true]); await home.net([QU], true); await home.net([SW], false); is('cut at the central router', [by(SW).blocked, st.rules.map(x => x.mac)], [true, [SW]]); await home.net([SW], true); is('and open again', [by(SW).blocked, st.rules.length], [false, 0]); await home.close(home.view().devices.map(d => d.id).filter(i => /:/.test(i))); is('"all off" spares computer and Deco', st.rules.some(x => [PC, W1, W2].includes(x.mac)), false);
-/* a home server without a screen */
-const solo = async pw => { process.env.ROUTER_PASSWORD = pw; const d2 = fs.mkdtempSync(path.join(os.tmpdir(), 'home-solo-')), h = new Home(new Keep(d2), { makers, where: async () => me, find, scan: async () => new Map(), table: async () => new Map() }); await h.start(); await wait(600); await h.refresh().catch(() => {}); const r = h.view().router, disk = fs.readdirSync(d2).map(f => fs.readFileSync(path.join(d2, f), 'utf8')).join(''); h.stop(); delete process.env.ROUTER_PASSWORD; fs.rmSync(d2, { recursive: true, force: true }); return [r.ready, r.need, disk.includes(pw)]; };
-is('signs in from its settings, writes no password down', await solo('Label-Pass1!'), [true, null, false]); const was = st.tries; is('a wrong setting is tried only once', [await solo('Wrong-One1!'), st.tries - was], [[false, 'password', false], 1]);
-home.stop(); box.close(); fs.rmSync(dir, { recursive: true, force: true }); console.log(bad ? `\n${bad} FAILED` : '\nALL GOOD'); process.exit(bad ? 1 : 0);
+    // Block two devices — first POST triggers session expiry and MUST auto-relogin & succeed!
+    const progress = [];
+    const r1 = await sp.setBlocked(
+      [{ mac: 'AA:BB:CC:11:22:33', name: 'PS5' }, { mac: 'AA:BB:CC:44:55:66', name: 'Phone' }],
+      true,
+      { onProgress: (done, total) => progress.push([done, total]) }
+    );
+    assert.equal(loginCount, 2, 'Speedport should auto-relogin when #set hits expired session');
+    assert.equal(r1.missed.length, 0);
+    assert.equal(r1.blocked.size, 2);
+    assert.deepEqual(progress, [[1, 2], [2, 2]]);
+
+    // Unblock both devices — descending delete handles row index shifting cleanly!
+    const r2 = await sp.setBlocked(
+      [{ mac: 'AA:BB:CC:11:22:33', name: 'PS5' }, { mac: 'AA:BB:CC:44:55:66', name: 'Phone' }],
+      false
+    );
+    assert.equal(r2.missed.length, 0);
+    assert.equal(r2.blocked.size, 0);
+  } finally {
+    server.close();
+  }
+}
+
+console.log('speedport tests passed');

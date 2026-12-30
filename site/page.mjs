@@ -28,7 +28,7 @@ ${site ? `<link rel="canonical" href="${site}/${t(['', 'en/'])}"><link rel="alte
 <body class="site">
 <header class="s-top">
   <a class="mark" href="${t(['./', './'])}"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M20 3 37 17v18a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V17z" fill="#c2613f"/><rect x="13" y="15" width="14" height="19" rx="7" fill="#fff4d8"/><circle cx="20" cy="22" r="5" fill="#2b1d14"/></svg><span>${name}</span></a>
-  <nav aria-label="${t(['Μενού', 'Menu'])}"><a href="#install">${t(['Πώς μπαίνει', 'Set it up'])}</a><a href="#works">${t(['Με τι δουλεύει', 'What it works with'])}</a><a href="${t(['en/', '../'])}" lang="${t(['en', 'el'])}">${t(['English', 'Ελληνικά'])}</a></nav>
+  <nav aria-label="${t(['Μενού', 'Menu'])}"><a href="#features">${t(['Τι κάνει', 'Features'])}</a><a href="#install">${t(['Πώς μπαίνει', 'Set it up'])}</a><a href="#works">${t(['Με τι δουλεύει', 'What it works with'])}</a><a href="${t(['en/', '../'])}" lang="${t(['en', 'el'])}">${t(['English', 'Ελληνικά'])}</a></nav>
 </header>
 <main>
 <section class="s-story" aria-label="${t(['Ένα απόγευμα στο σπίτι', 'An evening at home'])}">
@@ -43,6 +43,17 @@ ${site ? `<link rel="canonical" href="${site}/${t(['', 'en/'])}"><link rel="alte
     <article data-scene="bed"><h2>${t(['Καληνύχτα', 'Good night'])}</h2><p>${t(['Όλα χωρίς ίντερνετ ως τις επτά το πρωί, με μία κίνηση.', 'Everything offline until seven in the morning, in one move.'])}</p></article>
   </div>
 </section>
+<section class="s-band" id="features" data-scene="day"><div class="s-in">
+  <h2>${t(['Όλο το δίκτυο του σπιτιού, με ένα πάτημα', 'Your whole home Wi-Fi, one tap away'])}</h2>
+  <div class="s-feats">
+    <div class="s-feat"><h3>${t(['Σενάρια με ένα κουμπί', 'One-tap scenes'])}</h3><p>${t(['Όλα ανοιχτά, Διάβασμα (2 ώρες), Τραπέζι (1 ώρα), Καληνύχτα (ως τις 07:00) — συν όσα δικά σου κουμπιά θέλεις.', 'All online, Study time (2h), Dinner (1h), Goodnight (until 07:00) — plus unlimited custom buttons with instant Undo.'])}</p></div>
+    <div class="s-feat"><h3>${t(['Αυτόματο πρόγραμμα', 'Automatic schedules'])}</h3><p>${t(['Ορίζεις μέρες και ώρες για ύπνο ή διάβασμα. Αν ανοίξεις κάτι χειροκίνητα, το πρόγραμμα σέβεται την επιλογή σου.', 'Set daily or overnight quiet hours. If you manually restore a device, the schedule respects your choice for that window.'])}</p></div>
+    <div class="s-feat"><h3>${t(['Μέλη &amp; Προστατευμένες', 'Family profiles &amp; protection'])}</h3><p>${t(['Κόψε όλες τις συσκευές ενός μέλους με ένα άγγιγμα, ενώ κάμερες και έξυπνες πρίζες μένουν πάντα προστατευμένες.', 'Pause all of one person’s devices in a single tap, while security cameras and smart plugs stay safely protected.'])}</p></div>
+    <div class="s-feat"><h3>${t(['Διαδραστικό σπίτι', 'Interactive cutaway house'])}</h3><p>${t(['Πάτησε πάνω σε οποιαδήποτε συσκευή ή δωμάτιο μέσα στο σπίτι για άμεσο κόψιμο, χρονοδιακόπτη ή έλεγχο TV.', 'Tap any device or room badge inside the house for instant cut/open, 1-hour timer, TV power, or details.'])}</p></div>
+    <div class="s-feat"><h3>${t(['Κέντρο Router &amp; Δικτύου', 'Router control hub'])}</h3><p>${t(['Έλεγχος ping router &amp; internet, ζώνες 5 GHz / 2.4 GHz / Καλώδιο, ειδοποίηση νέας συσκευής, Wake-on-LAN και ιστορικό.', 'Live router &amp; internet ping check, 5 GHz / 2.4 GHz / Wired breakdown, new-device alerts, Wake-on-LAN, and activity log.'])}</p></div>
+    <div class="s-feat"><h3>${t(['Και από το κινητό σου', 'Control from your phone'])}</h3><p>${t(['Σκανάρεις ένα QR από τον υπολογιστή και έχεις το τηλεχειριστήριο του σπιτιού στην τσέπη σου, 100% τοπικά.', 'Scan a local QR code from your PC to run the remote right from your phone on home Wi-Fi — zero cloud required.'])}</p></div>
+  </div>
+</div></section>
 <section class="s-band" id="install" data-scene="day"><div class="s-in s-two">
   <div><h2>${t(['Πώς μπαίνει στο σπίτι σου', 'Set it up at home'])}</h2>
     <ol><li><b>${t(['Κατέβασε το αρχείο και αποσυμπίεσέ το.', 'Download the file and unzip it.'])}</b></li><li><b>${t(['Διπλό κλικ στο «Start».', 'Double-click “Start”.'])}</b> ${t(['Βάζει ένα εικονίδιο στην επιφάνεια εργασίας. Αν λείπει το Node.js, σε ρωτάει πρώτα και το κατεβάζει από το nodejs.org.', 'It puts an icon on the desktop. If Node.js is missing, it asks first and gets it from nodejs.org.'])}</li><li><b>${t(['Γράψε τον κωδικό του router.', 'Type the router’s password.'])}</b> ${t(['Είναι στο αυτοκόλλητό του, όχι ο κωδικός του Wi-Fi.', 'It is on its sticker, and it is not the Wi-Fi password.'])}</li></ol>
