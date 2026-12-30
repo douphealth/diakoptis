@@ -446,7 +446,7 @@ export class Home extends EventEmitter {
 
   #isBehindUnreachableMesh(m) {
     if (this.mesh.ready) return false;
-    if (this.router.behind && !this.live.has(m) && !this.blocked.has(m)) return true;
+    if ((this.router.behind || this.router.doubleNat) && !this.live.has(m) && !this.blocked.has(m)) return true;
     const nat = this.#detectNatMesh();
     return !!(nat && nat.hiddenIds.includes(m));
   }
