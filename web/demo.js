@@ -1,10 +1,10 @@
-// An invented house, for trying the remote without a router. Supports every feature of Diakoptis 1.0 end-to-end.
+// An invented house, for trying the remote without a router. Demonstrates full Dual-Router (Speedport + Deco Mesh) & Ultra Smart Drop.
 const GB = 1e6;
 const D = (id, kind, name, room, down, today, more = {}) => ({
   id, kind, name: Array.isArray(name) ? name : [name, name], room, base: down, today,
-  maker: '', model: '', said: '', owner: '', protected: false, note: '', isNew: false,
-  guess: false, online: true, blocked: false, until: 0, schedBy: '', seen: Date.now(),
-  ip: '', wired: false, band: '5g', power: null, fixed: false, self: false, main: false, ...more,
+  maker: '', model: '', said: '', owner: '', protected: false, note: '', isNew: false, guardBlocked: false,
+  guess: false, online: true, blocked: false, dropMode: '', via: 'mesh', meshNode: 'Deco Σαλόνι', meshGateway: false,
+  until: 0, schedBy: '', seen: Date.now(), ip: '', wired: false, band: '5g', power: null, fixed: false, behind: false, self: false, main: false, ...more,
 });
 
 const DEFAULT_SCENES = () => ([
@@ -30,26 +30,31 @@ export class Demo {
     this.schedules = [
       { id: 'sch-kids', name: 'Ύπνος παιδιών', enabled: true, days: [0, 1, 2, 3, 4], start: '22:00', end: '07:00', target: { people: ['p-nikos'] }, shutTvs: true, activeNow: false },
     ];
-    this.prefs = { theme: 'auto', manualRouter: '', alertNewDevices: true };
-    this.health = { at: Date.now(), routerOk: true, routerMs: 3, wanOk: true, wanMs: 14 };
+    this.prefs = { theme: 'auto', manualRouter: '', manualMesh: '', alertNewDevices: true, guardNewDevices: false };
+    this.health = { at: Date.now(), routerOk: true, routerMs: 4, meshOk: true, meshMs: 2, wanOk: true, wanMs: 12 };
+    this.meshNodes = [
+      { mac: '84:D8:1B:00:00:01', ip: '192.168.68.1', name: 'Deco Σαλόνι', model: 'M4R', main: true, online: true },
+      { mac: '6C:5A:B0:00:00:02', ip: '192.168.68.250', name: 'Deco Υπνοδωμάτιο', model: 'M4R', main: false, online: true },
+    ];
     this.log = [
-      { at: Date.now() - 180000, type: 'open', text: ['Το δοκιμαστικό σπίτι είναι έτοιμο', 'Sample house is ready'] },
+      { at: Date.now() - 180000, type: 'mesh', text: ['Ενεργός έλεγχος Dual-Router: Speedport Plus 2 + TP-Link Deco M4R', 'Dual-Router active: Speedport Plus 2 + TP-Link Deco M4R'] },
     ];
     this.d = [
-      D('r', 'router', ['Κεντρικό router', 'Main router'], 'hall', 0, 0, { fixed: true, main: true, ip: '192.168.1.1', wired: true, band: 'wired', maker: 'Cosmote', model: 'Speedport Plus 2' }),
-      D('tv1', 'tv', ['Τηλεόραση Samsung 55″', 'Samsung TV 55″'], 'living', 3100, 6.4 * GB, { power: tv('on'), maker: 'Samsung', model: 'UE55H6400', ip: '192.168.1.21', wired: true, band: 'wired' }),
-      D('tv2', 'tv', ['Τηλεόραση Xiaomi', 'Xiaomi TV'], 'bedroom', 0, .7 * GB, { power: tv('off'), maker: 'Xiaomi', ip: '192.168.1.22', band: '5g' }),
-      D('box', 'box', 'TV Box', 'living', 2, .2 * GB, { power: tv('on'), ip: '192.168.1.23', band: '5g' }),
-      D('ps', 'console', 'PlayStation', 'kids', 1850, 9.1 * GB, { maker: 'PlayStation', owner: 'p-nikos', ip: '192.168.1.31', wired: true, band: 'wired' }),
-      D('tab', 'tablet', ['Τάμπλετ του Νίκου', 'Nick’s tablet'], 'kids', 420, 2.3 * GB, { maker: 'Apple', owner: 'p-nikos', ip: '192.168.1.32', band: '5g' }),
-      D('p1', 'phone', ['Κινητό της Άννας', 'Anna’s phone'], 'hall', 64, 1.1 * GB, { maker: 'Samsung', owner: 'p-anna', ip: '192.168.1.41', band: '5g' }),
-      D('p2', 'phone', ['Κινητό του Γιώργου', 'George’s phone'], 'bedroom', 9, .8 * GB, { maker: 'Apple', owner: 'p-giorgos', ip: '192.168.1.42', band: '5g' }),
-      D('pc', 'computer', ['Αυτός ο υπολογιστής', 'This computer'], 'office', 190, 3.2 * GB, { self: true, fixed: true, ip: '192.168.1.10', wired: true, band: 'wired' }),
-      D('pr', 'printer', ['Εκτυπωτής HP', 'HP printer'], 'office', 0, .01 * GB, { maker: 'HP', ip: '192.168.1.50', band: '2.4g' }),
-      D('sp', 'speaker', ['Ηχείο κουζίνας', 'Kitchen speaker'], 'kitchen', 38, .3 * GB, { maker: 'Sonos', ip: '192.168.1.55', band: '2.4g' }),
-      D('plug', 'thing', ['Έξυπνη πρίζα', 'Smart plug'], 'kitchen', 1, .002 * GB, { maker: 'Shelly', protected: true, ip: '192.168.1.60', band: '2.4g' }),
-      D('cam', 'camera', ['Κάμερα εισόδου', 'Front door camera'], 'hall', 120, 1.6 * GB, { maker: 'Reolink', protected: true, ip: '192.168.1.61', band: '2.4g' }),
-      D('old', 'phone', ['Κινητό φίλου', 'A friend’s phone'], 'hall', 0, 0, { online: false, seen: Date.now() - 864e5 * 2, ip: '192.168.1.79', band: '5g' }),
+      D('r', 'router', ['Κεντρικό router · Speedport', 'Main router · Speedport'], 'hall', 0, 0, { fixed: true, main: true, via: 'main', meshNode: '', ip: '192.168.1.1', wired: true, band: 'wired', maker: 'Cosmote', model: 'Speedport Plus 2' }),
+      D('deco', 'router', ['Mesh · TP-Link Deco M4R', 'Mesh · TP-Link Deco M4R'], 'living', 0, 0, { fixed: true, main: false, via: 'both', meshNode: '', ip: '192.168.68.1', wired: true, band: 'wired', maker: 'TP-Link', model: 'Deco M4R' }),
+      D('tv1', 'tv', ['Τηλεόραση Samsung 55″', 'Samsung TV 55″'], 'living', 3100, 6.4 * GB, { power: tv('on'), maker: 'Samsung', model: 'UE55H6400', ip: '192.168.68.103', via: 'mesh', meshNode: 'Deco Σαλόνι', wired: true, band: 'wired' }),
+      D('tv2', 'tv', ['Τηλεόραση Xiaomi', 'Xiaomi TV'], 'bedroom', 0, .7 * GB, { power: tv('off'), maker: 'Xiaomi', ip: '192.168.68.110', via: 'mesh', meshNode: 'Deco Υπνοδωμάτιο', band: '5g' }),
+      D('box', 'box', 'TV Box', 'living', 2, .2 * GB, { power: tv('on'), ip: '192.168.1.217', via: 'main', meshNode: '', band: '5g' }),
+      D('ps', 'console', 'PlayStation', 'kids', 1850, 9.1 * GB, { maker: 'PlayStation', owner: 'p-nikos', ip: '192.168.68.105', via: 'mesh', meshNode: 'Deco Υπνοδωμάτιο', wired: true, band: 'wired' }),
+      D('tab', 'tablet', ['Τάμπλετ του Νίκου', 'Nick’s tablet'], 'kids', 420, 2.3 * GB, { maker: 'Apple', owner: 'p-nikos', ip: '192.168.68.104', via: 'both', meshNode: 'Deco Υπνοδωμάτιο', band: '5g' }),
+      D('p1', 'phone', ['Κινητό της Άννας', 'Anna’s phone'], 'hall', 64, 1.1 * GB, { maker: 'Samsung', owner: 'p-anna', ip: '192.168.68.101', via: 'both', meshNode: 'Deco Σαλόνι', band: '5g' }),
+      D('p2', 'phone', ['Κινητό του Γιώργου', 'George’s phone'], 'bedroom', 9, .8 * GB, { maker: 'Apple', owner: 'p-giorgos', ip: '192.168.1.68', via: 'main', meshNode: '', band: '5g' }),
+      D('pc', 'computer', ['Αυτός ο υπολογιστής', 'This computer'], 'office', 190, 3.2 * GB, { self: true, fixed: true, ip: '192.168.68.100', via: 'mesh', meshNode: 'Deco Σαλόνι', wired: true, band: 'wired' }),
+      D('pr', 'printer', ['Εκτυπωτής HP', 'HP printer'], 'office', 0, .01 * GB, { maker: 'HP', ip: '192.168.1.50', via: 'main', meshNode: '', band: '2.4g' }),
+      D('sp', 'speaker', ['Ηχείο κουζίνας', 'Kitchen speaker'], 'kitchen', 38, .3 * GB, { maker: 'Sonos', ip: '192.168.68.108', via: 'mesh', meshNode: 'Deco Σαλόνι', band: '2.4g' }),
+      D('plug', 'thing', ['Έξυπνη πρίζα', 'Smart plug'], 'kitchen', 1, .002 * GB, { maker: 'Shelly', protected: true, ip: '192.168.1.60', via: 'main', meshNode: '', band: '2.4g' }),
+      D('cam', 'camera', ['Κάμερα εισόδου', 'Front door camera'], 'hall', 120, 1.6 * GB, { maker: 'Reolink', protected: true, ip: '192.168.68.109', via: 'mesh', meshNode: 'Deco Σαλόνι', band: '2.4g' }),
+      D('old', 'phone', ['Κινητό φίλου', 'A friend’s phone'], 'hall', 0, 0, { online: false, seen: Date.now() - 864e5 * 2, ip: '192.168.68.120', via: 'mesh', band: '5g' }),
     ];
     this.#tick();
     setInterval(() => this.#tick(), 2000);
@@ -79,7 +84,7 @@ export class Demo {
   #tick() {
     const now = Date.now();
     for (const d of this.d) {
-      if (d.blocked && d.until && d.until <= now) { d.blocked = false; d.online = true; d.until = 0; }
+      if (d.blocked && d.until && d.until <= now) { d.blocked = false; d.dropMode = ''; d.online = true; d.until = 0; }
       const run = d.online && !d.blocked && d.power?.state !== 'off';
       d.down = run ? Math.max(0, Math.round(d.base * (.55 + Math.random() * .9))) : d.online && !d.blocked ? 1 : 0;
       d.up = Math.round(d.down * .06);
@@ -91,7 +96,8 @@ export class Demo {
   #show() {
     this.onView({
       v: 2, demo: true, local: true, scanning: false, progress: null,
-      router: { found: true, ready: true, need: null, error: null, name: 'Demo Router · Speedport', kind: 'demo', flow: true, behind: false, between: '', canBlock: true, host: '192.168.1.1', ms: this.health.routerMs, nodes: [] },
+      router: { found: true, ready: true, primaryReady: true, dualActive: true, need: null, error: null, name: 'Speedport Plus 2', kind: 'speedport', flow: true, doubleNat: true, behind: false, between: 'TP-Link Deco', canBlock: true, host: '192.168.1.1', ms: this.health.routerMs, nodes: this.meshNodes },
+      mesh: { found: true, ready: true, need: null, error: null, name: 'TP-Link Deco M4R', kind: 'deco', host: '192.168.68.1', ms: this.health.meshMs, nodes: this.meshNodes, natDetected: null },
       health: { ...this.health },
       devices: this.d.map(d => ({ ...d, name: [...d.name], power: d.power && { ...d.power } })),
       people: this.people.map(p => ({ ...p })),
@@ -109,7 +115,7 @@ export class Demo {
   }
 
   async act(a, b = {}) {
-    await new Promise(r => setTimeout(r, 240));
+    await new Promise(r => setTimeout(r, 220));
     const listIds = b.ids || (b.id ? [b.id] : []);
     let some = listIds.map(i => this.d.find(d => d.id === i)).filter(d => d && !d.fixed);
     if ((a === 'net' || a === 'close') && !(a === 'net' && b.on) && !b.force && some.length > 1) {
@@ -122,13 +128,15 @@ export class Demo {
       for (const d of some) {
         if (a === 'close' && d.power) d.power.state = 'off';
         d.blocked = !on; d.online = on;
+        d.dropMode = on ? '' : (d.via === 'both' ? 'dual' : d.via || 'mesh');
         d.until = !on && b.minutes ? Date.now() + b.minutes * 60000 : 0;
         d.seen = Date.now();
+        if (on) d.guardBlocked = false;
       }
       this.activeScene = null;
       this.#addLog(on ? 'open' : 'cut',
-        some.length === 1 ? `${some[0].name[0]}: ${on ? 'άνοιξε' : 'κόπηκε'}` : `${on ? 'Άνοιξαν' : 'Κόπηκαν'} ${some.length} συσκευές`,
-        some.length === 1 ? `${some[0].name[1]}: ${on ? 'opened' : 'cut off'}` : `${on ? 'Opened' : 'Cut off'} ${some.length} devices`);
+        some.length === 1 ? `${some[0].name[0]}: ${on ? 'άνοιξε' : 'κόπηκε (Ultra Drop)'}` : `${on ? 'Άνοιξαν' : 'Κόπηκαν'} ${some.length} συσκευές`,
+        some.length === 1 ? `${some[0].name[1]}: ${on ? 'opened' : 'dropped (Ultra Drop)'}` : `${on ? 'Opened' : 'Dropped'} ${some.length} devices`);
     } else if (a === 'extendTimer') {
       const delta = Number(b.minutes) || 0;
       for (const d of some) {
@@ -145,6 +153,7 @@ export class Demo {
       for (const d of targets) {
         if (!on && sc.shutTvs && d.power) d.power.state = 'off';
         d.blocked = !on; d.online = on;
+        d.dropMode = on ? '' : (d.via === 'both' ? 'dual' : d.via || 'mesh');
         d.until = !on && mins ? Date.now() + mins * 60000 : 0;
       }
       this.activeScene = sc.id;
@@ -186,7 +195,7 @@ export class Demo {
     } else if (a === 'deleteSchedule') {
       this.schedules = this.schedules.filter(x => x.id !== b.id);
     } else if (a === 'power') {
-      for (const d of some) { d.power.state = b.on ? 'on' : 'off'; if (b.on) { d.blocked = false; d.online = true; d.base ||= 1400; } }
+      for (const d of some) { d.power.state = b.on ? 'on' : 'off'; if (b.on) { d.blocked = false; d.dropMode = ''; d.online = true; d.base ||= 1400; } }
     } else if (a === 'wake') {
       const d = this.d.find(x => x.id === b.id);
       if (d) { d.online = true; this.#addLog('wake', `Σήμα αφύπνισης στο ${d.name[0]}`, `Wake-on-LAN sent to ${d.name[1]}`); }
@@ -199,25 +208,29 @@ export class Demo {
         if (b.owner !== undefined) d.owner = b.owner || '';
         if (typeof b.protected === 'boolean') d.protected = b.protected;
         if (b.note !== undefined) d.note = b.note || '';
-        d.isNew = false;
+        d.isNew = false; d.guardBlocked = false;
       }
     } else if (a === 'forgetDevice') {
       this.d = this.d.filter(x => x.id !== b.id || x.online || x.blocked || x.fixed);
     } else if (a === 'ackNew') {
-      for (const d of this.d) if (b.id === '*' || d.id === b.id) d.isNew = false;
+      for (const d of this.d) if (b.id === '*' || d.id === b.id) { d.isNew = false; d.guardBlocked = false; if (b.allow) { d.blocked = false; d.online = true; d.dropMode = ''; } }
     } else if (a === 'health') {
-      this.health = { at: Date.now(), routerOk: true, routerMs: 2 + Math.floor(Math.random() * 4), wanOk: true, wanMs: 11 + Math.floor(Math.random() * 9) };
+      this.health = { at: Date.now(), routerOk: true, routerMs: 3 + Math.floor(Math.random() * 4), meshOk: true, meshMs: 1 + Math.floor(Math.random() * 3), wanOk: true, wanMs: 10 + Math.floor(Math.random() * 8) };
       this.#show();
       return this.health;
     } else if (a === 'prefs') {
       Object.assign(this.prefs, b);
+      if (typeof b.guardNewDevices === 'boolean') {
+        this.#addLog('guard', b.guardNewDevices ? 'Ενεργοποιήθηκε το Anti-Bypass Guard' : 'Απενεργοποιήθηκε το Anti-Bypass Guard',
+          b.guardNewDevices ? 'Anti-Bypass Guard enabled' : 'Anti-Bypass Guard disabled');
+      }
     } else if (a === 'exportBackup') {
       return { v: 2, exportedAt: Date.now(), people: this.people, scenes: this.scenes, schedules: this.schedules, prefs: this.prefs };
     } else if (a === 'importBackup') {
       if (b.data?.people) this.people = b.data.people;
       if (b.data?.scenes?.length) this.scenes = b.data.scenes;
       if (b.data?.schedules) this.schedules = b.data.schedules;
-    } else if (['login', 'forget', 'phone', 'pairStart', 'pairCode'].includes(a)) {
+    } else if (['login', 'forget', 'phone', 'pairStart', 'pairCode', 'cutMeshGateway'].includes(a)) {
       throw { error: 'demo' };
     }
     this.#tick();

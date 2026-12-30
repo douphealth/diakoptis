@@ -275,6 +275,28 @@ html.dusk .row.cut .st,html.night .row.cut .st{color:#f59d7d}
 .bdg.b-tm{color:#9a5d04;background:var(--gold-soft);border-color:transparent}
 html.night .bdg.b-tm,html.dusk .bdg.b-tm{color:var(--gold)}
 .bdg.b-new{color:#fff;background:var(--brick);border-color:transparent}
+.bdg.b-mesh{color:var(--sea);background:var(--sea-soft);border-color:transparent}
+.bdg.b-dual{color:#fff;background:linear-gradient(135deg,var(--sea),var(--indigo));border-color:transparent}
+.bdg.b-behind{color:#9a5d04;background:var(--gold-soft);border-color:transparent}
+html.night .bdg.b-behind,html.dusk .bdg.b-behind{color:var(--gold)}
+
+/* Anti-Bypass Guard & Mesh Advisor compact strip */
+.guard-bar{display:grid;grid-template-columns:36px 1fr auto;align-items:center;gap:11px;padding:11px 14px;border-radius:18px;background:var(--card);border:2px solid var(--line);box-shadow:var(--shadow);transition:border-color .2s}
+.guard-bar.is-on{border-color:var(--mint);background:linear-gradient(135deg,var(--card) 0%,var(--mint-soft) 100%)}
+.guard-ico{width:36px;height:36px;border-radius:12px;display:grid;place-items:center;background:var(--card2);color:var(--soft)}
+.guard-bar.is-on .guard-ico{background:var(--mint);color:#fff}
+.guard-ico svg{width:19px;height:19px}
+.guard-bar b{font-size:14.5px;font-weight:800;display:block;line-height:1.2}
+.guard-bar small{font-size:12.5px;color:var(--soft);display:block;margin-top:2px;line-height:1.25}
+.mesh-card{background:var(--card);border:2px solid var(--sea);border-radius:20px;padding:14px 16px;display:grid;gap:10px;box-shadow:var(--shadow)}
+.mesh-card h3{font-size:16px;font-weight:800;display:flex;align-items:center;gap:8px;margin:0}
+.mesh-card p{font-size:14px;color:var(--soft);line-height:1.4}
+.dual-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.dual-box{background:var(--card2);border:1.5px solid var(--line);border-radius:14px;padding:11px 12px;display:grid;gap:4px}
+.dual-box.is-ok{border-color:var(--mint)}
+.dual-box b{font-size:14.5px;font-weight:800;display:flex;align-items:center;gap:6px}
+.dual-box small{font-size:12.5px;color:var(--soft)}
+@media (max-width:639px){.dual-row{grid-template-columns:1fr}}
 .row .use{position:absolute;left:78px;right:14px;bottom:5px;height:4px;border-radius:2px;background:transparent;overflow:hidden}
 .row .use i{display:block;height:100%;width:0;border-radius:2px;background:var(--gold);transition:width .8s}
 .by-use .row .use{background:var(--line)}

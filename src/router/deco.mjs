@@ -1,4 +1,4 @@
-// TP-Link Deco: speaks to the router's own web interface inside the home. Nothing goes to the internet.
+// TP-Link Deco: speaks to the router's own web interface inside the home (HTTPS or HTTP). Nothing goes to the internet.
 import https from 'node:https';
 import http from 'node:http';
 import crypto from 'node:crypto';
@@ -15,6 +15,7 @@ const digits = () => { let s = String(1 + crypto.randomInt(9)); while (s.length 
 const name64 = s => { try { const t = Buffer.from(String(s || ''), 'base64').toString('utf8'); return /\uFFFD/.test(t) ? String(s) : t.trim(); } catch { return String(s || ''); } };
 export const mac = s => String(s || '').replace(/[^0-9a-f]/gi, '').toUpperCase().replace(/(..)(?=.)/g, '$1:');
 const wire = m => mac(m).replace(/:/g, '-');
+const isErr = c => c !== undefined && c !== null && c !== 0 && c !== '0' && c !== '';
 
 function normBand(raw, wired) {
   if (wired) return 'wired';
@@ -54,15 +55,23 @@ export class Deco {
   }
   static flow = true;
 
-  static async probe(host, opt) {
-    const d = new Deco(host, opt);
-    try { const k = await d.#open('/login?form=keys', { operation: 'read' }); return Array.isArray(k.result?.password) ? { kind: 'deco' } : null; } catch { return null; }
+  // Probes both HTTPS (443) and HTTP (80) unless caller explicitly chose plain/port, because Deco M4R/E4/S4 often serve LuCI over plain HTTP.
+  static async probe(host, opt = {}) {
+    const tries = opt.port || opt.plain !== undefined ? [opt] : [{ plain: false }, { plain: true }];
+    const results = await Promise.all(tries.map(async o => {
+      const d = new Deco(host, o);
+      try {
+        const k = await d.#open('/login?form=keys', { operation: 'read' }, 3200);
+        return Array.isArray(k.result?.password) ? { kind: 'deco', plain: !!o.plain, port: o.port } : null;
+      } catch { return null; }
+    }));
+    return results.find(Boolean) || null;
   }
 
-  #raw(path, body, type) {
+  #raw(path, body, type, ms = 9000) {
     return new Promise((ok, no) => {
       const t0 = Date.now(), data = Buffer.from(body), lib = this.plain ? http : https;
-      const q = lib.request({ host: this.host, port: this.port, method: 'POST', path: `/cgi-bin/luci/;stok=${this.stok || ''}${path}`, rejectUnauthorized: false, timeout: 9000,
+      const q = lib.request({ host: this.host, port: this.port, method: 'POST', path: `/cgi-bin/luci/;stok=${this.stok || ''}${path}`, rejectUnauthorized: false, timeout: ms,
         headers: { 'Content-Type': type, 'Content-Length': data.length, ...(this.cookie ? { Cookie: this.cookie } : {}) } }, s => {
         const set = s.headers['set-cookie']; if (set) this.cookie = set.map(c => c.split(';')[0]).join('; ');
         const parts = []; s.on('data', c => parts.push(c)); s.on('end', () => {
@@ -76,7 +85,7 @@ export class Deco {
       q.on('timeout', () => q.destroy(new RouterError('away', 'timeout'))); q.on('error', e => no(e instanceof RouterError ? e : new RouterError('away', e.code || e.message))); q.end(data);
     });
   }
-  #open(path, obj) { return this.#raw(path, JSON.stringify(obj), 'application/json'); }
+  #open(path, obj, ms) { return this.#raw(path, JSON.stringify(obj), 'application/json', ms); }
 
   async #sealed(path, obj, login) {
     const c = crypto.createCipheriv('aes-128-cbc', this.aes.key, this.aes.iv);
@@ -84,7 +93,11 @@ export class Deco {
     const s = this.seq + data.length, sign = rsa(this.signKey, (login ? `k=${this.aes.key}&i=${this.aes.iv}&` : '') + `h=${this.hash}&s=${s}`);
     // Announced as JSON, as the router's own page does. As a form the router answers "no such callback".
     const r = await this.#raw(path, `sign=${sign}&data=${encodeURIComponent(data)}`, 'application/json');
-    if (!r.data) { if (r.error_code || r.errorcode) throw new RouterError(/timeout/i.test(r.error_code || r.errorcode) ? 'session' : 'router', String(r.error_code || r.errorcode)); throw new RouterError('session', 'empty'); }
+    if (!r.data) {
+      const ec = r.error_code ?? r.errorcode;
+      if (isErr(ec)) throw new RouterError(/timeout/i.test(String(ec)) ? 'session' : 'router', String(ec));
+      throw new RouterError('session', 'empty');
+    }
     const d = crypto.createDecipheriv('aes-128-cbc', this.aes.key, this.aes.iv);
     let out; try { out = JSON.parse(Buffer.concat([d.update(Buffer.from(r.data, 'base64')), d.final()]).toString('utf8')); } catch { throw new RouterError('session', 'cannot read answer'); }
     return out;
@@ -96,12 +109,13 @@ export class Deco {
     const pw = rsaKey(keys.result.password); this.signKey = rsaKey(auth.result.key); this.seq = Number(auth.result.seq);
     this.aes = { key: digits(), iv: digits() }; this.hash = crypto.createHash('md5').update('admin' + password).digest('hex');
     const r = await this.#sealed('/login?form=login', { params: { password: rsa(pw, password) }, operation: 'login' }, true);
-    if (r.error_code || r.errorcode || !r.result?.stok) {
-      const c = Number(r.error_code || r.errorcode), left = r.result?.attemptsAllowed;
+    const ec = r.error_code ?? r.errorcode;
+    if (isErr(ec) || !r.result?.stok) {
+      const c = Number(ec), left = r.result?.attemptsAllowed;
       if (c === -5002) throw new RouterError('password', 'wrong password', { left });
       if (c === -5001) throw new RouterError('busy', 'someone else is signed in');
       if (c === -5003 || c === -5007) throw new RouterError('locked', 'too many tries');
-      throw new RouterError('router', 'login ' + (r.error_code || r.errorcode) + (r.msg ? ' ' + r.msg : ''));
+      throw new RouterError('router', 'login ' + ec + (r.msg ? ' ' + r.msg : ''));
     }
     this.stok = r.result.stok; this.password = password; return true;
   }
@@ -115,15 +129,23 @@ export class Deco {
     };
     return this.q.run(run, high);
   }
-  async #ok(path, obj, high = false) { const r = await this.ask(path, obj, high); if (r.error_code) throw new RouterError('router', String(r.error_code)); return r.result; }
+  async #ok(path, obj, high = false) {
+    const r = await this.ask(path, obj, high);
+    const ec = r.error_code ?? r.errorcode;
+    if (isErr(ec)) throw new RouterError('router', String(ec));
+    return r.result;
+  }
 
   async clients() {
     const r = await this.#ok('/admin/client?form=client_list', { operation: 'read', params: { device_mac: 'default' } }, false);
     return (Array.isArray(r?.client_list) ? r.client_list : []).map(c => {
       const rawBand = [].concat(c.connection_type || '').join(',');
       const wired = c.wire_type === 'wired' || /wired/i.test(rawBand);
-      return { mac: mac(c.mac), ip: c.ip && c.ip !== 'UNKNOWN' ? c.ip : '', name: name64(c.name), type: c.client_type || '', online: c.online !== false,
-        down: Number(c.down_speed) || 0, up: Number(c.up_speed) || 0, wired, band: normBand(rawBand, wired) };
+      return {
+        mac: mac(c.mac), ip: c.ip && c.ip !== 'UNKNOWN' ? c.ip : '', name: name64(c.name), type: c.client_type || '',
+        online: c.online !== false, down: Number(c.down_speed) || 0, up: Number(c.up_speed) || 0,
+        wired, band: normBand(rawBand, wired), nodeMac: c.owner_mac ? mac(c.owner_mac) : '',
+      };
     });
   }
   async blocked(high = false) {
@@ -131,12 +153,21 @@ export class Deco {
     if (!Array.isArray(l)) { if (l && typeof l === 'object' && !Object.keys(l).length) return []; throw new RouterError('unsupported', 'no block list'); }
     return l.map(c => ({ mac: mac(c.mac), name: name64(c.name), type: c.client_type || '' }));
   }
-  // Changes one or more devices, then reads the list again: only what the router confirms counts as done.
+  // Changes one or more devices, with firmware operation fallback and read-back verification.
   async setBlocked(list, on, { onProgress } = {}) {
     const now = new Set((await this.blocked(true)).map(b => b.mac)), todo = list.filter(d => now.has(mac(d.mac)) !== on);
     if (todo.length) {
-      await this.#ok('/admin/client?form=black_list', { operation: on ? 'block' : 'unblock', params: { client_list: on
-        ? todo.map(d => ({ mac: wire(d.mac), name: Buffer.from(d.name || 'device', 'utf8').toString('base64'), client_type: d.type || 'other' })) : todo.map(d => wire(d.mac)) } }, true);
+      const payload = on
+        ? todo.map(d => ({ mac: wire(d.mac), name: Buffer.from(d.name || 'device', 'utf8').toString('base64'), client_type: d.type || 'other' }))
+        : todo.map(d => wire(d.mac));
+      try {
+        await this.#ok('/admin/client?form=black_list', { operation: on ? 'block' : 'unblock', params: { client_list: payload } }, true);
+      } catch (e) {
+        // Fallback for Deco firmwares that expect 'add'/'remove' instead of 'block'/'unblock'.
+        if (e.code === 'router') {
+          await this.#ok('/admin/client?form=black_list', { operation: on ? 'add' : 'remove', params: { client_list: payload } }, true);
+        } else throw e;
+      }
       onProgress?.(todo.length, todo.length, mac(todo[todo.length - 1].mac));
     }
     const after = new Set((await this.blocked(true)).map(b => b.mac));
@@ -144,6 +175,11 @@ export class Deco {
   }
   async nodes() {
     const r = await this.#ok('/admin/device?form=device_list', { operation: 'read' }, false);
-    return (r?.device_list || []).map(n => ({ mac: mac(n.mac), ip: n.device_ip || '', name: n.custom_nickname ? name64(n.custom_nickname) : (n.nickname || '').replace(/_/g, ' '), model: n.device_model || '', main: n.role === 'master', online: n.group_status === 'connected' || n.inet_status === 'online' }));
+    return (r?.device_list || []).map(n => ({
+      mac: mac(n.mac), ip: n.device_ip || '',
+      name: n.custom_nickname ? name64(n.custom_nickname) : (n.nickname || '').replace(/_/g, ' '),
+      model: n.device_model || '', main: n.role === 'master',
+      online: n.group_status === 'connected' || n.inet_status === 'online',
+    }));
   }
 }

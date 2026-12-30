@@ -30,14 +30,14 @@ export class Keep {
     if (!Array.isArray(this.d.schedules)) this.d.schedules = [];
     if (!this.d.schedCut || typeof this.d.schedCut !== 'object') this.d.schedCut = {};
     if (!Array.isArray(this.d.log)) this.d.log = [];
-    this.d.prefs = Object.assign({ theme: 'auto', manualRouter: '', alertNewDevices: true }, this.d.prefs || {});
+    this.d.prefs = Object.assign({ theme: 'auto', manualRouter: '', manualMesh: '', alertNewDevices: true, guardNewDevices: false }, this.d.prefs || {});
     if (!this.d.remote) { this.d.remote = { ...makeCert('Home Remote'), device: crypto.randomUUID() }; this.save(); }
   }
   save() { clearTimeout(this.t); this.t = setTimeout(() => this.saveNow(), 400); this.t.unref?.(); }
   saveNow() { clearTimeout(this.t); try { const n = this.file + '.new'; fs.writeFileSync(n, JSON.stringify(this.d)); if (fs.existsSync(this.file)) fs.copyFileSync(this.file, this.file + '.old'); fs.renameSync(n, this.file); } catch (e) { console.error('could not save:', e.message); } }
   dev(m) { return this.d.devices[m] ||= {}; }
 
-  // Safe backup export: strips passwords, private keys, certificates, and phone tokens.
+  // Safe backup export: strips ALL passwords (primary & mesh), private keys, certificates, and phone tokens.
   exportSafe() {
     const devices = {};
     for (const [m, k] of Object.entries(this.d.devices || {})) {
@@ -57,7 +57,7 @@ export class Keep {
       people: this.d.people,
       scenes: this.d.scenes,
       schedules: this.d.schedules.map(({ overrides, ...s }) => s),
-      prefs: { theme: this.d.prefs.theme, alertNewDevices: this.d.prefs.alertNewDevices },
+      prefs: { theme: this.d.prefs.theme, alertNewDevices: this.d.prefs.alertNewDevices, guardNewDevices: !!this.d.prefs.guardNewDevices },
     };
   }
 
@@ -105,13 +105,28 @@ export class Keep {
     if (data.prefs && typeof data.prefs === 'object') {
       if (['auto', 'day', 'night'].includes(data.prefs.theme)) this.d.prefs.theme = data.prefs.theme;
       if (typeof data.prefs.alertNewDevices === 'boolean') this.d.prefs.alertNewDevices = data.prefs.alertNewDevices;
+      if (typeof data.prefs.guardNewDevices === 'boolean') this.d.prefs.guardNewDevices = data.prefs.guardNewDevices;
     }
     this.saveNow();
     return true;
   }
 
-  // The router password is sealed by Windows for this user account; elsewhere it is only kept in memory.
-  async setPassword(p) { if (!p) { delete this.d.sealed; this.saveNow(); return true; } if (process.platform !== 'win32') return false;
-    this.d.sealed = await ps('$t=[Console]::In.ReadToEnd().Trim(); ConvertTo-SecureString $t -AsPlainText -Force | ConvertFrom-SecureString', Buffer.from(p, 'utf8').toString('base64')); this.saveNow(); return true; }
-  async password() { if (!this.d.sealed) return null; try { const b = await ps('$s=ConvertTo-SecureString ([Console]::In.ReadToEnd().Trim()); $p=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($s); [Runtime.InteropServices.Marshal]::PtrToStringBSTR($p)', this.d.sealed); return Buffer.from(b, 'base64').toString('utf8') || null; } catch { return null; } }
+  // Router passwords are sealed by Windows DPAPI for this user account; elsewhere kept only in memory.
+  async #seal(field, p) {
+    if (!p) { delete this.d[field]; this.saveNow(); return true; }
+    if (process.platform !== 'win32') return false;
+    this.d[field] = await ps('$t=[Console]::In.ReadToEnd().Trim(); ConvertTo-SecureString $t -AsPlainText -Force | ConvertFrom-SecureString', Buffer.from(p, 'utf8').toString('base64'));
+    this.saveNow(); return true;
+  }
+  async #unseal(field) {
+    if (!this.d[field]) return null;
+    try {
+      const b = await ps('$s=ConvertTo-SecureString ([Console]::In.ReadToEnd().Trim()); $p=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($s); [Runtime.InteropServices.Marshal]::PtrToStringBSTR($p)', this.d[field]);
+      return Buffer.from(b, 'base64').toString('utf8') || null;
+    } catch { return null; }
+  }
+  setPassword(p) { return this.#seal('sealed', p); }
+  password() { return this.#unseal('sealed'); }
+  setMeshPassword(p) { return this.#seal('sealedMesh', p); }
+  meshPassword() { return this.#unseal('sealedMesh'); }
 }

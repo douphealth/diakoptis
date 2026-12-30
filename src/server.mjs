@@ -31,7 +31,8 @@ export function serve(home, keep, { port = 8795, phonePort = 8796 } = {}) {
     wake: b => home.wakeDevice(b.id),
     edit: b => home.edit(b.id, b),
     forgetDevice: b => home.forgetDevice(b.id),
-    ackNew: b => home.ackNew(b.id || '*'),
+    ackNew: b => home.ackNew(b.id || '*', !!b.allow),
+    cutMeshGateway: b => home.cutMeshGateway(!!b.on, Number(b.minutes) || 0),
     runScene: (b, local, ip) => {
       const mine = home.view(ip).mine;
       return home.runScene(b.id, { askerId: local ? null : mine });
@@ -47,7 +48,7 @@ export function serve(home, keep, { port = 8795, phonePort = 8796 } = {}) {
     health: () => home.healthCheck(),
     prefs: (b, local) => {
       const clean = { ...b };
-      if ('manualRouter' in clean) requireLocal(local);
+      if ('manualRouter' in clean || 'manualMesh' in clean) requireLocal(local);
       return home.setPrefs(clean);
     },
     exportBackup: (b, local) => { requireLocal(local); return keep.exportSafe(); },
@@ -55,8 +56,8 @@ export function serve(home, keep, { port = 8795, phonePort = 8796 } = {}) {
     pairStart: b => home.pairStart(b.id),
     pairCode: b => home.pairCode(b.id, b.code),
     pairStop: b => { home.pairStop(b.id); return true; },
-    login: (b, local) => { requireLocal(local); return home.login(String(b.password || ''), !!b.remember, b.user); },
-    forget: (b, local) => { requireLocal(local); return home.forget().then(() => true); },
+    login: (b, local) => { requireLocal(local); return home.login(String(b.password || ''), !!b.remember, b.user, b.target === 'mesh' ? 'mesh' : 'primary'); },
+    forget: (b, local) => { requireLocal(local); return home.forget(b.target === 'mesh' ? 'mesh' : 'primary').then(() => true); },
     phone: async (b, local) => {
       requireLocal(local);
       if (b.fresh) { keep.d.phoneKey = crypto.randomBytes(16).toString('base64url'); for (const s of [...streams]) if (!s.local) s.res.end(); }
