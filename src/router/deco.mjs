@@ -15,6 +15,8 @@ const digits = () => { let s = String(1 + crypto.randomInt(9)); while (s.length 
 const name64 = s => { try { const t = Buffer.from(String(s || ''), 'base64').toString('utf8'); return /\uFFFD/.test(t) ? String(s) : t.trim(); } catch { return String(s || ''); } };
 export const mac = s => String(s || '').replace(/[^0-9a-f]/gi, '').toUpperCase().replace(/(..)(?=.)/g, '$1:');
 const wire = m => mac(m).replace(/:/g, '-');
+// After signing in, -5002 no longer means a wrong password: the router has forgotten us and wants a new sign-in.
+const gone = c => Number(c) === -5002 || /timeout/i.test(String(c));
 const isErr = c => c !== undefined && c !== null && c !== 0 && c !== '0' && c !== '';
 
 function normBand(raw, wired) {
@@ -95,11 +97,12 @@ export class Deco {
     const r = await this.#raw(path, `sign=${sign}&data=${encodeURIComponent(data)}`, 'application/json');
     if (!r.data) {
       const ec = r.error_code ?? r.errorcode;
-      if (isErr(ec)) throw new RouterError(/timeout/i.test(String(ec)) ? 'session' : 'router', String(ec));
+      if (isErr(ec)) throw new RouterError(gone(ec) ? 'session' : 'router', String(ec));
       throw new RouterError('session', 'empty');
     }
     const d = crypto.createDecipheriv('aes-128-cbc', this.aes.key, this.aes.iv);
     let out; try { out = JSON.parse(Buffer.concat([d.update(Buffer.from(r.data, 'base64')), d.final()]).toString('utf8')); } catch { throw new RouterError('session', 'cannot read answer'); }
+    if (!login && gone(out.error_code ?? out.errorcode)) throw new RouterError('session', 'signed out');
     return out;
   }
 

@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { Keep } from '../src/keep.mjs';
 import { Home } from '../src/home.mjs';
+import { Deco } from '../src/router/deco.mjs';
+import { fakeDeco, HOUSE } from './fake-deco.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'diakoptis-hold-')), wait = ms => new Promise(r => setTimeout(r, ms));
 const until = async (f, ms = 5000) => { const t = Date.now(); while (Date.now() - t < ms) { if (f()) return true; await wait(20); } return false; };
@@ -39,6 +41,13 @@ try {
       dc.bl.clear(); home.meshAskedBlocked = 0; await home.refresh(); assert.ok(await until(() => dc.bl.has(SW)), 'survives a router that forgot'); assert.ok(keep.d.log.some(e => /ξανάκλεισε/.test(e.text[0])));
       await home.net([SW], true, 0, { force: true }); await home.refresh(); await wait(60);
       assert.equal(sp.bl.size + dc.bl.size, 0, 'opens on both and stays open'); assert.deepEqual(keep.d.held, {}); home.stop();
+    })(),
+    // A Deco that has forgotten us is signed in to again, without anyone noticing.
+    (async () => {
+      const f = await fakeDeco({ clients: HOUSE }), d = new Deco('127.0.0.1', { port: f.port }); await d.login('let-me-in');
+      for (const how of ['sealed', 'plain']) { f.state.expired = how; assert.equal((await d.clients()).length, HOUSE.length, how); }
+      f.state.expired = 'sealed'; const r = await d.setBlocked([{ mac: HOUSE[2].mac, name: 'Switch' }], true); assert.deepEqual(r.missed, []); assert.equal(f.state.blocked.size, 1); assert.equal(f.state.logins, 4);
+      await assert.rejects(new Deco('127.0.0.1', { port: f.port }).login('wrong'), e => e.code === 'password'); f.close();
     })(),
     // Two orders at once, from two phones: the last one counts.
     (async () => {
