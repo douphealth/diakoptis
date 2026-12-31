@@ -38,8 +38,9 @@ export class Keep {
     this.d.prefs = Object.assign({ theme: 'auto', manualRouter: '', manualMesh: '', alertNewDevices: true, guardNewDevices: false, pcNotes: true, guideDone: false, updates: false }, this.d.prefs || {});
     if (!this.d.remote) { this.d.remote = { ...makeCert('Home Remote'), device: crypto.randomUUID() }; this.save(); }
   }
-  save() { clearTimeout(this.t); this.t = setTimeout(() => this.saveNow(), 400); this.t.unref?.(); }
-  saveNow() { clearTimeout(this.t); try { const n = this.file + '.new'; fs.writeFileSync(n, JSON.stringify(this.d)); if (fs.existsSync(this.file)) fs.copyFileSync(this.file, this.file + '.old'); fs.renameSync(n, this.file); } catch (e) { console.error('could not save:', e.message); } }
+  // Things that only count along (minutes, last seen) may wait a minute; what the owner did is written at once. Nothing new, nothing written.
+  save(ms = 400) { const at = Date.now() + ms; if (this.t && this.due <= at) return; clearTimeout(this.t); this.due = at; this.t = setTimeout(() => this.saveNow(), ms); this.t.unref?.(); }
+  saveNow() { clearTimeout(this.t); this.t = null; try { const n = this.file + '.new', text = JSON.stringify(this.d); if (text === this.saved) return; fs.writeFileSync(n, text); this.saved = text; if (fs.existsSync(this.file)) fs.copyFileSync(this.file, this.file + '.old'); fs.renameSync(n, this.file); } catch (e) { console.error('could not save:', e.message); } }
   dev(m) { return this.d.devices[m] ||= {}; }
 
   // Safe backup export: strips ALL passwords (primary & mesh), private keys, certificates, and phone tokens.
@@ -52,6 +53,7 @@ export class Keep {
       if (k.room) o.room = k.room;
       if (k.owner) o.owner = k.owner;
       if (k.sorted) o.sorted = true;
+      if (k.uncounted) o.uncounted = true;
       if (k.protected) o.protected = true;
       if (k.note) o.note = k.note;
       if (Object.keys(o).length) devices[m] = o;
@@ -79,6 +81,7 @@ export class Keep {
         if (typeof k.room === 'string') d.room = k.room.slice(0, 12);
         if (typeof k.owner === 'string') d.owner = k.owner.slice(0, 32) || undefined;
         if (k.sorted === true) d.sorted = true;
+        if (k.uncounted === true) d.uncounted = true;
         if (typeof k.protected === 'boolean') d.protected = k.protected;
         if (typeof k.note === 'string') d.note = k.note.trim().slice(0, 120) || undefined;
       }

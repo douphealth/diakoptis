@@ -7,6 +7,8 @@ import { makeGuide } from './guide.js';
 import { makeOrder } from './order.js';
 import { makeSettings } from './settings.js';
 import { LOOKS } from './rooms.js';
+import { comes, LINE, why } from './next.js';
+import { flat } from './say.js';
 import { makeOf, nearly, SUPPORTED, REPO } from './makes.js';
 
 const $ = s => document.querySelector(s);
@@ -121,6 +123,7 @@ const WRONG = {
   session: ['Το router έκλεισε τη σύνδεση. Δοκίμασε ξανά.', 'The router closed the connection. Try again.'],
   newpassword: ['Το router θέλει πρώτα να ορίσεις δικό σου κωδικό. Άνοιξε τη σελίδα του, βάλε καινούριο και έλα πάλι εδώ.', 'The router first wants you to set a password of your own. Open its page, set a new one and come back.'],
   rules: ['Το κεντρικό router έχει ήδη δικούς του κανόνες για συσκευές. Δεν τους άλλαξα, για να μην κλείσει κάτι κατά λάθος.', 'The main router already has rules of its own for devices. I left them alone, so nothing gets cut by accident.'],
+  already: ['Είναι ήδη κλειστό.', 'Already closed.'],
   behind: ['Αυτή η συσκευή είναι στο Wi-Fi του Deco. Σύνδεσε πρώτα το Deco με τον κωδικό του.', 'This device is on the Deco Wi-Fi. Connect the Deco with its password first.'],
   norouter: ['Το router δεν απαντά. Δοκίμασε ξανά σε λίγο.', 'The router is not answering. Try again in a moment.'],
   self: ['Αυτό δεν κλείνει: είναι το router, προστατευμένη συσκευή ή ο υπολογιστής του Διακόπτη.', 'This one stays on: router, protected device, or the remote host.'],
@@ -188,7 +191,7 @@ const remText = ms => {
   const m = Math.ceil(s / 60);
   if (m < 60) return L ? `${m}m left` : `${m}λ`;
   const h = Math.floor(m / 60), rm = m % 60;
-  return L ? `${h}h ${rm}m` : `${h}ω ${rm}λ`;
+  return L ? `${h}h${rm ? ` ${rm}m` : ''}` : `${h}ω${rm ? ` ${rm}λ` : ''}`;
 };
 
 const seen = ms => {
@@ -202,7 +205,9 @@ function status(d) {
   if (busy.has(d.id)) return t(busy.get(d.id) ? ['Ανοίγει…', 'Opening…'] : ['Κλείνει…', 'Closing…']);
   if (d.blocked && String(d.schedBy).startsWith('limit:')) return t(['Τελείωσε ο χρόνος για σήμερα', 'Time is up for today']);
   if (d.blocked && d.schedBy) { const sc = view.schedules?.find(s => s.id === d.schedBy); if (sc) return t([`Από το πρόγραμμα, ως ${sc.end}`, `By schedule, until ${sc.end}`]); }
+  if (d.blocked && d.guardBlocked) return t(['Άγνωστη, κλειδωμένη έξω', 'Unknown, locked out']);
   if (d.blocked) return d.until ? t([`Χωρίς ίντερνετ · ανοίγει ${clock(d.until)} (${remText(d.until)})`, `Paused · opens ${clock(d.until)} (${remText(d.until)})`]) : t(['Κλειστή μέχρι να την ανοίξεις', 'Closed until you open it']);
+  if (d.end?.at > Date.now()) return t(d.end.free ? [`Ανοιχτή ως ${clock(d.end.at)} (${remText(d.end.at)})`, `Open until ${clock(d.end.at)} (${remText(d.end.at)})`] : [`Κλείνει στις ${clock(d.end.at)} (${remText(d.end.at)})`, `Closes at ${clock(d.end.at)} (${remText(d.end.at)})`]);
   if (d.behind && d.online) return t(['Στο Wi-Fi του Deco', 'On the Deco Wi-Fi']);
   if (!d.online) return t(d.seen ? seen(d.seen) : ['Δεν είναι συνδεδεμένη', 'Not connected']);
   if (d.power?.state === 'off') return t(['Κλειστή', 'Switched off']);
@@ -222,7 +227,7 @@ const LATER = [
 
 /* ---- interactive cutaway house + floating popover ---- */
 const tip = $('#tip'), pop = $('#pop');
-const closePop = () => { pop.hidden = true; popTarget = null; house.pick(null); };
+const closePop = (back = false) => { const g = back && popTarget && $(`#house [data-id="${popTarget.id}"], #house [data-room-btn="${popTarget.id}"]`); pop.hidden = true; popTarget = null; house.pick(null); g?.focus?.({ preventScroll: true }); };
 
 function placeOver(el, anchorEl) {
   const b = anchorEl.getBoundingClientRect(), s = $('.stage').getBoundingClientRect();
@@ -242,7 +247,7 @@ function openDevicePop(id, anchorEl) {
   if (window.innerWidth < 640 || !anchorEl) return card(id);
   popTarget = { type: 'device', id, anchor: anchorEl };
   house.pick(id); tip.hidden = true;
-  renderPop();
+  renderPop(); pop.querySelector('.pop-acts button')?.focus({ preventScroll: true });
 }
 
 function openRoomPop(roomId, anchorEl) {
@@ -250,7 +255,7 @@ function openRoomPop(roomId, anchorEl) {
   if (window.innerWidth < 640 || !anchorEl) return toRoom(roomId);
   popTarget = { type: 'room', id: roomId, anchor: anchorEl };
   tip.hidden = true;
-  renderPop();
+  renderPop(); pop.querySelector('.pop-acts button')?.focus({ preventScroll: true });
 }
 
 function roomState(r) {
@@ -259,8 +264,9 @@ function roomState(r) {
   return { r, all, can, cut, open: can.some(isOn), here: all.filter(d => d.online && isOn(d)).length, locked: all.filter(d => d.behind).length, busy: can.some(d => busy.has(d.id)), until: cut.length && cut.every(d => d.until) ? Math.min(...cut.map(d => d.until)) : 0 };
 }
 const toRoom = r => { closePop(); by = 'room'; filterStatus = 'all'; searchTerm = ''; tabTo('devices'); document.querySelector(`[data-h="${r}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+const shutN = n => [n === 1 ? '1 κλειστή' : `${n} κλειστές`, `${n} closed`];
 const roomText = R => R.can.length && !R.open ? (R.until ? [`Κλειστό ως ${clock(R.until)}`, `Closed until ${clock(R.until)}`] : ['Κλειστό μέχρι να το ανοίξεις', 'Closed until you open it'])
-  : [R.here ? (R.here === 1 ? '1 συσκευή ανοιχτή' : `${R.here} συσκευές ανοιχτές`) + (R.cut.length ? `, ${R.cut.length} κλειστές` : '') : R.cut.length ? `${R.cut.length} κλειστές` : 'Κανείς συνδεδεμένος τώρα', R.here ? (R.here === 1 ? '1 device on' : `${R.here} devices on`) + (R.cut.length ? `, ${R.cut.length} closed` : '') : R.cut.length ? `${R.cut.length} closed` : 'Nobody connected now'];
+  : [R.here ? (R.here === 1 ? '1 συσκευή ανοιχτή' : `${R.here} συσκευές ανοιχτές`) + (R.cut.length ? `, ${shutN(R.cut.length)[0]}` : '') : R.cut.length ? shutN(R.cut.length)[0] : 'Κανείς συνδεδεμένος τώρα', R.here ? (R.here === 1 ? '1 device on' : `${R.here} devices on`) + (R.cut.length ? `, ${R.cut.length} closed` : '') : R.cut.length ? `${R.cut.length} closed` : 'Nobody connected now'];
 
 function renderPop() {
   if (!popTarget || !view) { pop.hidden = true; return; }
@@ -269,25 +275,25 @@ function renderPop() {
     if (!d) return closePop();
     const canCut = usable(d) && ready() && !view.router.behind;
     const on = isOn(d);
-    pop.innerHTML = `<div class="pop-head"><div><b>${esc(t(d.name))}</b><small>${esc(status(d))}</small></div><button class="pop-close" type="button" data-pop-x aria-label="${esc(t(T.close))}">${I.x}</button></div>
+    put1(pop, `<div class="pop-head"><div><b>${esc(t(d.name))}</b><small>${esc(status(d))}</small></div><button class="pop-close" type="button" data-pop-x aria-label="${esc(t(T.close))}">${I.x}</button></div>
       <div class="pop-acts">
         ${canCut ? `<button class="pop-btn ${on ? 'primary' : 'open-act'}" type="button" data-pop-net="${d.id}">${ico(on ? 'zap' : 'wifi')} ${esc(t(on ? ['Κλείσε το ίντερνετ', 'Cut internet'] : ['Άνοιξε το ίντερνετ', 'Open internet']))}</button>` : ''}
         ${canCut && on ? `<button class="pop-btn" type="button" data-pop-hour="${d.id}">${I.clock} ${esc(t(['Κλείσε 1 ώρα', 'Pause 1h']))}</button>` : ''}
         ${canCut && !on && d.until ? `<button class="pop-btn" type="button" data-pop-ext="${d.id}">${I.clock} +30${L ? 'm' : 'λ'}</button>` : ''}
         ${d.power ? `<button class="pop-btn" type="button" data-pw="${d.id}">${I.power} ${esc(t(d.power.state === 'on' ? ['Κλείσε TV', 'TV off'] : ['Άναψε TV', 'TV on']))}</button>` : ''}
         <button class="pop-btn" type="button" data-card="${d.id}" style="${!canCut || (!d.power && !on && !d.until) ? 'grid-column:1/-1' : ''}">${I.edit} ${esc(t(['Λεπτομέρειες', 'Details']))}</button>
-      </div>`;
+      </div>`);
     const g = $(`#house [data-id="${d.id}"] .halo`) || popTarget.anchor;
     if (g) placeOver(pop, g);
   } else if (popTarget.type === 'room') {
     const r = popTarget.id;
     const R = roomState(r), ds = R.can, anyOn = R.open;
     const whole = ready() && !view.router.behind;
-    pop.innerHTML = `<div class="pop-head"><div><b>${esc(t(ROOM[r]))}</b><small>${esc(t([...roomText(R)]))}</small></div><button class="pop-close" type="button" data-pop-x aria-label="${esc(t(T.close))}">${I.x}</button></div>
+    put1(pop, `<div class="pop-head"><div><b>${esc(t(ROOM[r]))}</b><small>${esc(t([...roomText(R)]))}</small></div><button class="pop-close" type="button" data-pop-x aria-label="${esc(t(T.close))}">${I.x}</button></div>
       <div class="pop-acts">
         ${whole && ds.length ? `<button class="pop-btn ${anyOn ? 'primary' : 'open-act'}" type="button" data-roomcut="${r}">${ico(anyOn ? 'zap' : 'wifi')} ${esc(t(anyOn ? ['Κλείσε το δωμάτιο', 'Close the room'] : ['Άνοιξε το δωμάτιο', 'Open the room']))}</button>` : ''}
         <button class="pop-btn" type="button" data-room-focus="${r}" style="grid-column:1/-1">${I.devices} ${esc(t(['Δες τις συσκευές', 'View devices']))}</button>
-      </div>`;
+      </div>`);
     const rm = $(`#house [data-room-btn="${r}"]`) || popTarget.anchor;
     if (rm) placeOver(pop, rm);
   }
@@ -319,23 +325,35 @@ $('#house').addEventListener('focusout', () => { tip.hidden = true; });
 /* ---- actions & toasts ---- */
 let toastT;
 const toast = (html, ms = 9000) => {
-  const el = $('#toast'); el.hidden = true; el.innerHTML = html; void el.offsetWidth; el.hidden = false;
+  const el = $('#toast'), home = $('#sheet').open ? $('#sheet') : document.body; if (el.parentNode !== home) home.append(el); el.hidden = true; el.innerHTML = html; void el.offsetWidth; el.hidden = false;
   clearTimeout(toastT); toastT = setTimeout(() => { el.hidden = true; }, ms); return el;
 };
+// Deleted, with a way back.
+const gone = (name, back) => { const el = toast(`<div class="top"><span>${esc(t([`Διαγράφηκε: ${name}`, `Deleted: ${name}`]))}</span>${undoBtn()}</div>`); el.querySelector('.undo').onclick = () => { el.hidden = true; back().catch(e => say(wrong(e))); }; };
 const say = (m, ms) => toast(`<div class="top"><span>${esc(m)}</span></div>`, ms || 5500);
 
+// How things are at this moment, so that one press on Undo brings back exactly that: also the timers and the schedules.
+const snap = ids => ids.map(i => view.devices.find(d => d.id === i)).filter(Boolean).map(d => ({ id: d.id, blocked: d.blocked, until: d.until, schedBy: d.schedBy, end: d.end || null }));
+const undo = (el, was) => { const b = el.querySelector('.undo'); if (b) b.onclick = async () => { el.hidden = true; for (const x of was) busy.set(x.id, !x.blocked); paint(); try { await wire.act('restore', { list: was }); } catch (e) { say(wrong(e)); } for (const x of was) busy.delete(x.id); paint(); }; };
+const nameOf = ids => ids.length === 1 ? [0, 1].map(i => view.devices.find(d => d.id === ids[0])?.name[i] || '') : [`${ids.length} συσκευές`, `${ids.length} devices`];
+const undoBtn = () => `<button class="undo" type="button">${esc(t(T.undo))}</button>`;
+
 async function put(ids, on, { minutes = 0, shut = false, quiet = false, force = false } = {}) {
+  const end = minutes ? Date.now() + minutes * 60000 : 0, many = ids.length > 1;
   const list = ids.filter(i => {
     const d = view.devices.find(x => x.id === i);
     if (!d || !usable(d)) return false;
-    if (!on && !force && ids.length > 1 && d.protected) return false;
-    return minutes || d.blocked === on;
+    if (on) return d.blocked;
+    if (!force && many && d.protected) return false;
+    // In a group, what is already closed for as long or longer is left as it is.
+    return !d.blocked || (minutes ? !many || (d.until && d.until < end) : !!d.until);
   });
   if (!ready()) { gate(); return false; }
   if (!list.length) {
-    if (!quiet) say(t(on ? ['Είναι ήδη ανοιχτά.', 'Already open.'] : ['Δεν υπάρχει κάτι να κλείσει (οι προστατευμένες μένουν ανοιχτές).', 'Nothing to cut (protected devices stay on).']));
+    if (!quiet) say(t(on ? ['Είναι ήδη ανοιχτά.', 'Already open.'] : ids.some(i => view.devices.find(x => x.id === i)?.blocked) ? ['Είναι ήδη κλειστά.', 'Already closed.'] : ['Δεν υπάρχει κάτι να κλείσει (οι προστατευμένες μένουν ανοιχτές).', 'Nothing to close (protected devices stay on).']));
     return false;
   }
+  const was = snap(list);
   for (const i of list) busy.set(i, on);
   if (navigator.vibrate) navigator.vibrate(12);
   paint();
@@ -351,25 +369,48 @@ async function put(ids, on, { minutes = 0, shut = false, quiet = false, force = 
   if (bad) { say(wrong(bad)); return false; }
   if (quiet) return true;
   const one = list.length === 1 && t(view.devices.find(d => d.id === list[0]).name), k = list.length;
-  const till = minutes ? [` ως ${clock(Date.now() + minutes * 60000)}`, ` until ${clock(Date.now() + minutes * 60000)}`] : one ? [', μέχρι να ανοίξεις το ίντερνετ', ', until you open it'] : [', μέχρι να τις ανοίξεις', ', until you open them'];
+  const till = minutes ? [` ως ${clock(end)}`, ` until ${clock(end)}`] : one ? [', μέχρι να ανοίξεις το ίντερνετ', ', until you open it'] : [', μέχρι να τις ανοίξεις', ', until you open them'];
   const el = toast(
     `<div class="top"><span>${esc(on
       ? t(one ? [`${one}: έχει πάλι ίντερνετ`, `${one}: internet is back`] : [`${k} συσκευές έχουν πάλι ίντερνετ`, `${k} devices are back online`])
       : t(one ? [`${one}: έκλεισε${till[0]}`, `${one}: closed${till[1]}`] : [`Έκλεισαν ${k} συσκευές${till[0]}`, `${k} devices closed${till[1]}`])
-    )}</span><button class="undo" type="button">${esc(t(T.undo))}</button></div>` +
-    (on || minutes ? '' : `<div class="later"><span>${esc(t(['Ή να ανοίξει μόνο του:', 'Or open by itself:']))}</span>${LATER.map((l, i) => `<button type="button" data-l="${i}">${esc(t(l[2]))}</button>`).join('')}</div>`),
-    on ? 6500 : 12000
+    )}</span>${undoBtn()}</div>` +
+    (minutes ? '' : on ? `<div class="later"><span>${esc(t(['Ή μόνο για λίγο:', 'Or only for a while:']))}</span>${LATER.slice(0, 3).map((l, i) => `<button type="button" data-o="${i}">${esc(t(l[0]))}</button>`).join('')}</div>` : `<div class="later"><span>${esc(t(['Ή να ανοίξει μόνο του:', 'Or open by itself:']))}</span>${LATER.map((l, i) => `<button type="button" data-l="${i}">${esc(t(l[2]))}</button>`).join('')}</div>`),
+    on ? 9000 : 12000
   );
-  el.querySelector('.undo').onclick = () => { el.hidden = true; put(list, !on, { quiet: true, force: true }); };
+  undo(el, was);
   el.querySelectorAll('[data-l]').forEach(b => {
     b.onclick = async () => {
       const m = LATER[b.dataset.l][1](); el.hidden = true;
-      if (await put(list, false, { minutes: m, quiet: true, force: true })) {
-        say(t([`Θα ανοίξει μόνο του στις ${clock(Date.now() + m * 60000)}`, `Opens automatically at ${clock(Date.now() + m * 60000)}`]));
-      }
+      try { await wire.act('extendTimer', { ids: list, minutes: m }); say(t([`Θα ανοίξει μόνο του στις ${clock(Date.now() + m * 60000)}`, `Opens automatically at ${clock(Date.now() + m * 60000)}`])); } catch (e) { say(wrong(e)); }
     };
   });
+  el.querySelectorAll('[data-o]').forEach(b => { b.onclick = () => { el.hidden = true; openFor(list, LATER[b.dataset.o][1](), was); }; });
   return true;
+}
+
+// Open now, and close again by itself.
+async function openFor(ids, minutes, before = null) {
+  if (!ready()) { gate(); return false; }
+  const list = ids.filter(i => { const d = view.devices.find(x => x.id === i); return d && usable(d); }), was = before || snap(list), shut = list.filter(i => view.devices.find(d => d.id === i).blocked), at = Date.now() + minutes * 60000; if (!list.length) return false;
+  for (const i of shut) busy.set(i, true); if (navigator.vibrate) navigator.vibrate(12); paint(); let bad = null;
+  try { await wire.act('openFor', { ids: list, minutes }); } catch (e) { bad = e; }
+  for (const i of shut) busy.delete(i); paint(); if (bad) { say(wrong(bad)); return false; }
+  const n = nameOf(list); undo(toast(`<div class="top"><span>${esc(t([`${n[0]}: ίντερνετ ως τις ${clock(at)}, μετά κλείνει πάλι`, `${n[1]}: internet until ${clock(at)}, then closed again`]))}</span>${undoBtn()}</div>`), was); return true;
+}
+// Close in a while: whoever is in the middle of something has time to finish.
+async function closeIn(ids, wait, minutes = 0) {
+  if (!ready()) { gate(); return false; }
+  const list = ids.filter(i => { const d = view.devices.find(x => x.id === i); return d && usable(d) && !d.blocked; }), was = snap(list), at = Date.now() + wait * 60000; if (!list.length) { say(t(WRONG.already)); return false; }
+  try { await wire.act('closeIn', { ids: list, wait, minutes }); } catch (e) { say(wrong(e)); return false; }
+  const n = nameOf(list); if (navigator.vibrate) navigator.vibrate(12);
+  undo(toast(`<div class="top"><span>${esc(t([`${n[0]}: κλείνει στις ${clock(at)}${minutes ? `, ως τις ${clock(at + minutes * 60000)}` : ''}`, `${n[1]}: closes at ${clock(at)}${minutes ? `, until ${clock(at + minutes * 60000)}` : ''}`]))}</span>${undoBtn()}</div>`), was); return true;
+}
+async function plan(s) {
+  try {
+    const r = await wire.act('saveSchedule', { schedule: { enabled: true, shutTvs: false, ...s } });
+    const el = toast(`<div class="top"><span>${esc(t([`Έτοιμο: «${s.name}», ${s.start} – ${s.end}`, `Done: “${s.name}”, ${s.start} – ${s.end}`]))}</span>${r?.id ? undoBtn() : ''}</div>`), b = el.querySelector('.undo'); if (b) b.onclick = () => { el.hidden = true; wire.act('deleteSchedule', { id: r.id }).catch(e => say(wrong(e))); }; return true;
+  } catch (e) { say(wrong(e)); return false; }
 }
 
 async function runScene(id) {
@@ -377,17 +418,18 @@ async function runScene(id) {
   const sc = view.scenes.find(s => s.id === id);
   if (!sc) return;
   if (navigator.vibrate) navigator.vibrate(15);
+  const was = snap(view.devices.map(d => d.id));
   try {
     const res = await wire.act('runScene', { id });
     if (!res?.count) {
-      say(t([`${t(sc.name)}: είναι ήδη σε αυτή την κατάσταση.`, `${t(sc.name)}: already in that state.`]));
+      say(t([`${t(sc.name)}: είναι ήδη έτσι.`, `${t(sc.name)}: it is already so.`]));
       return;
     }
     const el = toast(
-      `<div class="top"><span>${esc(t([`${t(sc.name)}: ${res.on ? 'άνοιξαν' : 'έκλεισαν'} ${res.count} συσκευές${res.minutes ? ` (ως ${clock(Date.now() + res.minutes * 60000)})` : ''}`, `${t(sc.name)}: ${res.on ? 'opened' : 'paused'} ${res.count} devices${res.minutes ? ` (until ${clock(Date.now() + res.minutes * 60000)})` : ''}`]))}</span><button class="undo" type="button">${esc(t(T.undo))}</button></div>`,
+      `<div class="top"><span>${esc(t([`${t(sc.name)}: ${(res.on ? 'άνοιξ' : 'έκλεισ') + (res.count === 1 ? 'ε 1 συσκευή' : `αν ${res.count} συσκευές`)}${res.minutes ? ` (ως ${clock(Date.now() + res.minutes * 60000)})` : ''}`, `${t(sc.name)}: ${res.on ? 'opened' : 'closed'} ${res.count === 1 ? '1 device' : res.count + ' devices'}${res.minutes ? ` (until ${clock(Date.now() + res.minutes * 60000)})` : ''}`]))}</span><button class="undo" type="button">${esc(t(T.undo))}</button></div>`,
       9000
     );
-    el.querySelector('.undo').onclick = () => { el.hidden = true; put(res.ids, !res.on, { quiet: true, force: true }); };
+    undo(el, was.filter(x => res.ids.includes(x.id)));
   } catch (e) { say(wrong(e)); }
 }
 
@@ -410,7 +452,12 @@ const gate = () => {
 };
 
 /* ---- rendering helpers ---- */
-const put1 = (el, html) => { if (el && el.__h !== html) { el.__h = html; el.innerHTML = html; } };
+// The same button after a redraw: whoever walks with the keyboard does not lose their place.
+const markOf = f => !f || f === document.body ? '' : f.id ? '#' + CSS.escape(f.id) : f.tagName + Object.entries(f.dataset).map(([k, v]) => `[data-${k.replace(/[A-Z]/g, c => '-' + c.toLowerCase())}="${CSS.escape(v)}"]`).join('');
+const put1 = (el, html) => {
+  if (!el || el.__h === html) return; const f = el.contains(document.activeElement) ? markOf(document.activeElement) : '';
+  el.__h = html; el.innerHTML = html; if (f) el.querySelector(f)?.focus({ preventScroll: true });
+};
 const toggle = (d, big = '') => `<button class="sw ${busy.has(d.id) ? 'busy' : ''} ${big}" type="button" role="switch" aria-checked="${isOn(d)}" data-net="${d.id}" aria-label="${esc(t(['Ίντερνετ για ', 'Internet for ']) + t(d.name))}"></button>`;
 const pwBtn = d => d.power ? `<button class="pw ${d.power.state === 'on' && !d.blocked ? 'on' : ''} ${powering.has(d.id) ? 'busy' : ''}" type="button" data-pw="${d.id}" aria-label="${esc(t(d.power.state === 'on' ? ['Κλείσε: ', 'Switch off: '] : d.power.paired ? ['Άναψε ή κλείσε: ', 'Switch on or off: '] : ['Σύνδεσε τηλεχειριστήριο: ', 'Connect remote: ']) + t(d.name))}">${I.power}</button>` : '<span></span>';
 
@@ -430,11 +477,11 @@ function row(d, max) {
           : '';
   const bdgs = [
     d.guardBlocked ? `<span class="bdg b-new">${esc(t(['ΑΓΝΩΣΤΗ', 'UNKNOWN']))}</span>` : d.isNew ? `<span class="bdg b-new">${esc(t(['ΝΕΑ', 'NEW']))}</span>` : '',
-    d.protected ? `<span class="bdg b-prot" title="${esc(t(['Προστατευμένη', 'Protected']))}">🛡</span>` : '',
+    d.protected ? `<span class="bdg b-prot" role="img" aria-label="${esc(t(['Προστατευμένη', 'Protected']))}" title="${esc(t(['Προστατευμένη', 'Protected']))}">${I.shield}</span>` : '',
     own ? `<span class="bdg b-own">${esc(own.name)}</span>` : '',
     netBadge,
     band && d.online ? `<span class="bdg b-band">${esc(band)}</span>` : '',
-    d.blocked && d.until ? `<span class="bdg b-tm">⏱ ${esc(remText(d.until))}</span>` : '',
+    d.blocked && d.until ? `<span class="bdg b-tm">${I.clock} ${esc(remText(d.until))}</span>` : d.end?.at > Date.now() ? `<span class="bdg b-tm">${I.clock} ${esc(remText(d.end.at))}</span>` : '',
   ].filter(Boolean).join('');
   const stText = use() && !d.blocked && !busy.has(d.id)
     ? [d.down + d.up >= 1 ? t(['Τώρα', 'Now']) + ' ' + speed(d.down + d.up) : '', t(['σήμερα', 'today']) + ' ' + amount(d.today)].filter(Boolean).join(', ').replace(/^σ/, 'Σ').replace(/^t/, 'T')
@@ -501,7 +548,7 @@ function paintNow() {
   const protCount = can.filter(d => d.protected).length;
   const whole = ready() && !v.router.behind, hidden = dev.filter(d => d.behind && d.online).length;
 
-  document.documentElement.lang = L ? 'en' : 'el';
+  if (document.documentElement.lang !== (L ? 'en' : 'el') || !paint.named) { paint.named = true; document.documentElement.lang = L ? 'en' : 'el'; for (const [q, n] of [['.stage', ['Το σπίτι', 'The house']], ['#nav', ['Ενότητες', 'Sections']], ['#net', ['Το δίκτυο', 'The network']], ['#family', ['Οικογένεια', 'Family']], ['#themeBtn', ['Θέμα', 'Theme']]]) $(q)?.setAttribute('aria-label', t(n)); }
   $('#mark').textContent = t(T.mark); document.title = (v.asks?.length ? `(${v.asks.length}) ` : '') + t(T.mark);
   $('#langBtn').textContent = t(T.lang); $('#langBtn').lang = L ? 'el' : 'en';
   $('#phoneBtn').innerHTML = `${I.phone}<span>${esc(t(T.phone))}</span>`;
@@ -607,13 +654,11 @@ function paintNow() {
 
   // Alerts: new devices, a Deco that hides others, running timers
   const newDevs = dev.filter(d => d.isNew && (d.online || d.guardBlocked));
-  const timedDevs = dev.filter(d => d.blocked && d.until && d.until > Date.now()).sort((a, b) => a.until - b.until);
   const nat = v.mesh?.natDetected;
   const alertsHtml = [
     ...fam.alerts(),
     ...newDevs.map(d => `<div class="alert-card new-dev"><div class="alert-head"><span class="alert-ico">${d.guardBlocked ? I.shield : I.alert}</span><div><b>${esc(t(d.guardBlocked ? ['Άγνωστη συσκευή, κλειδώθηκε έξω', 'Unknown device, locked out'] : ['Νέα συσκευή στο Wi-Fi!', 'New device joined Wi-Fi!']))}</b><small>${esc(t(d.name))}${d.maker ? ` · ${esc(d.maker)}` : ''}${d.ip ? ` · ${esc(d.ip)}` : ''}</small></div></div><div class="alert-btns">${d.guardBlocked ? `<button class="mini-btn mint" type="button" data-ack-allow="${d.id}">${esc(t(['Επίτρεψε & Άνοιξε', 'Allow & Unblock']))}</button>` : (whole && usable(d) ? `<button class="mini-btn brick" type="button" data-new-cut="${d.id}">${esc(t(['Κλείσε τώρα', 'Block now']))}</button>` : '')}<button class="mini-btn" type="button" data-card="${d.id}">${esc(t(['Ονόμασέ την', 'Name it']))}</button>${d.guardBlocked ? '' : `<button class="mini-btn mint" type="button" data-ack="${d.id}">${esc(t(['Εμπιστεύομαι', 'Trust']))}</button>`}</div></div>`),
     nat && whole ? `<div class="alert-card" id="away"><div class="alert-head"><span class="alert-ico">${I.wifi}</span><div><b>${esc(t(['Ο υπολογιστής είναι σε άλλο Wi-Fi', 'This computer is on another Wi-Fi']))}</b><small>${esc(t([`Από εδώ δεν βλέπω ούτε κλείνω τις ${nat.hiddenCount > 1 ? nat.hiddenCount + ' ' : ''}συσκευές του Deco. Χρειάζεται το Wi-Fi του Deco.`, `From here I cannot see or close the ${nat.hiddenCount > 1 ? nat.hiddenCount + ' ' : ''}devices of the Deco. It needs the Wi-Fi of the Deco.`]))}</small></div></div>${v.local && nat.back?.length ? `<div class="alert-btns">${nat.back.map(n => `<button class="btn" type="button" data-join="${esc(n)}">${esc(t([`Σύνδεση στο «${n}»`, `Join “${n}”`]))}</button>`).join('')}</div>` : ''}${nat.mac ? `<details class="away"><summary>${esc(t(nat.blocked ? ['Το Deco είναι κλειστό', 'The Deco is closed'] : ['Ή κλείσε ολόκληρο το Deco από εδώ', 'Or close the whole Deco from here']))}</summary><div class="alert-btns">${nat.blocked ? `<button class="mini-btn mint" type="button" data-mesh-gw="1">${esc(t(['Άνοιξε το Deco', 'Open the Deco']))}</button>` : `<button class="mini-btn" type="button" data-mesh-gw-m="60">${esc(t(['Για 1 ώρα', 'For 1 hour']))}</button><button class="mini-btn brick" type="button" data-mesh-gw="0">${esc(t(['Μέχρι να το ανοίξω', 'Until I open it']))}</button>`}</div></details>` : ''}</div>` : '',
-    timedDevs.length ? `<div class="alert-card"><div class="alert-head"><span class="alert-ico">${I.clock}</span><div><b>${esc(t(timedDevs.length === 1 ? ['1 ενεργός χρονοδιακόπτης', '1 active timer'] : [`${timedDevs.length} ενεργοί χρονοδιακόπτες`, `${timedDevs.length} active timers`]))}</b><small>${esc(t(['Θα ανοίξουν αυτόματα στην ώρα τους', 'Will reconnect automatically']))}</small></div></div>${timedDevs.slice(0, 4).map(d => `<div class="timer-row"><div class="timer-info"><b>${esc(t(d.name))}</b><span data-cd="${d.until}">${esc(clock(d.until))} · ${esc(remText(d.until))}</span></div><div class="timer-acts"><button class="mini-btn" type="button" data-ext="${d.id}" data-add="30">+30${L ? 'm' : 'λ'}</button><button class="mini-btn mint" type="button" data-open-now="${d.id}">${esc(t(['Άνοιξε', 'Open']))}</button></div></div>`).join('')}</div>` : '',
   ].filter(Boolean).join('');
   put1($('#alerts'), alertsHtml ? `<div class="alert-stack">${alertsHtml}</div>` : '');
 
@@ -626,12 +671,13 @@ function paintNow() {
   const subParts = whole
     ? [c ? t(c === 1 ? ['1 κλειστή', '1 closed'] : [`${c} κλειστές`, `${c} closed`]) : hidden ? '' : t(['Όλες ελεύθερες', 'All open']),
       hidden ? t(hidden === 1 ? ['1 ακόμα περιμένει το Deco', '1 more waits for the Deco'] : [`${hidden} ακόμα περιμένουν το Deco`, `${hidden} more wait for the Deco`]) : '',
-      protCount ? t([`${protCount} προστατευμένες`, `${protCount} protected`]) : '',
+      protCount ? t([protCount === 1 ? '1 προστατευμένη' : `${protCount} προστατευμένες`, `${protCount} protected`]) : '',
       v.down + v.up >= 1 ? speed(v.down + v.up) : ''].filter(Boolean).join(' · ')
     : dev.length ? t(['Πάτησε μία συσκευή στο σπίτι ή στη λίστα.', 'Tap any device in the house or list.']) : '';
 
   put1($('#master'), `<div class="master-card ${quiet ? 'is-quiet' : ''}"><div class="master-top"><div><div class="master-kicker">${I.wifi} ${esc(t(T.all))}</div><h1 id="headline">${esc(headline)}</h1><p class="master-sub">${esc(subParts)}</p></div>${whole && can.length ? `<button class="rocker" type="button" role="switch" aria-checked="${!!k}" aria-label="${esc(t(T.all))}" data-all><i></i></button>` : ''}</div>${whole && can.length && k ? `<div class="master-timers"><span>${esc(t(['Μόνο για λίγο:', 'Just for a while:']))}</span><button class="mt-pill" type="button" data-all-m="30">30${L ? 'm' : 'λ'}</button><button class="mt-pill" type="button" data-all-m="60">1${L ? 'h' : 'ω'}</button><button class="mt-pill" type="button" data-all-m="120">2${L ? 'h' : 'ω'}</button><button class="mt-pill" type="button" data-all-m="morning">${esc(t(['Ως 07:00', 'Until 07:00']))}</button></div>` : ''}</div>`);
 
+  put1($('#next'), whole ? nextCard(v) : '');
   put1($('#guide'), guide.card(whole)); guide.live();
   fam.paint(whole);
 
@@ -690,6 +736,24 @@ function paintNow() {
   if (!pop.hidden) renderPop();
 }
 
+// What comes next, all in one place: timers, schedules and the time of the children, each with the one press that changes it.
+function nextCard(v) {
+  const l = comes(v), top = l.slice(0, nextCard.all ? 30 : 4), b = (attr, p, c = '') => `<button class="mini-btn ${c}" type="button" ${attr}>${esc(t(p))}</button>`, half = '+30' + (L ? 'm' : 'λ');
+  const hint = v.hint && v.hint.ids.some(id => v.devices.some(d => d.id === id)) ? v.hint : null, who = hint && nameOf(hint.ids.filter(id => v.devices.some(d => d.id === id)));
+  const tip = hint ? `<div class="alert-card hint-card"><div class="alert-head"><span class="alert-ico">${I.spark}</span><div><b>${esc(t([`Να το κάνω μόνο μου;`, `Shall I do this for you?`]))}</b><small>${esc(t([`Τις ${hint.days} από τις τελευταίες μέρες έκλεισες γύρω στις ${hint.start}: ${who[0]}.`, `On ${hint.days} of the last days you closed ${who[1]} around ${hint.start}.`]))}</small></div></div><div class="alert-btns"><button class="btn" type="button" data-hint="yes">${esc(t([`Κάθε μέρα ${hint.start} – ${hint.end}`, `Every day ${hint.start} – ${hint.end}`]))}</button><button class="mini-btn" type="button" data-hint="no">${esc(t(['Όχι, ευχαριστώ', 'No, thanks']))}</button></div></div>` : '';
+  if (!l.length) return tip;
+  return tip + `<div class="sec-head"><h2>${esc(t(['Τι ακολουθεί', 'Coming up']))}</h2>${l.length > 4 ? `<button class="sec-add" type="button" data-next-all>${esc(t(nextCard.all ? ['Λιγότερα', 'Less'] : [`Όλα (${l.length})`, `All (${l.length})`]))}</button>` : ''}</div><ol class="next">${top.map(o => {
+    const ids = o.ids.join(' '), acts = o.kind === 'open' ? b(`data-ext="${ids}" data-add="30"`, [half, half]) + b(`data-open-now="${ids}"`, ['Άνοιξε', 'Open'], 'mint')
+      : o.kind === 'back' ? b(`data-ext="${ids}" data-add="30"`, [half, half]) + b(`data-stay="${ids}"`, ['Μείνε ανοιχτό', 'Stay open'])
+      : o.kind === 'close' ? b(`data-ext="${ids}" data-add="30"`, [half, half]) + b(`data-stay="${ids}"`, ['Ακύρωση', 'Cancel'])
+      : o.kind === 'sched' ? b(`data-tonight="${esc(o.sid)}" data-more="30"`, [half, half]) + (o.shift ? b(`data-tonight="${esc(o.sid)}" data-clear`, ['Όπως πάντα', 'As usual']) : b(`data-tonight="${esc(o.sid)}" data-skip`, ['Όχι απόψε', 'Not this time']))
+      : o.kind === 'sched-end' ? b(`data-tonight="${esc(o.sid)}" data-more="30"`, [`Άνοιξε ${half}`, `Open ${half}`]) + b(`data-tonight="${esc(o.sid)}" data-skip`, ['Άνοιξε', 'Open'], 'mint')
+      : o.kind === 'sched-skip' ? b(`data-tonight="${esc(o.sid)}" data-clear`, ['Βάλ’ το πάλι', 'Bring it back']) : b(`data-give="${esc(o.pid)}" data-min="30"`, [half, half]);
+    return `<li class="nx nx-${o.kind}"><time>${o.about ? '~' : ''}${esc(clock(o.at))}</time><div><b>${esc(t(LINE[o.kind](o.names)))}</b><small data-in="${o.at}">${esc(inText(o.at))}</small></div><span class="nx-acts">${acts}</span></li>`;
+  }).join('')}</ol>`;
+}
+const inText = at => { const m = Math.max(1, Math.ceil((at - Date.now()) / 60000)); return t(m < 60 ? [m === 1 ? 'σε 1 λεπτό' : `σε ${m} λεπτά`, `in ${m} min`] : [`σε ${Math.floor(m / 60)}ω${m % 60 ? ` ${m % 60}λ` : ''}`, `in ${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}`]); };
+
 const sceneTime = sc => sc.mode === 'open' ? t(['Ανοίγει', 'Opens']) : sc.untilHour != null ? t([`Ως ${String(sc.untilHour).padStart(2, '0')}:00`, `Until ${String(sc.untilHour).padStart(2, '0')}:00`]) : sc.minutes ? (sc.minutes % 60 ? t([`${sc.minutes} λεπτά`, `${sc.minutes} min`]) : t([sc.minutes === 60 ? '1 ώρα' : `${sc.minutes / 60} ώρες`, sc.minutes === 60 ? '1 hour' : `${sc.minutes / 60} hours`])) : t(['Ώσπου να ανοίξει', 'Until opened']);
 
 // Where the internet comes from and how it reaches the devices, in one look.
@@ -715,7 +779,7 @@ function paintWorkspace(v, dev, can, near, far, whole) {
     if (ws.__tab !== 'devices') {
       ws.__tab = 'devices';
       ws.__h = null;
-      ws.innerHTML = `<div class="toolbar"><div class="search-box">${I.search}<input id="searchIn" type="search" autocomplete="off" spellcheck="false"><button class="search-clear" id="searchClr" type="button" hidden>${I.x}</button></div><div class="filter-row" id="filters"></div></div><div id="list"></div>`;
+      ws.innerHTML = `<div class="toolbar"><div class="search-box">${I.search}<input id="searchIn" type="search" autocomplete="off" spellcheck="false"><button class="search-clear" id="searchClr" type="button" hidden aria-label="${esc(t(['Καθάρισε', 'Clear']))}">${I.x}</button></div><div class="filter-row" id="filters"></div></div><div id="list"></div>`;
       const sin = $('#searchIn');
       sin.value = searchTerm;
       sin.oninput = () => { searchTerm = sin.value; $('#searchClr').hidden = !searchTerm; paint(); };
@@ -723,7 +787,7 @@ function paintWorkspace(v, dev, can, near, far, whole) {
     }
     const sin = $('#searchIn');
     if (sin) {
-      sin.placeholder = t(matchMedia('(pointer:fine)').matches ? ['Αναζήτηση συσκευής, δωματίου, IP… (πάτα /)', 'Search device, room, IP… (press /)'] : ['Αναζήτηση', 'Search']);
+      sin.ariaLabel = t(['Αναζήτηση συσκευής', 'Search devices']); sin.placeholder = t(matchMedia('(pointer:fine)').matches ? ['Αναζήτηση συσκευής, δωματίου, IP… (πάτα /)', 'Search device, room, IP… (press /)'] : ['Αναζήτηση', 'Search']);
       $('#searchClr').hidden = !searchTerm;
     }
 
@@ -741,14 +805,14 @@ function paintWorkspace(v, dev, can, near, far, whole) {
 
     const people = v.people || [];
     // Apply search + status filter
-    const needle = searchTerm.trim().toLowerCase();
+    const needle = flat(searchTerm);
     const matches = d => {
       if (filterStatus === 'on' && (!isOn(d) || !d.online)) return false;
       if (filterStatus === 'cut' && isOn(d)) return false;
       if (!needle) return true;
       const own = d.owner && personOf(d.owner)?.name || '';
-      const hay = `${t(d.name)} ${d.name.join(' ')} ${d.maker} ${d.model} ${d.ip} ${d.id} ${t(ROOM[d.room] || '')} ${own} ${d.note || ''}`.toLowerCase();
-      return hay.includes(needle);
+      const hay = flat(`${d.name.join(' ')} ${d.maker} ${d.model} ${d.ip} ${d.id} ${(ROOM[d.room] || []).join(' ')} ${(KIND[d.kind] || []).join(' ')} ${own} ${d.note || ''}`);
+      return needle.split(' ').every(w => hay.includes(w));
     };
     const visNear = near.filter(matches), visFar = far.filter(matches);
 
@@ -760,7 +824,7 @@ function paintWorkspace(v, dev, can, near, far, whole) {
       for (const p of people) {
         const l = visNear.filter(d => d.owner === p.id);
         if (!l.length) continue;
-        const u = l.filter(d => usable(d) && !d.protected), o = u.some(isOn);
+        const u = v.devices.filter(d => usable(d) && !d.protected && d.owner === p.id && lives(d)), o = u.some(isOn);
         g.push({ key: 'per-' + p.id, list: l, head: `<span class="p-av p-${esc(p.color || 'gold')}" style="width:24px;height:24px;font-size:12px">${esc(p.name.slice(0, 1).toUpperCase())}</span><span>${esc(p.name)}</span><span class="rm-cnt">${l.filter(isOn).length}/${l.length}</span><span class="sp"></span>${whole && u.length ? `<button type="button" data-pcut="${esc(p.id)}">${esc(t(o ? T.cutRoom : T.openRoom))}</button>` : ''}` });
       }
       const rest = visNear.filter(d => !d.owner || !people.some(p => p.id === d.owner));
@@ -769,8 +833,8 @@ function paintWorkspace(v, dev, can, near, far, whole) {
       for (const r of roomIds()) {
         const l = visNear.filter(d => d.room === r);
         if (!l.length) continue;
-        const u = l.filter(d => usable(d) && !d.protected), o = u.some(isOn);
-        g.push({ key: r, list: l, head: `<span>${esc(t(ROOM[r]))}</span><span class="rm-cnt">${l.filter(isOn).length}/${l.length}</span><span class="sp"></span>${whole && u.length > 0 && l.length > 1 ? `<button type="button" data-roomcut="${r}">${esc(t(o ? T.cutRoom : T.openRoom))}</button>` : ''}` });
+        const u = roomState(r).can, o = u.some(isOn);
+        g.push({ key: r, list: l, head: `<span>${esc(t(ROOM[r]))}</span><span class="rm-cnt">${l.filter(isOn).length}/${l.length}</span><span class="sp"></span>${whole && u.length > 1 ? `<button type="button" data-roomcut="${r}">${esc(t(o ? T.cutRoom : T.openRoom))}</button>` : ''}` });
       }
     }
     if (visFar.length) g.push({ key: 'far', fold: true, head: esc(t(T.away)) + `&nbsp;(${visFar.length})`, list: visFar });
@@ -789,6 +853,8 @@ function paintWorkspace(v, dev, can, near, far, whole) {
   }
 
   if (activeTab === 'schedules') {
+    // Only for the next time: half an hour later, or not at all. The week stays as it is.
+    const tonightRow = s => { const n = s.next; if (!s.enabled || !n) return ''; const b = (a, p) => `<button class="mini-btn" type="button" data-tonight="${esc(s.id)}" ${a}>${esc(t(p))}</button>`, half = '+30' + (L ? 'm' : 'λ'), d = new Date(n.start), when = d.toDateString() === new Date().toDateString() ? t(['Σήμερα ', 'Today ']) : d.toLocaleDateString(L ? 'en-GB' : 'el-GR', { weekday: 'long' }) + ' '; return `<div class="tonight"><span>${esc(s.activeNow ? t([`Ως τις ${clock(n.end)}`, `Until ${clock(n.end)}`]) : n.skip ? t(['Την επόμενη φορά δεν ισχύει', 'Skipped next time']) : when + clock(n.start) + (n.shift ? t([' μόνο αυτή τη φορά', ' this once']) : ''))}</span>${n.skip || n.shift ? b('data-clear', ['Όπως πάντα', 'As usual']) : ''}${n.skip ? '' : b('data-more="30"', s.activeNow ? [`Άνοιξε ${half}`, `Open ${half}`] : [half, half]) + b('data-skip', s.activeNow ? ['Άνοιξε για σήμερα', 'Open for today'] : ['Όχι αυτή τη φορά', 'Not this time'])}</div>`; };
     ws.__tab = 'schedules';
     const scheds = v.schedules || [];
     const describeTarget = tg => {
@@ -797,7 +863,8 @@ function paintWorkspace(v, dev, can, near, far, whole) {
       if (tg.kinds?.length) parts.push(tg.kinds.map(k => t(KIND[k] || [k, k])).join(', '));
       if (tg.rooms?.length) parts.push(tg.rooms.map(r => t(ROOM[r] || [r, r])).join(', '));
       if (tg.people?.length) parts.push(tg.people.map(id => personOf(id)?.name || id).join(', '));
-      return parts.join(' · ') || t(['Επιλεγμένες συσκευές', 'Selected devices']);
+      if (tg.ids?.length) { const l = tg.ids.map(i => v.devices.find(d => d.id === i)).filter(Boolean); parts.push(l.length && l.length < 4 ? l.map(d => t(d.name)).join(', ') : t([`${tg.ids.length} συσκευές`, `${tg.ids.length} devices`])); }
+      return parts.join(' · ') || t(['Καμία συσκευή', 'No device']);
     };
     const templates = [
       { id: 'tpl-kids', name: t(['Ύπνος παιδιών', 'Kids bedtime']), start: '22:00', end: '07:00', days: [0, 1, 2, 3, 4], target: { kinds: ['console', 'tablet', 'tv', 'box'] }, shutTvs: true },
@@ -805,8 +872,8 @@ function paintWorkspace(v, dev, can, near, far, whole) {
       { id: 'tpl-night', name: t(['Καληνύχτα όλο το σπίτι', 'Whole house sleep']), start: '23:30', end: '07:00', days: [0, 1, 2, 3, 4, 5, 6], target: { all: true }, shutTvs: true },
     ];
     paintWorkspace.templates = templates;
-    put1(ws, `<div class="sec-head"><h2>${esc(t(['Αυτόματα προγράμματα', 'Automatic schedules']))}</h2><button class="sec-add" type="button" data-sched-new>${I.plus} ${esc(t(['Νέο πρόγραμμα', 'New schedule']))}</button></div>
-      <div class="sched-list">${scheds.length ? scheds.map(s => `<div class="sched-card ${s.activeNow ? 'is-live' : ''}"><div class="sched-top"><div><b>${esc(s.name)} ${s.activeNow ? `<span class="bdg b-tm">${esc(t(['ΕΝΕΡΓΟ ΤΩΡΑ', 'ACTIVE NOW']))}</span>` : ''}</b><div class="sched-time">${esc(s.start)} – ${esc(s.end)}</div></div><button class="sw" type="button" role="switch" aria-checked="${!!s.enabled}" data-sched-tog="${esc(s.id)}" aria-label="${esc(s.name)}"></button></div><div class="sched-meta"><span>${esc(describeTarget(s.target))}${s.shutTvs ? ` · ${esc(t(['Κλείνει και TV', 'Turns TVs off']))}` : ''}</span></div><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><div class="day-pills">${DAY_ORDER.map(d => `<span class="${(s.days || []).includes(d) ? 'on' : ''}">${esc(t(DAYS[d]))}</span>`).join('')}</div><div style="display:flex;gap:6px"><button class="mini-btn" type="button" data-sched-edit="${esc(s.id)}">${I.edit} ${esc(t(['Αλλαγή', 'Edit']))}</button><button class="mini-btn" type="button" data-sched-del="${esc(s.id)}">${I.trash}</button></div></div></div>`).join('') : `<div class="empty-state"><b>${esc(t(['Κανένα πρόγραμμα ακόμα', 'No schedules yet']))}</b><span>${esc(t(['Φτιάξε αυτόματο ωράριο ή διάλεξε ένα έτοιμο παρακάτω.', 'Create a custom rule or pick a quick template below.']))}</span></div>`}</div>
+    put1(ws, `${v.local && !v.demo && v.autostart === false && scheds.some(s => s.enabled) ? `<div class="note-run"><span>${esc(t(['Τα προγράμματα τρέχουν όσο ο Διακόπτης είναι ανοιχτός σε αυτόν τον υπολογιστή.', 'Schedules run while Homeswitch is open on this computer.']))}</span><button class="mini-btn" type="button" data-autostart>${esc(t(['Να ξεκινάει με τα Windows', 'Start with Windows']))}</button></div>` : ''}<div class="sec-head"><h2>${esc(t(['Αυτόματα προγράμματα', 'Automatic schedules']))}</h2><button class="sec-add" type="button" data-sched-new>${I.plus} ${esc(t(['Νέο πρόγραμμα', 'New schedule']))}</button></div>
+      <div class="sched-list">${scheds.length ? scheds.map(s => `<div class="sched-card ${s.activeNow ? 'is-live' : ''}"><div class="sched-top"><div><b>${esc(s.name)} ${s.activeNow ? `<span class="bdg b-tm">${esc(t(['ΕΝΕΡΓΟ ΤΩΡΑ', 'ACTIVE NOW']))}</span>` : ''}</b><div class="sched-time">${esc(s.start)} – ${esc(s.end)}</div></div><button class="sw" type="button" role="switch" aria-checked="${!!s.enabled}" data-sched-tog="${esc(s.id)}" aria-label="${esc(s.name)}"></button></div><div class="sched-meta"><span>${esc(describeTarget(s.target))}${s.shutTvs ? ` · ${esc(t(['Κλείνει και TV', 'Turns TVs off']))}` : ''}</span></div><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><div class="day-pills">${DAY_ORDER.map(d => `<span class="${(s.days || []).includes(d) ? 'on' : ''}">${esc(t(DAYS[d]))}</span>`).join('')}</div><div style="display:flex;gap:6px"><button class="mini-btn" type="button" data-sched-edit="${esc(s.id)}">${I.edit} ${esc(t(['Αλλαγή', 'Edit']))}</button><button class="mini-btn" type="button" data-sched-del="${esc(s.id)}" aria-label="${esc(t(['Διαγραφή: ', 'Delete: ']) + s.name)}">${I.trash}</button></div></div>${tonightRow(s)}</div>`).join('') : `<div class="empty-state"><b>${esc(t(['Κανένα πρόγραμμα ακόμα', 'No schedules yet']))}</b><span>${esc(t(['Φτιάξε αυτόματο ωράριο ή διάλεξε ένα έτοιμο παρακάτω.', 'Create a custom rule or pick a quick template below.']))}</span></div>`}</div>
       <div class="sec-head" style="margin-top:18px"><h2>${esc(t(['Έτοιμα πρότυπα (1 πάτημα)', 'One-tap templates']))}</h2></div>
       <div class="tpl-grid">${templates.map(tp => `<button class="tpl-btn" type="button" data-sched-tpl="${tp.id}"><div><b>${esc(tp.name)}</b><small>${esc(tp.start)} – ${esc(tp.end)} · ${esc(describeTarget(tp.target))}</small></div><span class="sec-add">${I.plus}</span></button>`).join('')}</div>`);
     return;
@@ -828,13 +895,13 @@ const whyWrong = (target = 'primary') => {
 const sheet = $('#sheet'), shut = () => { if (sheet.open) sheet.close(); };
 sheet.addEventListener('close', () => {
   if (sheet.__pair) { wire.act('pairStop', { id: sheet.__pair }).catch(() => {}); sheet.__pair = null; }
-  openId = null; hunt = null; house.pick(null); fam.closed(); guide.closed(); settings.closed();
+  if ($('#toast').parentNode === sheet) document.body.append($('#toast')); openId = null; hunt = null; house.pick(null); fam.closed(); guide.closed(); settings.closed();
 });
 sheet.addEventListener('click', e => { if (e.target === sheet || e.target.closest('[data-x]')) shut(); });
-const show = html => { closePop(); fam.closed(); sheet.innerHTML = `<div class="sheet">${html}</div>`; if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0; };
+const show = html => { closePop(); fam.closed(); const el = $('#toast'), on = el.parentNode === sheet; if (on) el.remove(); sheet.innerHTML = `<div class="sheet">${html}</div>`; if (!sheet.open) sheet.showModal(); if (on || !el.hidden) sheet.append(el); sheet.scrollTop = 0; };
 const xBtn = () => `<button class="x" type="button" data-x aria-label="${esc(t(T.close))}">${I.x}</button>`;
 const tools = { t, esc, I, art, ROOM, KIND, show: h => show(h), xBtn, say, toast, wrong, toggle, put1, usable, isOn, lives, clock, status, view: () => view, wire: () => wire };
-Object.assign(tools, { lang: () => L, theme: () => themeMode, put: (...a) => put(...a), scene: id => runScene(id), give: (id, m) => fam.give(id, m) });
+Object.assign(tools, { lang: () => L, theme: () => themeMode, put: (...a) => put(...a), openFor: (...a) => openFor(...a), closeIn: (...a) => closeIn(...a), plan: s => plan(s), remText, scene: id => runScene(id), give: (id, m) => fam.give(id, m) });
 const fam = makeFamily(tools), guide = makeGuide(tools), order = makeOrder(tools), settings = makeSettings(tools);
 // Another place on the screen starts from its top.
 function tabTo(id) {
@@ -885,6 +952,8 @@ function card(id) {
     <div id="cLater"></div>
     <div class="flow" id="cFlow"></div>
     ${usable(d) ? `<div class="line"><div><b>${esc(t(['Προστατευμένη συσκευή', 'Protected device']))}</b><span>${esc(t(['Δεν κλείνει με «Όλο το σπίτι», «Καληνύχτα» ή προγράμματα.', 'Stays on with Whole House, Goodnight, and schedules.']))}</span></div><button class="sw" id="cProt" type="button" role="switch" aria-checked="${!!d.protected}" data-prot="${d.id}" aria-label="${esc(t(['Προστατευμένη', 'Protected']))}"></button></div>` : ''}
+    <div id="cCount"></div>
+    <div id="cStory"></div>
     ${!d.self && !d.still && ['computer', 'tv', 'console', 'box'].includes(d.kind) ? `<button class="btn quiet" type="button" data-wake="${d.id}">${I.zap} ${esc(t(['Άναψε τη συσκευή από μακριά', 'Wake this device']))}</button>` : ''}
     ${d.self || d.still ? '' : `<form id="cEdit">
       <h3>${esc(t(['Ρυθμίσεις συσκευής', 'Device settings']))}</h3>
@@ -915,7 +984,16 @@ function card(id) {
     if (nt !== undefined && nt !== (d.note || '')) b.note = nt;
     try { await wire.act('edit', b); shut(); say(t(['Αποθηκεύτηκε.', 'Saved.'])); } catch (x) { say(wrong(x)); }
   });
-  cardLive();
+  cardLive(); story(id);
+}
+
+// The last seven days of one device: how long it was in use and what happened to it.
+async function story(id) {
+  const r = await wire.act('story', { id }).catch(() => null), el = sheet.querySelector('#cStory'); if (!r || !el || openId !== id) return;
+  const timed = r.days.some(d => d.min), top = Math.max(...r.days.map(d => timed ? d.min : d.kb)), sum = r.days.reduce((a, d) => a + (timed ? d.min : d.kb), 0), WD = [['Κυρ', 'Sun'], ['Δευ', 'Mon'], ['Τρί', 'Tue'], ['Τετ', 'Wed'], ['Πέμ', 'Thu'], ['Παρ', 'Fri'], ['Σάβ', 'Sat']];
+  const val = d => timed ? t(d.min < 60 ? [`${d.min}λ`, `${d.min}m`] : [`${Math.floor(d.min / 60)}ω${d.min % 60 ? ` ${d.min % 60}λ` : ''}`, `${Math.floor(d.min / 60)}h${d.min % 60 ? ` ${d.min % 60}m` : ''}`]) : d.kb ? amount(d.kb) : '0';
+  if (!sum && !r.events.length) return;
+  el.innerHTML = `<details class="story"><summary>${I.activity} ${esc(t(['Οι τελευταίες μέρες', 'The last days']))}${sum ? `<small>${esc(timed ? val({ min: sum }) : amount(sum))}</small>` : ''}</summary>${sum ? `<ol class="wk wk-dev">${r.days.map((d, i) => `<li class="${i === 6 ? 'is-today' : ''}" tabindex="0" aria-label="${esc(t(WD[d.w]) + ': ' + val(d))}" data-say="${esc(t(WD[d.w]) + ': ' + val(d))}"><span class="wk-col"><i style="height:${((timed ? d.min : d.kb) / top * 100).toFixed(1)}%">${(timed ? d.min : d.kb) === top ? `<em>${esc(val(d))}</em>` : ''}</i></span><small>${esc(i === 6 ? t(['Σήμερα', 'Today']) : t(WD[d.w]))}</small></li>`).join('')}</ol>` : ''}${r.events.length ? `<ul class="events">${r.events.map(e => `<li><time>${esc(new Date(e.at).toDateString() === new Date().toDateString() ? clock(e.at) : new Date(e.at).toLocaleDateString(L ? 'en-GB' : 'el-GR', { day: 'numeric', month: 'short' }) + ' ' + clock(e.at))}</time><span>${esc(t(e.text))}</span></li>`).join('')}</ul>` : ''}</details>`;
 }
 
 function cardLive() {
@@ -928,20 +1006,23 @@ function cardLive() {
   s('cName').textContent = t(d.name);
   s('cSt').textContent = status(d);
   const cp = s('cProt'); if (cp) cp.setAttribute('aria-checked', String(!!d.protected));
+  // A child's school laptop, a watch, a speaker: theirs, but it does not eat up the time of the day.
+  const own = d.owner && personOf(d.owner);
+  put1(s('cCount'), own?.limit?.on && usable(d) ? `<div class="line"><div><b>${esc(t([`Μετράει στον χρόνο: ${own.name}`, `Counts in the time of ${own.name}`]))}</b><span>${esc(t(d.uncounted ? ['Όχι. Μένει ανοιχτή και όταν τελειώσει ο χρόνος.', 'No. It stays on when the time is over.'] : ['Ναι. Κλείνει όταν τελειώσει ο χρόνος.', 'Yes. It closes when the time is over.']))}</span></div><button class="sw" type="button" role="switch" aria-checked="${!d.uncounted}" data-count="${d.id}" aria-label="${esc(t(['Μετράει στον χρόνο', 'Counts in the time']))}"></button></div>` : '');
 
   put1(s('cNet'), usable(d)
-    ? `<div class="line"><div><b>${esc(t(T.net))}</b><span>${esc(isOn(d) ? t(['Ανοιχτό. Πάτησε για να το κλείσεις.', 'On. Press to close it.']) : t(['Κλειστό μέχρι να το ανοίξεις.', 'Closed until you open it.']))}</span></div>${toggle(d)}</div>`
+    ? `<div class="line"><div><b>${esc(t(T.net))}</b><span>${esc(t(why({ ...d, blocked: !isOn(d) }, view, clock)))}</span></div>${toggle(d)}</div>`
     : `<p class="small">${esc(wrong({ error: d.behind ? 'behind' : 'self' }))}</p>${d.behind ? `<button class="btn" type="button" data-unlock>${I.lock} ${esc(t(['Σύνδεσε το Deco', 'Connect the Deco']))}</button>` : ''}`);
 
   put1(s('cPow'), d.power
     ? `<div class="line"><div><b>${esc(t(d.kind === 'tv' ? T.tvPower : T.boxPower))}</b><span>${esc(!d.power.paired ? t(['Θέλει μία φορά κωδικό από την οθόνη της.', 'Needs a one-time code from its screen.']) : d.power.state === 'on' ? t(['Αναμμένη. Πάτησε για να κλείσει.', 'On. Press to turn off.']) : d.power.state === 'off' ? t(['Κλειστή. Πάτησε για να ανάψει.', 'Off. Press to turn on.']) : t(['Δεν απαντά τώρα.', 'Not answering right now.']))}</span></div>${d.power.paired ? pwBtn(d) : `<button class="btn" type="button" data-pw="${d.id}">${esc(t(['Σύνδεση', 'Connect']))}</button>`}</div>`
     : '');
 
-  put1(s('cLater'), usable(d) && ready()
-    ? `<h3>${esc(t(d.blocked ? ['Χρονοδιακόπτης ανοίγματος', 'Auto-open timer'] : ['Κλείσε μόνο για', 'Close only for']))}</h3><div class="picks">${[
-      [['15λ', '15m'], 15], [['30λ', '30m'], 30], [['1 ώρα', '1h'], 60], [['2 ώρες', '2h'], 120], [['Ως 07:00', 'Until 07:00'], 'morning'],
-    ].map(([n, m]) => `<button type="button" data-cut="${d.id}" data-m="${m}">${esc(t(n))}</button>`).join('')}${d.blocked && d.until ? `<button type="button" data-ext="${d.id}" data-add="30">+30${L ? 'm' : 'λ'}</button><button type="button" data-ext="${d.id}" data-add="0">${esc(t(['Χωρίς όριο', 'Clear timer']))}</button>` : ''}</div>`
-    : '');
+  const picks = (act, l) => `<div class="picks">${l.map(([n, m]) => `<button type="button" data-time="${act}" data-id="${d.id}" data-m="${m}">${esc(t(n))}</button>`).join('')}</div>`, P10 = [['10λ', '10m'], 10], P15 = [['15λ', '15m'], 15], P30 = [['30λ', '30m'], 30], P60 = [['1 ώρα', '1h'], 60], P120 = [['2 ώρες', '2h'], 120], AM = [['Ως 07:00', 'Until 07:00'], 'morning'], h3 = p => `<h3>${esc(t(p))}</h3>`, half = '+30' + (L ? 'm' : 'λ');
+  put1(s('cLater'), !usable(d) || !ready() ? '' : d.blocked
+    ? h3(['Άνοιξέ το μόνο για', 'Open it only for']) + picks('open', [P15, P30, P60, P120]) + h3(d.until ? ['Ανοίγει μόνο του', 'Opens by itself'] : ['Να ανοίξει μόνο του σε', 'Open by itself in']) + (d.until ? `<div class="picks"><button type="button" data-ext="${d.id}" data-add="30">${half}</button><button type="button" data-ext="${d.id}" data-add="0">${esc(t(['Μέχρι να το ανοίξω εγώ', 'Until I open it']))}</button></div>` : picks('cut', [P30, P60, P120, [['Στις 07:00', 'At 07:00'], 'morning']]))
+    : d.end?.at > Date.now() ? h3(d.end.free ? ['Κλείνει πάλι μόνο του', 'Closes again by itself'] : ['Κλείνει μόνο του', 'Closes by itself']) + `<div class="picks"><button type="button" data-ext="${d.id}" data-add="30">${half}</button><button type="button" data-stay="${d.id}">${esc(t(['Να μείνει ανοιχτό', 'Leave it open']))}</button></div>`
+    : h3(['Κλείσε μόνο για', 'Close only for']) + picks('cut', [P15, P30, P60, P120, AM]) + h3(['Κλείσε σε λίγο', 'Close in a while']) + picks('in', [P10, P30, P60]));
 
   const h = past.get(d.id) || [], top = Math.max(40, ...h);
   const pts = h.map((v, i) => [i / Math.max(1, h.length - 1) * 300, 55 - v / top * 50]);
@@ -961,13 +1042,23 @@ function cardLive() {
   ].filter(Boolean).join(' · ');
 }
 
+/* ---- which devices: the same choice for buttons and schedules ---- */
+const scopeOf = tg => tg.all ? 'all' : tg.rooms?.length ? 'rooms' : tg.people?.length ? 'people' : tg.ids?.length ? 'ids' : 'kinds';
+const scopeHtml = (id, tg) => `<div class="field"><label for="${id}">${esc(t(['Σε ποιες συσκευές;', 'Which devices?']))}</label><select id="${id}">${[['all', ['Όλο το σπίτι (εκτός προστατευμένων)', 'Whole house (except protected)']], ['kinds', ['Ανά είδος (TV, κινητά, παιχνίδια…)', 'By kind (TVs, phones, games…)']], ['rooms', ['Ανά δωμάτιο', 'By room']], ...(view.people?.length ? [['people', ['Ανά μέλος οικογένειας', 'By family member']]] : []), ['ids', ['Συγκεκριμένες συσκευές', 'Particular devices']]].map(([v, n]) => `<option value="${v}" ${scopeOf(tg) === v ? 'selected' : ''}>${esc(t(n))}</option>`).join('')}</select></div><div id="${id}Pick"></div>`;
+function scopeLive(id, tg) {
+  const sel = $('#' + id), draw = () => {
+    const k = sel.value, on = new Set(tg[k] || []), l = k === 'kinds' ? ['tv', 'box', 'console', 'phone', 'tablet', 'computer', 'speaker', 'thing'].map(v => [v, t(KIND[v])]) : k === 'rooms' ? Object.entries(ROOM).map(([v, n]) => [v, t(n)]) : k === 'people' ? view.people.map(p => [p.id, p.name]) : k === 'ids' ? view.devices.filter(d => usable(d) && !d.twin && (lives(d) || on.has(d.id))).map(d => [d.id, t(d.name)]) : [];
+    $('#' + id + 'Pick').innerHTML = l.length ? `<div class="chk-grid">${l.map(([v, n]) => `<label class="chk-pill"><input type="checkbox" name="${id}" value="${esc(v)}" ${on.has(v) ? 'checked' : ''}>${esc(n)}</label>`).join('')}</div>` : '';
+  };
+  sel.onchange = draw; draw();
+  return () => { const k = sel.value, vals = [...sheet.querySelectorAll(`input[name=${id}]:checked`)].map(i => i.value); return k === 'all' ? { all: true } : vals.length ? { [k]: vals } : null; };
+}
+
 /* ---- Scene Editor Modal ---- */
 function sceneModal(id) {
   openId = null;
   const ex = id ? view.scenes.find(s => s.id === id) : null;
   const tg = ex?.target || { kinds: ['tv', 'console'] };
-  const targetType = tg.all ? 'all' : tg.rooms?.length ? 'rooms' : tg.people?.length ? 'people' : 'kinds';
-  const people = view.people || [];
   show(`<header class="plain"><div><h2>${esc(t(ex ? ['Επεξεργασία κουμπιού', 'Edit one-tap button'] : ['Νέο γρήγορο κουμπί', 'New one-tap button']))}</h2></div>${xBtn()}</header>
     <form id="scForm" class="sheet" style="padding:0">
       <div class="field"><label for="scName">${esc(t(['Όνομα κουμπιού', 'Button name']))}</label><input id="scName" maxlength="36" required value="${esc(ex ? t(ex.name) : '')}" placeholder="${esc(t(['π.χ. Κλείσε Σαλόνι', 'e.g. Kids pause']))}"></div>
@@ -976,49 +1067,32 @@ function sceneModal(id) {
         <label class="field">${esc(t(['Διάρκεια', 'Duration']))}<select id="scDur"><option value="0" ${!ex?.minutes && ex?.untilHour == null ? 'selected' : ''}>${esc(t(['Μόνιμα (χειροκίνητα)', 'Until opened manually']))}</option><option value="30" ${ex?.minutes === 30 ? 'selected' : ''}>30 ${esc(t(['λεπτά', 'minutes']))}</option><option value="60" ${ex?.minutes === 60 ? 'selected' : ''}>1 ${esc(t(['ώρα', 'hour']))}</option><option value="120" ${ex?.minutes === 120 ? 'selected' : ''}>2 ${esc(t(['ώρες', 'hours']))}</option><option value="morning" ${ex?.untilHour != null ? 'selected' : ''}>${esc(t(['Ως τις 07:00', 'Until 07:00']))}</option></select></label>
       </div>
       <div class="two">
-        <label class="field">${esc(t(['Εικονίδιο', 'Icon']))}<select id="scIcon">${[['zap', '⚡'], ['moon', '🌙'], ['book', '📚'], ['utensils', '🍽'], ['sun', '☀️'], ['shield', '🛡']].map(([v, e]) => `<option value="${v}" ${(ex?.icon || 'zap') === v ? 'selected' : ''}>${e} ${v}</option>`).join('')}</select></label>
+        <label class="field">${esc(t(['Εικονίδιο', 'Icon']))}<select id="scIcon">${[['zap', ['Κεραυνός', 'Bolt']], ['moon', ['Φεγγάρι', 'Moon']], ['book', ['Βιβλίο', 'Book']], ['utensils', ['Φαγητό', 'Meal']], ['sun', ['Ήλιος', 'Sun']], ['shield', ['Ασπίδα', 'Shield']]].map(([v, n]) => `<option value="${v}" ${(ex?.icon || 'zap') === v ? 'selected' : ''}>${esc(t(n))}</option>`).join('')}</select></label>
         <label class="field">${esc(t(['Χρώμα', 'Color']))}<select id="scColor">${[['brick', ['Κόκκινο', 'Terracotta']], ['gold', ['Χρυσό', 'Gold']], ['sea', ['Θαλασσί', 'Sea']], ['indigo', ['Νυχτερινό', 'Indigo']], ['mint', ['Πράσινο', 'Mint']]].map(([v, n]) => `<option value="${v}" ${(ex?.color || 'brick') === v ? 'selected' : ''}>${esc(t(n))}</option>`).join('')}</select></label>
       </div>
-      <div class="field"><label for="scScope">${esc(t(['Σε ποιες συσκευές;', 'Which devices?']))}</label><select id="scScope"><option value="all" ${targetType === 'all' ? 'selected' : ''}>${esc(t(['Όλο το σπίτι (εκτός προστατευμένων)', 'Whole house (except protected)']))}</option><option value="kinds" ${targetType === 'kinds' ? 'selected' : ''}>${esc(t(['Ανά κατηγορία (TV, Κινητά, Παιχνίδια…)', 'By category (TVs, Phones, Games…)']))}</option><option value="rooms" ${targetType === 'rooms' ? 'selected' : ''}>${esc(t(['Ανά δωμάτιο', 'By room']))}</option>${people.length ? `<option value="people" ${targetType === 'people' ? 'selected' : ''}>${esc(t(['Ανά μέλος οικογένειας', 'By family member']))}</option>` : ''}</select></div>
-      <div id="scPick"></div>
+      ${scopeHtml('scScope', tg)}
       <label class="check"><input type="checkbox" id="scTv" ${ex ? (ex.shutTvs ? 'checked' : '') : 'checked'}>${esc(t(['Κλείσε και τις συνδεδεμένες τηλεοράσεις', 'Also switch paired TVs off']))}</label>
       <button class="btn">${esc(t(['Αποθήκευση', 'Save']))}</button>
       ${ex && !ex.builtin ? `<button class="btn danger" type="button" id="scDel">${I.trash} ${esc(t(['Διαγραφή κουμπιού', 'Delete button']))}</button>` : ''}
     </form>`);
 
-  const drawPick = () => {
-    const sc = $('#scScope').value, el = $('#scPick');
-    if (sc === 'all') { el.innerHTML = ''; return; }
-    if (sc === 'kinds') {
-      const sel = new Set(tg.kinds || []);
-      el.innerHTML = `<div class="chk-grid">${['tv', 'box', 'console', 'phone', 'tablet', 'computer', 'speaker', 'thing'].map(k => `<label class="chk-pill"><input type="checkbox" name="pk" value="${k}" ${sel.has(k) ? 'checked' : ''}>${esc(t(KIND[k]))}</label>`).join('')}</div>`;
-    } else if (sc === 'rooms') {
-      const sel = new Set(tg.rooms || []);
-      el.innerHTML = `<div class="chk-grid">${Object.entries(ROOM).map(([k, n]) => `<label class="chk-pill"><input type="checkbox" name="pk" value="${k}" ${sel.has(k) ? 'checked' : ''}>${esc(t(n))}</label>`).join('')}</div>`;
-    } else if (sc === 'people') {
-      const sel = new Set(tg.people || []);
-      el.innerHTML = `<div class="chk-grid">${people.map(p => `<label class="chk-pill"><input type="checkbox" name="pk" value="${esc(p.id)}" ${sel.has(p.id) ? 'checked' : ''}>${esc(p.name)}</label>`).join('')}</div>`;
-    }
-  };
-  $('#scScope').onchange = drawPick; drawPick();
+  const target = scopeLive('scScope', tg);
   const syncMode = () => { const op = $('#scMode').value === 'open'; $('#scDur').disabled = op; $('#scTv').disabled = op; };
   $('#scMode').onchange = syncMode; syncMode();
 
   sheet.querySelector('#scDel')?.addEventListener('click', async () => {
-    await wire.act('deleteScene', { id: ex.id }).catch(x => say(wrong(x)));
-    shut(); say(t(['Διαγράφηκε.', 'Deleted.']));
+    try { await wire.act('deleteScene', { id: ex.id }); } catch (x) { return say(wrong(x)); }
+    shut(); gone(t(ex.name), () => wire.act('saveScene', { scene: ex }));
   });
   sheet.querySelector('#scForm').onsubmit = async e => {
     e.preventDefault();
-    const scope = $('#scScope').value, vals = [...sheet.querySelectorAll('input[name=pk]:checked')].map(i => i.value);
-    const target = scope === 'all' ? { all: true } : { [scope]: vals };
-    if (scope !== 'all' && !vals.length) return say(t(['Διάλεξε τουλάχιστον ένα.', 'Pick at least one.']));
+    const tgt = target(); if (!tgt) return say(t(['Διάλεξε τουλάχιστον ένα.', 'Pick at least one.']));
     const dur = $('#scDur').value;
     const scene = {
       id: ex?.id, builtin: ex?.builtin,
       name: $('#scName').value.trim(),
       icon: $('#scIcon').value, color: $('#scColor').value,
-      mode: $('#scMode').value, target,
+      mode: $('#scMode').value, target: tgt,
       minutes: dur === 'morning' ? 0 : Number(dur) || 0,
       untilHour: dur === 'morning' ? 7 : undefined,
       shutTvs: $('#scTv').checked,
@@ -1032,8 +1106,6 @@ function scheduleModal(id) {
   openId = null;
   const ex = id ? view.schedules.find(s => s.id === id) : null;
   const tg = ex?.target || { kinds: ['console', 'tablet', 'tv', 'box'] };
-  const targetType = tg.all ? 'all' : tg.rooms?.length ? 'rooms' : tg.people?.length ? 'people' : 'kinds';
-  const people = view.people || [];
   const days = new Set(ex?.days || [0, 1, 2, 3, 4]);
   show(`<header class="plain"><div><h2>${esc(t(ex ? ['Αλλαγή προγράμματος', 'Edit schedule'] : ['Νέο αυτόματο πρόγραμμα', 'New schedule']))}</h2></div>${xBtn()}</header>
     <form id="schForm" class="sheet" style="padding:0">
@@ -1043,41 +1115,27 @@ function scheduleModal(id) {
         <label class="field">${esc(t(['Άνοιγμα στις', 'Open at']))}<input id="schEnd" type="time" required value="${esc(ex?.end || '07:00')}"></label>
       </div>
       <div class="field"><span>${esc(t(['Μέρες εβδομάδας', 'Days of week']))}</span><div class="chk-grid">${DAY_ORDER.map(d => `<label class="chk-pill"><input type="checkbox" name="dy" value="${d}" ${days.has(d) ? 'checked' : ''}>${esc(t(DAYS[d]))}</label>`).join('')}</div></div>
-      <div class="field"><label for="schScope">${esc(t(['Συσκευές', 'Target devices']))}</label><select id="schScope"><option value="all" ${targetType === 'all' ? 'selected' : ''}>${esc(t(['Όλο το σπίτι (εκτός προστατευμένων)', 'Whole house (except protected)']))}</option><option value="kinds" ${targetType === 'kinds' ? 'selected' : ''}>${esc(t(['Ανά κατηγορία', 'By category']))}</option><option value="rooms" ${targetType === 'rooms' ? 'selected' : ''}>${esc(t(['Ανά δωμάτιο', 'By room']))}</option>${people.length ? `<option value="people" ${targetType === 'people' ? 'selected' : ''}>${esc(t(['Ανά μέλος οικογένειας', 'By family member']))}</option>` : ''}</select></div>
-      <div id="schPick"></div>
+      ${scopeHtml('schScope', tg)}
       <label class="check"><input type="checkbox" id="schTv" ${ex ? (ex.shutTvs ? 'checked' : '') : 'checked'}>${esc(t(['Κλείσε και τις τηλεοράσεις', 'Also switch TVs off']))}</label>
       <button class="btn">${esc(t(['Αποθήκευση προγράμματος', 'Save schedule']))}</button>
     </form>`);
 
-  const drawPick = () => {
-    const sc = $('#schScope').value, el = $('#schPick');
-    if (sc === 'all') { el.innerHTML = ''; return; }
-    if (sc === 'kinds') {
-      const sel = new Set(tg.kinds || []);
-      el.innerHTML = `<div class="chk-grid">${['tv', 'box', 'console', 'phone', 'tablet', 'computer'].map(k => `<label class="chk-pill"><input type="checkbox" name="spk" value="${k}" ${sel.has(k) ? 'checked' : ''}>${esc(t(KIND[k]))}</label>`).join('')}</div>`;
-    } else if (sc === 'rooms') {
-      const sel = new Set(tg.rooms || []);
-      el.innerHTML = `<div class="chk-grid">${Object.entries(ROOM).map(([k, n]) => `<label class="chk-pill"><input type="checkbox" name="spk" value="${k}" ${sel.has(k) ? 'checked' : ''}>${esc(t(n))}</label>`).join('')}</div>`;
-    } else if (sc === 'people') {
-      const sel = new Set(tg.people || []);
-      el.innerHTML = `<div class="chk-grid">${people.map(p => `<label class="chk-pill"><input type="checkbox" name="spk" value="${esc(p.id)}" ${sel.has(p.id) ? 'checked' : ''}>${esc(p.name)}</label>`).join('')}</div>`;
-    }
-  };
-  $('#schScope').onchange = drawPick; drawPick();
+  const target = scopeLive('schScope', tg);
 
   sheet.querySelector('#schForm').onsubmit = async e => {
     e.preventDefault();
     const selDays = [...sheet.querySelectorAll('input[name=dy]:checked')].map(i => +i.value);
-    const scope = $('#schScope').value, vals = [...sheet.querySelectorAll('input[name=spk]:checked')].map(i => i.value);
+    const tgt = target();
     if (!selDays.length) return say(t(['Διάλεξε τουλάχιστον μία μέρα.', 'Pick at least one day.']));
-    if (scope !== 'all' && !vals.length) return say(t(['Διάλεξε τουλάχιστον μία ομάδα.', 'Pick at least one target.']));
+    if (!tgt) return say(t(['Διάλεξε τουλάχιστον ένα.', 'Pick at least one.']));
+    if ($('#schStart').value === $('#schEnd').value) return say(t(['Η αρχή και το τέλος είναι ίδια.', 'The start and the end are the same.']));
     const schedule = {
       id: ex?.id, name: $('#schName').value.trim(), enabled: ex ? ex.enabled : true,
       days: selDays, start: $('#schStart').value, end: $('#schEnd').value,
-      target: scope === 'all' ? { all: true } : { [scope]: vals },
+      target: tgt,
       shutTvs: $('#schTv').checked,
     };
-    try { await wire.act('saveSchedule', { schedule }); shut(); say(t(['Το πρόγραμμα ενεργοποιήθηκε!', 'Schedule saved!'])); } catch (x) { say(wrong(x)); }
+    try { await wire.act('saveSchedule', { schedule }); shut(); say(t(schedule.enabled ? ['Το πρόγραμμα είναι έτοιμο.', 'The schedule is ready.'] : ['Αποθηκεύτηκε. Το πρόγραμμα είναι κλειστό, άνοιξέ το όταν το θέλεις.', 'Saved. The schedule is switched off, turn it on when you want it.'])); } catch (x) { say(wrong(x)); }
   };
 }
 
@@ -1099,8 +1157,9 @@ function personModal(id) {
       ${ex ? `<button class="btn danger" type="button" id="pDel">${I.trash} ${esc(t(['Διαγραφή μέλους', 'Delete member']))}</button>` : ''}
     </form>`);
   sheet.querySelector('#pDel')?.addEventListener('click', async () => {
-    await wire.act('deletePerson', { id: ex.id }).catch(x => say(wrong(x)));
-    shut(); say(t(['Διαγράφηκε.', 'Deleted.']));
+    const deviceIds = view.devices.filter(d => d.owner === ex.id).map(d => d.id), p = { id: ex.id, name: ex.name, color: ex.color, kid: ex.kid, limit: ex.limit, deviceIds };
+    try { await wire.act('deletePerson', { id: ex.id }); } catch (x) { return say(wrong(x)); }
+    shut(); gone(ex.name, () => wire.act('savePerson', { person: p }));
   });
   sheet.querySelector('#pForm').onsubmit = async e => {
     e.preventDefault();
@@ -1116,7 +1175,7 @@ function peopleManager() {
   show(`<header class="plain"><div><h2>${esc(t(['Μέλη οικογένειας', 'Family profiles']))}</h2><p>${esc(t(['Ομαδοποίησε συσκευές ανά άτομο για να τις κλείνεις με ένα πάτημα.', 'Group devices by person for 1-tap control.']))}</p></div>${xBtn()}</header>
     ${people.length ? people.map(p => {
       const cnt = view.devices.filter(d => d.owner === p.id).length;
-      return `<div class="line"><div style="display:flex;align-items:center;gap:10px"><span class="p-av p-${esc(p.color || 'gold')}">${esc(p.name.slice(0, 1).toUpperCase())}</span><div><b>${esc(p.name)}</b><span>${esc(t([`${cnt} συσκευές`, `${cnt} devices`]))}</span></div></div><button class="mini-btn" type="button" data-person-edit="${esc(p.id)}">${I.edit} ${esc(t(['Αλλαγή', 'Edit']))}</button></div>`;
+      return `<div class="line"><div style="display:flex;align-items:center;gap:10px"><span class="p-av p-${esc(p.color || 'gold')}">${esc(p.name.slice(0, 1).toUpperCase())}</span><div><b>${esc(p.name)}</b><span>${esc(t([cnt === 1 ? '1 συσκευή' : `${cnt} συσκευές`, cnt === 1 ? '1 device' : `${cnt} devices`]))}</span></div></div><button class="mini-btn" type="button" data-person-edit="${esc(p.id)}">${I.edit} ${esc(t(['Αλλαγή', 'Edit']))}</button></div>`;
     }).join('') : `<p class="small">${esc(t(['Δεν έχεις προσθέσει μέλη ακόμα.', 'No family profiles yet.']))}</p>`}
     <button class="btn" type="button" data-person-new>${I.plus} ${esc(t(['Προσθήκη μέλους', 'Add person']))}</button>`);
 }
@@ -1282,11 +1341,27 @@ document.addEventListener('click', async e => {
     try { await wire.act('cutMeshGateway', { on: false, minutes: m }); say(t([`Το Deco Wi-Fi έκλεισε ως τις ${clock(Date.now() + m * 60000)}`, `Deco Wi-Fi paused until ${clock(Date.now() + m * 60000)}`])); } catch (x) { say(wrong(x)); }
     return;
   }
-  if (s.openNow) return put([s.openNow], true, { force: true });
+  if (s.openNow) return put(s.openNow.split(' '), true, { force: true });
+  if (s.stay) { try { await wire.act('extendTimer', { ids: s.stay.split(' '), minutes: 0 }); say(t(['Εντάξει, μένει ανοιχτό.', 'All right, it stays open.'])); } catch (x) { say(wrong(x)); } return; }
+  if (s.tonight) {
+    const body = 'skip' in s ? { skip: true } : 'clear' in s ? { clear: true } : { more: Number(s.more) || 30 };
+    try { const n = await wire.act('tonight', { id: s.tonight, ...body }); say(body.clear ? t(['Ισχύει πάλι όπως πάντα.', 'Back to normal.']) : !n || n.skip || body.skip ? t(['Εντάξει, αυτή τη φορά δεν ισχύει. Τις άλλες μέρες όπως πάντα.', 'All right, not this time. The other days stay as usual.']) : t([`Αυτή τη φορά αρχίζει στις ${clock(n.start)}.`, `This time it starts at ${clock(n.start)}.`])); } catch (x) { say(wrong(x)); }
+    return;
+  }
+  if (s.hint) {
+    const h = view.hint; if (!h) return; if (s.hint === 'no') return wire.act('habitNo', { ids: h.ids }).catch(x => say(wrong(x)));
+    return plan({ name: t(nameOf(h.ids)).slice(0, 40), days: [0, 1, 2, 3, 4, 5, 6], start: h.start, end: h.end, target: { ids: h.ids } });
+  }
+  if ('nextAll' in s) { nextCard.all = !nextCard.all; return paint(); }
+  if (s.count) { const d = view.devices.find(x => x.id === s.count); try { await wire.act('edit', { id: s.count, uncounted: !d.uncounted }); } catch (x) { say(wrong(x)); } return; }
+  if (s.time) {
+    const m = s.m === 'morning' ? minutesTo(7) : +s.m; if (s.time === 'open') return openFor([s.id], m); if (s.time === 'in') return closeIn([s.id], m); return put([s.id], false, { minutes: m, force: true });
+  }
   if (s.ext) {
     const add = Number(s.add);
-    await wire.act('extendTimer', { ids: [s.ext], minutes: add }).catch(x => say(wrong(x)));
-    return say(add ? `+${add}${L ? 'm' : 'λ'}` : t(['Ο χρονοδιακόπτης αφαιρέθηκε.', 'Timer cleared.']));
+    const d = view.devices.find(x => x.id === s.ext.split(' ')[0]), at = add && Math.max(Date.now(), d?.until || d?.end?.at || 0) + add * 60000;
+    try { await wire.act('extendTimer', { ids: s.ext.split(' '), minutes: add }); } catch (x) { return say(wrong(x)); }
+    return say(add ? (at ? t([`Τώρα ως τις ${clock(at)}.`, `Now until ${clock(at)}.`]) : `+${add}${L ? 'm' : 'λ'}`) : t(['Μένει κλειστό μέχρι να το ανοίξεις.', 'It stays closed until you open it.']));
   }
 
   if ('all' in s) {
@@ -1315,13 +1390,6 @@ document.addEventListener('click', async e => {
     const on = !l.some(isOn);
     return put(l.map(d => d.id).filter(i => i !== view.mine || on), on, { shut: true });
   }
-  if (s.cut) {
-    const m = s.m === 'morning' ? minutesTo(7) : +s.m;
-    if (await put([s.cut], false, { minutes: m, quiet: true, force: true })) {
-      say(t([`Ανοίγει μόνη της στις ${clock(Date.now() + m * 60000)}`, `Opens automatically at ${clock(Date.now() + m * 60000)}`]));
-    }
-    return;
-  }
   if (s.quick) {
     const [n, k] = QUICK[s.quick], f = b.closest('form'), i = f.querySelector('#eName'), o = f.querySelector('#eKind');
     i.value = t(n); if (o) o.value = k; else f.dataset.kind = k; i.focus(); return;
@@ -1342,8 +1410,9 @@ document.addEventListener('click', async e => {
     return;
   }
   if (s.schedDel) {
-    await wire.act('deleteSchedule', { id: s.schedDel }).catch(x => say(wrong(x)));
-    return say(t(['Το πρόγραμμα διαγράφηκε.', 'Schedule deleted.']));
+    const old = view.schedules.find(x => x.id === s.schedDel); if (!old) return;
+    try { await wire.act('deleteSchedule', { id: s.schedDel }); } catch (x) { return say(wrong(x)); }
+    return gone(old.name, () => wire.act('saveSchedule', { schedule: old }));
   }
   if (s.schedTpl) {
     const tp = paintWorkspace.templates?.find(x => x.id === s.schedTpl);
@@ -1368,11 +1437,11 @@ document.addEventListener('click', async e => {
 
 // Keyboard accessibility for scene divs & shortcuts
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && !pop.hidden) { closePop(); return; }
+  if (e.key === 'Escape' && !pop.hidden) { closePop(true); return; }
   if ((e.key === 'Enter' || e.key === ' ') && e.target?.matches?.('[data-scene]')) {
     e.preventDefault(); runScene(e.target.dataset.scene); return;
   }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !sheet.open && !$('#order').hidden) { e.preventDefault(); if (activeTab !== 'home') tabTo('home'); order.focus(); return; }
+  if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyK' || e.key.toLowerCase() === 'k') && !sheet.open && !$('#order').hidden) { e.preventDefault(); if (activeTab !== 'home') tabTo('home'); order.focus(); return; }
   if (e.key === '/' && !sheet.open && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) {
     e.preventDefault();
     if (activeTab !== 'devices') tabTo('devices');
@@ -1405,6 +1474,7 @@ setInterval(() => {
     const until = Number(el.dataset.cd);
     if (until) el.textContent = `${clock(until)} · ${remText(until)}`;
   }
+  for (const el of document.querySelectorAll('[data-in]')) { const w = inText(+el.dataset.in); if (el.textContent !== w) el.textContent = w; }
 }, 1000);
 
 /* ---- wire up live SSE or Demo ---- */

@@ -10,7 +10,11 @@ import { AndroidTv, Pairing, TvError } from './tv/androidtv.mjs';
 import { SamsungPairing, press, reachable } from './tv/samsung-h.mjs';
 import { DEFAULT_SCENES } from './keep.mjs';
 import { Family, cleanLimit } from './family.mjs';
+import { Later } from './later.mjs';
+import { Habit } from './habit.mjs';
 import { cleanRooms, placeOf, shown } from '../web/rooms.js';
+import { parseHHMM, scheduleNext, scheduleWindowKey } from '../web/when.js';
+export { scheduleNext, scheduleWindowKey };
 
 const day = (t = new Date()) => `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
 const MONTH = 30 * 864e5, RECENT = 14 * 864e5;
@@ -19,28 +23,8 @@ const SHORT_MISS = new Set(['password', 'locked', 'newpassword']); // answers th
 const empty = v => v === undefined || v === null || v === '' || v === false || (typeof v === 'object' && !Object.values(v).some(x => !empty(x)));
 export const learn = (old = {}, now = {}) => { const r = { ...old }; for (const [k, v] of Object.entries(now)) { if (empty(v)) { r[k] ??= v; continue; } r[k] = v && typeof v === 'object' && !Array.isArray(v) && r[k] && typeof r[k] === 'object' ? learn(r[k], v) : v; } return r; };
 const fault = (code, message) => Object.assign(new Error(message || code), { code });
-const parseHHMM = s => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(s || '')); if (!m) return null; const h = +m[1], mi = +m[2]; return h >= 0 && h < 24 && mi >= 0 && mi < 60 ? h * 60 + mi : null; };
 const minutesUntilHour = (h, now = new Date()) => { const d = new Date(now); d.setHours(h, 0, 0, 0); if (d <= now) d.setDate(d.getDate() + 1); return Math.max(1, Math.round((d - now) / 60000)); };
 const subnet3 = ip => /^\d+\.\d+\.\d+\.\d+$/.test(ip || '') ? ip.split('.').slice(0, 3).join('.') : '';
-
-// Returns a deterministic window key (e.g. "2026-12-30@22:00") when `now` falls inside the schedule's window, or null.
-export function scheduleWindowKey(sch, now = new Date()) {
-  if (!sch?.enabled) return null;
-  const s = parseHHMM(sch.start), e = parseHHMM(sch.end);
-  if (s === null || e === null || s === e) return null;
-  const days = Array.isArray(sch.days) && sch.days.length ? sch.days : [0, 1, 2, 3, 4, 5, 6];
-  const cur = now.getHours() * 60 + now.getMinutes();
-  if (s < e) {
-    if (cur >= s && cur < e && days.includes(now.getDay())) return `${day(now)}@${sch.start}`;
-    return null;
-  }
-  if (cur >= s && days.includes(now.getDay())) return `${day(now)}@${sch.start}`;
-  if (cur < e) {
-    const prev = new Date(now); prev.setDate(prev.getDate() - 1);
-    if (days.includes(prev.getDay())) return `${day(prev)}@${sch.start}`;
-  }
-  return null;
-}
 
 export class Home extends EventEmitter {
   constructor(keep, { makers = {}, router = null, meshRouter = null, where = whereAmI, scan = look, table = arpTable, ports = {}, find = findTopology, ping = tcpPing, poke = nudge, clock = () => new Date(), wifi = null } = {}) {
@@ -58,9 +42,10 @@ export class Home extends EventEmitter {
     this.progress = null; this.health = null; this.activeScene = null;
     const old = day(new Date(Date.now() - 2 * 864e5));
     this.overrides = new Map(Object.entries(keep.d.over).filter(([, w]) => String(w) >= old));
-    this.auto = new Map(); this.family = new Family(this);
+    this.auto = new Map(); this.family = new Family(this); this.later = new Later(this); this.habit = new Habit(this);
+    if (!keep.d.tonight || typeof keep.d.tonight !== 'object') keep.d.tonight = {};
     this.bootAt = Date.now();
-    this.inFlightNet = 0;
+    this.inFlightNet = 0; this.turn = 0; // goes up with every change on a router, so that a list read before it is not believed after it
     this.holdTries = new Map(); this.confirmed = new Set(); this.holding = null; this.line = Promise.resolve();
   }
   maker(m) { return (this.makers[m.replace(/:/g, '').slice(0, 6)] || '').split('\n')[0]; }
@@ -81,16 +66,36 @@ export class Home extends EventEmitter {
     if (this.me) await this.#connect(); else this.router.error = 'nonet';
     this.settled = true;
     this.look(); this.#openTvs(); this.#loop();
-    this.clock = setInterval(async () => { await this.#timers(); await this.family.endPasses(); this.runSchedules(); }, 5000);
+    this.clock = setInterval(async () => {
+      if (this.ticking) return; this.ticking = true;
+      try { await this.#timers(); await this.later.run(); await this.runSchedules(); } catch (e) { console.error('clock:', e.message); }
+      this.ticking = false;
+    }, 5000);
     this.clock.unref?.();
     this.push();
   }
 
   // The Deco password has its own place, whatever role the Deco plays today, so the two passwords never overwrite each other.
   async #saved(kind) {
+    if (!process.env.MESH_PASSWORD && !process.env.DECO_PASSWORD && !await this.#ourHouse()) return null;
     if (kind === 'deco') return process.env.MESH_PASSWORD || process.env.DECO_PASSWORD || await this.keep.meshPassword() || (this.keep.d.forRouter === 'deco' ? await this.keep.password() : null);
     return this.keep.d.forRouter === kind ? this.keep.password() : null;
   }
+  // Another house may have a router of the same make at the same address. A saved password is offered only behind a gateway we have signed in behind before,
+  // or one that a router of this house has shown us. No answer about the gateway counts as home, so that a silent router does not lock the owner out.
+  async #gateMac() { try { return (await this.table(this.me.ip)).get(this.me.router) || ''; } catch { return ''; } }
+  async #ourHouse() {
+    const homes = this.keep.d.homes ||= []; if (!homes.length || this.given || this.givenMesh) return true;
+    const g = await this.#gateMac(); if (!g || homes.includes(g)) return true;
+    const known = Object.entries(this.keep.d.devices).filter(([, k]) => k.via); if (known.some(([m]) => m.slice(0, 14) === g.slice(0, 14))) return true;
+    // The other Wi-Fi of the same house: the second router that we know from there is a neighbour here, at the address where we left it.
+    const net = subnet3(this.me.router), second = known.filter(([m, k]) => k.ip && subnet3(k.ip) === net && (this.#deco(m) || this.#unit(m))).slice(0, 6); if (!second.length) return false;
+    await this.poke(this.me.ip, second.map(([, k]) => k.ip)).catch(() => {}); const table = await this.table(this.me.ip).catch(() => new Map());
+    return second.some(([m, k]) => table.get(k.ip) === m);
+  }
+  async #rememberHouse() { const g = await this.#gateMac(), homes = this.keep.d.homes ||= []; if (g && !homes.includes(g)) { homes.unshift(g); homes.length = Math.min(8, homes.length); this.keep.save(); } }
+  // The router said no to the saved password. Once may be a busy router; twice means the password was changed.
+  async #refused(kind) { const r = this.keep.d.refused ||= {}; r[kind] = (r[kind] || 0) + 1; if (r[kind] > 1) { delete r[kind]; await this.#store(kind, null); } else this.keep.save(); }
   #store(kind, p) { return kind === 'deco' ? this.keep.setMeshPassword(p) : this.keep.setPassword(p); }
 
   async #connect(known = null) {
@@ -189,10 +194,12 @@ export class Home extends EventEmitter {
     const box = this.box, name = String(user || box.constructor.user || (box.constructor.user === '' ? '' : 'admin')).trim().slice(0, 64);
     try { await box.login(password, name); } catch (e) {
       this.router.ready = false; this.router.need = 'password'; this.router.error = e.code; this.router.why = `${e.code}: ${e.message}`; this.router.left = e.left ?? null; this.push();
-      if (e.code === 'password' && remember === null) await this.#store(box.kind, null);
+      if (e.code === 'password' && remember === null) await this.#refused(box.kind);
       throw e;
     }
     if (box !== this.box) return true;
+    if (this.keep.d.refused) delete this.keep.d.refused[box.kind];
+    this.#rememberHouse().catch(() => {});
     this.router.found = true; this.router.ready = true; this.router.need = null; this.router.error = null; this.router.why = ''; this.router.name = box.kind === 'deco' ? this.router.name || 'TP-Link Deco' : box.name || this.router.name || box.kind;
     if (box.kind !== 'deco') { this.keep.d.forRouter = box.kind; this.keep.d.user = name; }
     if (remember === true) this.router.kept = await this.#store(box.kind, password).catch(() => false);
@@ -208,10 +215,12 @@ export class Home extends EventEmitter {
     const box = this.meshBox;
     try { await box.login(password); } catch (e) {
       this.mesh.ready = false; this.mesh.need = 'password'; this.mesh.error = e.code; this.mesh.why = `${e.code}: ${e.message}`; this.mesh.left = e.left ?? null; this.push();
-      if (e.code === 'password' && remember === null) await this.keep.setMeshPassword(null);
+      if (e.code === 'password' && remember === null) await this.#refused('deco');
       throw e;
     }
     if (box !== this.meshBox) return true;
+    if (this.keep.d.refused) delete this.keep.d.refused.deco;
+    this.#rememberHouse().catch(() => {});
     this.mesh.found = true; this.mesh.ready = true; this.mesh.need = null; this.mesh.error = null; this.mesh.why = ''; this.mesh.name ||= 'TP-Link Deco';
     if (remember === true) await this.keep.setMeshPassword(password).catch(() => false);
     if (remember === false) await this.keep.setMeshPassword(null);
@@ -239,7 +248,7 @@ export class Home extends EventEmitter {
     if (!this.anyReady || this.inFlightNet > 0) return;
     const now = Date.now();
     const today = this.keep.d.usage[day()] ||= {};
-    const guardNew = [], knows = this.keep.d.knows ||= {}, fresh = new Set();
+    const knows = this.keep.d.knows ||= {}, fresh = new Set();
     const late = (st, e, what) => {
       st.missed = (st.missed || 0) + 1; st.why = `${what}: ${e.code} ${e.message}`;
       if (e.code === 'password' || e.code === 'locked') { st.ready = false; st.need = 'password'; st.error = e.code; }
@@ -268,7 +277,6 @@ export class Home extends EventEmitter {
           k.newFlag = true;
           if (this.keep.d.prefs?.guardNewDevices) {
             k.guardBlocked = true;
-            guardNew.push(c.mac);
           } else {
             this.log('new', `Νέα συσκευή στο Wi-Fi: ${k.name || k.rn || c.mac}`, `New device joined Wi-Fi: ${k.name || k.rn || c.mac}`, { ids: [c.mac] });
             if (this.keep.d.prefs?.alertNewDevices) this.notify('new', ['Νέα συσκευή στο Wi-Fi', 'New device on the Wi-Fi'], [k.rn || 'Άνοιξε τον Διακόπτη για να τη δεις.', k.rn || 'Open Homeswitch to see it.'], ['Νέα συσκευή στο Wi-Fi του σπιτιού.', 'A new device joined the home Wi-Fi.']);
@@ -289,9 +297,9 @@ export class Home extends EventEmitter {
           const dt = this.last ? Math.min(90, (now - this.last) / 1000) : 0; this.last = now;
           if (!this.askedBlocked || now - this.askedBlocked > 20000) {
             try {
-              const b = await box.blocked(); this.blocked = new Set(b.map(x => x.mac));
+              const turn = this.turn, b = await box.blocked(); if (turn === this.turn && !this.inFlightNet) { this.blocked = new Set(b.map(x => x.mac)); this.#sure(this.blocked); this.askedBlocked = now; }
               b.forEach(x => { const k = this.keep.dev(x.mac); if (!k.first && !/^Unnamed /.test(x.name)) k.rn ||= x.name; else if (/^Unnamed /.test(k.rn || '')) k.rn = ''; k.rt ||= x.type; k.seen ||= now; });
-              this.canBlock = true; this.askedBlocked = now;
+              this.canBlock = true;
             } catch (e) { if (e.code === 'unsupported' || e.code === 'router') { this.canBlock = false; this.router.why = `block list: ${e.code} ${e.message}`; } else throw e; }
           }
           ingest(list, this.live, 'main', dt, !this.mesh.ready); fresh.add('main');
@@ -311,9 +319,9 @@ export class Home extends EventEmitter {
           const dt = this.meshLast ? Math.min(90, (now - this.meshLast) / 1000) : 0; this.meshLast = now;
           if (!this.meshAskedBlocked || now - this.meshAskedBlocked > 20000) {
             try {
-              const b = await box.blocked(); this.meshBlocked = new Set(b.map(x => x.mac));
+              const turn = this.turn, b = await box.blocked(); if (turn === this.turn && !this.inFlightNet) { this.meshBlocked = new Set(b.map(x => x.mac)); this.#sure(this.meshBlocked); this.meshAskedBlocked = now; }
               b.forEach(x => { const k = this.keep.dev(x.mac); if (!k.first && !/^Unnamed /.test(x.name)) k.rn ||= x.name; k.rt ||= x.type; k.seen ||= now; k.via ||= 'mesh'; });
-              this.meshCanBlock = true; this.meshAskedBlocked = now;
+              this.meshCanBlock = true;
             } catch (e) { if (e.code === 'unsupported' || e.code === 'router') { this.meshCanBlock = false; this.mesh.why = `block list: ${e.code} ${e.message}`; } else throw e; }
           }
           ingest(list, this.meshLive, 'mesh', dt, true); fresh.add('mesh');
@@ -329,20 +337,38 @@ export class Home extends EventEmitter {
     if (fresh.size) this.family.count(fresh);
     const days = Object.keys(this.keep.d.usage).sort();
     while (days.length > 31) delete this.keep.d.usage[days.shift()];
-    this.keep.save();
+    this.keep.save(60000);
     this.push();
 
-    // Anti-Bypass Guard: automatically drop brand-new / MAC-randomized devices!
-    if (guardNew.length && this.keep.d.prefs?.guardNewDevices) {
-      const uniq = [...new Set(guardNew)].filter(m => !this.#isBlockedAnywhere(m));
-      if (uniq.length) {
-        this.log('guard', uniq.length === 1 ? 'Κλείδωσε έξω μια άγνωστη συσκευή' : `Κλείδωσαν έξω ${uniq.length} άγνωστες συσκευές`, uniq.length === 1 ? 'Locked out an unknown device' : `Locked out ${uniq.length} unknown devices`, { ids: uniq });
-        this.notify('new', ['Άγνωστη συσκευή, κλειδώθηκε έξω', 'Unknown device, locked out'], ['Άνοιξε τον Διακόπτη για να την εγκρίνεις.', 'Open Homeswitch to approve it.'], ['Μια άγνωστη συσκευή κλειδώθηκε έξω από το Wi-Fi.', 'An unknown device was locked out of the Wi-Fi.']);
-        this.net(uniq, false, 0, { force: true, source: 'guard', skipLog: true }).catch(() => {});
-      }
-    }
+    this.#guard().catch(() => {});
+    this.#prune();
     this.hold().catch(e => console.error('hold:', e.message));
     this.#checkSpots().catch(() => {});
+  }
+
+  // Unknown devices stay out. Said only after it is true, and tried again as long as one of them is inside.
+  async #guard() {
+    if (!this.keep.d.prefs?.guardNewDevices || this.guarding) return;
+    const inside = Object.entries(this.keep.d.devices).filter(([m, k]) => k.guardBlocked && !this.isCut(m) && (this.live.has(m) || this.meshLive.has(m)) && this.#mayTry('guard' + m)).map(([m]) => m);
+    if (!inside.length) return; this.guarding = true;
+    try {
+      await this.net(inside, false, 0, { force: true, source: 'guard', skipLog: true }).catch(() => {});
+      const out = inside.filter(m => this.isCut(m)), fail = inside.filter(m => !out.includes(m)); for (const m of fail) this.#tryLater('guard' + m); for (const m of out) this.holdTries.delete('guard' + m);
+      const say = (l, el, en, note) => { l = l.filter(m => !(this.guardTold ||= new Set()).has(el + m)); if (!l.length) return; for (const m of l) this.guardTold.add(el + m); this.log('guard', ...(l.length === 1 ? [el, en] : note.many(l.length)), { ids: l }); this.notify('new', ...note.say); };
+      say(out, 'Κλείδωσε έξω μια άγνωστη συσκευή', 'Locked out an unknown device', { many: n => [`Κλείδωσαν έξω ${n} άγνωστες συσκευές`, `Locked out ${n} unknown devices`], say: [['Άγνωστη συσκευή, κλειδώθηκε έξω', 'Unknown device, locked out'], ['Άνοιξε τον Διακόπτη για να την εγκρίνεις.', 'Open Homeswitch to approve it.'], ['Μια άγνωστη συσκευή κλειδώθηκε έξω από το Wi-Fi.', 'An unknown device was locked out of the Wi-Fi.']] });
+      say(fail, 'Μπήκε άγνωστη συσκευή και το router δεν την έκλεισε. Ξαναδοκιμάζω.', 'An unknown device joined and the router did not close it. Trying again.', { many: n => [`Μπήκαν ${n} άγνωστες συσκευές και το router δεν τις έκλεισε. Ξαναδοκιμάζω.`, `${n} unknown devices joined and the router did not close them. Trying again.`], say: [['Άγνωστη συσκευή στο Wi-Fi', 'Unknown device on the Wi-Fi'], ['Το router δεν την έκλεισε ακόμα. Ξαναδοκιμάζω.', 'The router has not closed it yet. Trying again.'], ['Μια άγνωστη συσκευή μπήκε στο Wi-Fi και δεν έχει κλειδωθεί ακόμα.', 'An unknown device joined the Wi-Fi and is not locked out yet.']] });
+    } finally { this.guarding = false; }
+  }
+  // A router that refuses is not asked every five seconds for ever.
+  #mayTry(key) { return !(this.holdTries.get(key)?.next > Date.now()); }
+  #tryLater(key, most = 600000) { const n = (this.holdTries.get(key)?.n || 0) + 1; this.holdTries.set(key, { n, next: Date.now() + Math.min(most, 5000 * 2 ** n) }); }
+  // Phones change their address by themselves. The ones nobody named and nobody has seen for two months are forgotten, or the list grows for ever.
+  #prune() {
+    const now = Date.now(); if (now - (this.pruned || 0) < 864e5) return; this.pruned = now; const d = this.keep.d;
+    for (const [m, k] of Object.entries(d.devices)) {
+      if (k.name || k.owner || k.protected || k.note || k.unit || k.room || k.sorted || d.held[m] || d.tv[m] || d.release[m] || d.ends[m] || this.live.has(m) || this.meshLive.has(m) || this.#isBlockedAnywhere(m) || this.#fixed(m)) continue;
+      if (now - (k.seen || k.first || 0) > 2 * MONTH) { delete d.devices[m]; delete d.until[m]; delete d.schedCut[m]; this.hints.delete(m); }
+    }
   }
 
   // Wi-Fi points of the Deco: one that loses power takes a part of the house with it, and nobody notices why.
@@ -442,6 +468,7 @@ export class Home extends EventEmitter {
         }));
       }
       for (const x of f.values()) if (x.ip === this.me.router || x.hints.deco) this.keep.dev(x.mac).unit = true;
+      this.unitList = null;
       for (const { ip, mac: m, hints } of f.values()) {
         const rich = Object.keys(hints.text || {}).length || hints.samsung || hints.upnp || hints.droid || hints.deco;
         this.hints.set(m, learn(this.hints.get(m), hints));
@@ -457,8 +484,8 @@ export class Home extends EventEmitter {
       }
       const s = this.keep.dev(this.me.mac); s.ip = this.me.ip; s.seen = now; s.first ||= now;
       this.keep.save(); this.#openTvs();
-    } catch (e) { console.error('scan:', e.message); }
-    this.scanning = false; this.push();
+    } catch (e) { console.error('scan:', e.message); } finally { this.scanning = false; }
+    this.push();
   }
 
   /* ---- network health diagnostics ---- */
@@ -529,7 +556,7 @@ export class Home extends EventEmitter {
   /* ---- topology awareness & ULTRA SMART DROP ---- */
   #isBlockedAnywhere(m) { return this.blocked.has(m) || this.meshBlocked.has(m); }
   // Is it really without internet? With two networks, a rule on one router does nothing for a device that sits on the other.
-  isCut(m) {
+  isCut(m, known) {
     const p = this.blocked.has(m), s = this.meshBlocked.has(m);
     if (this.router.doubleNat && p !== s) {
       if (p && this.meshLive.has(m)) return false;
@@ -537,7 +564,7 @@ export class Home extends EventEmitter {
       if (p && !this.mesh.ready && !this.live.has(m) && this.#onMeshSide(m)) return false;
     }
     if (p || s) return true;
-    return !!this.keep.d.held[m] && !this.live.has(m) && !this.meshLive.has(m) && !this.#isBehindUnreachableMesh(m);
+    return !!this.keep.d.held[m] && !this.live.has(m) && !this.meshLive.has(m) && !this.#isBehindUnreachableMesh(m, known);
   }
   #onMeshSide(m) { const s = subnet3(this.keep.d.devices[m]?.ip), main = subnet3(this.router.host); return !!s && !!main && s !== main; }
   #deco(m) {
@@ -547,13 +574,22 @@ export class Home extends EventEmitter {
     const hasName = /\bdeco\b|decomesh/i.test(k?.rn || '');
     return (hasHint || hasName) && (tp || hasName);
   }
-  #unit(m) { const k = this.keep.d.devices; return !!k[m]?.unit || Object.entries(k).some(([o, d]) => d.unit && o.slice(0, 14) === m.slice(0, 14) && this.maker(o) === this.maker(m)); }
+  #unit(m) {
+    const k = this.keep.d.devices; if (k[m]?.unit) return true;
+    const l = this.unitList ||= new Set(Object.keys(k).filter(o => k[o].unit).map(o => o.slice(0, 14) + this.maker(o)));
+    return l.size > 0 && l.has(m.slice(0, 14) + this.maker(m));
+  }
   #fixed(m) {
     return m === this.me?.mac || (this.router.found && !!this.router.host && this.keep.d.devices[m]?.ip === this.router.host) || this.#deco(m) || this.#unit(m)
       || this.nodes.some(n => n.mac === m) || this.meshNodes.some(n => n.mac === m)
       || this.keep.d.devices[m]?.ip === this.me?.router || (this.mesh.host && this.keep.d.devices[m]?.ip === this.mesh.host);
   }
   #labelOf(m) { const d = this.#all().find(x => x.id === m); return d?.name || [m, m]; }
+  // Which of these can be closed at all, and how to call them in one line.
+  switchable(ids) { const l = [...new Set((Array.isArray(ids) ? ids : []).map(mac))].filter(m => this.keep.d.devices[m] && !this.#fixed(m)); return l.length > 1 ? l.filter(m => !this.keep.d.devices[m].protected) : l; }
+  words(ids) { return ids.length === 1 ? this.#labelOf(ids[0]) : [`${ids.length} συσκευές`, `${ids.length} devices`]; }
+  // A change that got no answer may still have happened. When the router says the device is closed, it is ours, with the time that was asked for.
+  #sure(closed) { for (const [m, x] of this.unsure ||= new Map()) { if (Date.now() - x.at > 600000) this.unsure.delete(m); else if (closed.has(m)) { this.unsure.delete(m); if (!this.keep.d.held[m]) { this.keep.d.held[m] = x.at; if (x.until) this.keep.d.until[m] = x.until; } } } }
 
   // Detects a TP-Link Deco box connected to Speedport in NAT/Router Mode (WAN port firewalled from Speedport LAN).
   #detectNatMesh() {
@@ -583,14 +619,14 @@ export class Home extends EventEmitter {
     };
   }
 
-  #isBehindUnreachableMesh(m) {
+  #isBehindUnreachableMesh(m, known) {
     if (this.mesh.ready) return false;
     if (this.router.behind || this.router.doubleNat) {
       if (this.live.has(m)) return false;
       const k = this.keep.d.devices[m] || {};
       return k.ip ? this.#onMeshSide(m) : k.via !== 'main' && !this.blocked.has(m);
     }
-    const nat = this.#detectNatMesh();
+    const nat = known === undefined ? this.#detectNatMesh() : known;
     return !!(nat && nat.hiddenIds.includes(m));
   }
 
@@ -640,7 +676,7 @@ export class Home extends EventEmitter {
     this.inFlightNet++;
     try {
       const r = await this.box.setBlocked([{ mac: m, name: nat.name || 'TP-Link Deco', type: 'router' }], !on);
-      this.blocked = r.blocked; this.askedBlocked = Date.now();
+      this.turn++; this.blocked = r.blocked; this.askedBlocked = Date.now();
       if (!r.missed.includes(m)) {
         if (!on && minutes > 0) this.keep.d.until[m] = Date.now() + minutes * 60000;
         else delete this.keep.d.until[m];
@@ -667,7 +703,7 @@ export class Home extends EventEmitter {
     if (!on && list.every(m => this.#isBehindUnreachableMesh(m))) throw fault('behind');
     if (!on) list = list.filter(m => !this.#isBehindUnreachableMesh(m));
 
-    const v = new Map(this.#all().map(d => [d.id, d]));
+    const v = new Map(this.#all().map(d => [d.id, d])), was = new Map(list.map(m => [m, this.isCut(m) || !!this.keep.d.held[m] ? this.keep.d.until[m] || (this.keep.d.schedCut[m] ? 0 : Infinity) : 0]));
     const toPrimary = [], toMesh = [], later = new Set();
     for (const m of list) {
       const tg = this.#targetsFor(m, on);
@@ -685,21 +721,30 @@ export class Home extends EventEmitter {
     const applyRouter = async (box, macs, isMesh) => {
       if (!macs.length) return;
       const items = macs.map(m => ({ mac: m, name: v.get(m)?.name?.[1] || 'device', type: this.keep.d.devices[m]?.rt }));
-      let r = await box.setBlocked(items, !on, {
-        onProgress: (done) => {
-          if (totalWork > 1) {
-            steps.set(isMesh, done);
-            this.progress = { done: Math.min(totalWork, [...steps.values()].reduce((a, b) => a + b, 0)), total: totalWork, on, label };
-            this.push();
-          }
-        },
-      });
+      let r; try {
+        r = await box.setBlocked(items, !on, {
+          onProgress: (done) => {
+            if (totalWork > 1) {
+              steps.set(isMesh, done);
+              this.progress = { done: Math.min(totalWork, [...steps.values()].reduce((a, b) => a + b, 0)), total: totalWork, on, label };
+              this.push();
+            }
+          },
+        });
+      } catch (e) {
+        // The answer was lost, not always the change: ask once what is closed now.
+        if (!SLOW.has(e.code)) throw e;
+        const now = await box.blocked().then(b => new Set(b.map(x => x.mac)), () => null);
+        if (!now) { if (!on) for (const m of macs) (this.unsure ||= new Map()).set(m, { at: Date.now(), until: minutes > 0 ? Date.now() + minutes * 60000 : 0 }); throw e; }
+        r = { blocked: now, missed: macs.filter(m => now.has(m) === on) }; if (r.missed.length === macs.length) throw e;
+      }
       // Smart verification retry pass if any device was missed on first try
       if (r.missed.length) {
         await new Promise(z => setTimeout(z, 600));
         const retryItems = r.missed.map(m => ({ mac: m, name: v.get(m)?.name?.[1] || 'device', type: this.keep.d.devices[m]?.rt }));
         r = await box.setBlocked(retryItems, !on);
       }
+      this.turn++;
       if (isMesh) { this.meshBlocked = r.blocked; this.meshCanBlock = true; this.meshAskedBlocked = Date.now(); }
       else { this.blocked = r.blocked; this.canBlock = true; this.askedBlocked = Date.now(); }
     };
@@ -719,28 +764,31 @@ export class Home extends EventEmitter {
     const missedSet = new Set(on ? list.filter(m => this.#isBlockedAnywhere(m)) : list.filter(m => !later.has(m) && !this.isCut(m)));
     const missed = [...missedSet];
     if (failed && missed.length === list.length) { this.push(); throw failed; }
-    const byHand = source === 'manual' || source === 'scene';
+    const byHand = source === 'manual' || source === 'scene' || source === 'later';
     if (byHand) this.family.touched(list);
-    const now = this.getNow(), waiting = (this.router.found && !this.router.ready) || (this.mesh.found && !this.mesh.ready);
+    const now = this.getNow(), waiting = this.#waiting;
     for (const m of list) {
       if (missedSet.has(m)) continue;
-      if (!on && minutes > 0) this.keep.d.until[m] = Date.now() + minutes * 60000;
-      else delete this.keep.d.until[m];
+      // Closing a whole room for an hour does not open, an hour later, what was closed for longer.
+      const end = !on && minutes > 0 ? Date.now() + minutes * 60000 : 0;
+      if (end && list.length > 1 && was.get(m) > end) { if (was.get(m) !== Infinity) this.keep.d.until[m] = was.get(m); else delete this.keep.d.until[m]; }
+      else if (end) this.keep.d.until[m] = end; else delete this.keep.d.until[m];
       if (on) {
         delete this.keep.d.devices[m]?.guardBlocked;
-        if (this.keep.d.held[m] && waiting) this.keep.d.release[m] = 1;
+        if (this.keep.d.held[m] && waiting) this.keep.d.release[m] = Date.now();
         delete this.keep.d.held[m];
       } else {
         this.keep.d.held[m] ||= Date.now(); delete this.keep.d.release[m];
         if (byHand) delete this.keep.d.schedCut[m];
       }
-      this.holdTries.delete(m); this.confirmed.delete('main' + m); this.confirmed.delete('mesh' + m);
+      for (const t of ['main', 'mesh', 'guard', 'sched', 'timer']) this.holdTries.delete(t + m); this.confirmed.delete('main' + m); this.confirmed.delete('mesh' + m);
 
       if (on && source !== 'schedule') delete this.keep.d.schedCut[m];
       if (on && byHand) for (const { sch, wk } of this.#duties(now)) this.overrides.set(`${sch.id}:${m}`, wk);
       if (!on && byHand) for (const key of [...this.overrides.keys()]) if (key.endsWith(':' + m)) this.overrides.delete(key);
     }
     if (byHand) this.keep.d.over = Object.fromEntries(this.overrides);
+    if (!on && source === 'manual') this.habit.note(list.filter(m => !missedSet.has(m)), minutes);
 
     if (source === 'manual') this.activeScene = null;
     if (!skipLog) {
@@ -769,11 +817,13 @@ export class Home extends EventEmitter {
     if (this.holding || this.inFlightNet || !this.anyReady) return this.holding || Promise.resolve();
     return this.holding = this.#holdNow().finally(() => { this.holding = null; });
   }
+  // One of the two routers cannot be asked at this moment, also when the computer sits on the other Wi-Fi and does not see the Deco at all.
+  get #waiting() { return (this.router.found && !this.router.ready) || (!!(this.mesh.found || this.keep.d.meshHost) && !this.mesh.ready); }
   async #holdNow() {
     const { held, release } = this.keep.d, now = Date.now(), mainSub = subnet3(this.router.host);
     const sides = [
-      { tag: 'main', box: this.box, ready: this.router.ready && this.canBlock !== false && this.askedBlocked, live: this.live, get: () => this.blocked, set: s => { this.blocked = s; this.askedBlocked = Date.now(); }, most: this.box?.constructor.oneByOne ? 3 : 99 },
-      { tag: 'mesh', box: this.meshBox, ready: this.mesh.ready && this.meshCanBlock !== false && this.meshAskedBlocked, live: this.meshLive, get: () => this.meshBlocked, set: s => { this.meshBlocked = s; this.meshAskedBlocked = Date.now(); }, most: 99 },
+      { tag: 'main', box: this.box, ready: this.router.ready && this.canBlock !== false && this.askedBlocked, live: this.live, get: () => this.blocked, set: s => { this.turn++; this.blocked = s; this.askedBlocked = Date.now(); }, most: this.box?.constructor.oneByOne ? 3 : 99 },
+      { tag: 'mesh', box: this.meshBox, ready: this.mesh.ready && this.meshCanBlock !== false && this.meshAskedBlocked, live: this.meshLive, get: () => this.meshBlocked, set: s => { this.turn++; this.meshBlocked = s; this.meshAskedBlocked = Date.now(); }, most: 99 },
     ].filter(x => x.box && x.ready);
     let more = false;
     for (const side of sides) {
@@ -803,7 +853,7 @@ export class Home extends EventEmitter {
         for (const m of want.slice(0, side.most)) { const key = side.tag + m, n = (this.holdTries.get(key)?.n || 0) + 1; this.holdTries.set(key, { n, next: Date.now() + Math.min(3600000, 20000 * 3 ** n) }); }
       }
     }
-    if (!(this.router.found && !this.router.ready) && !(this.mesh.found && !this.mesh.ready)) for (const m of Object.keys(release)) if (!this.#isBlockedAnywhere(m)) delete release[m];
+    for (const m of Object.keys(release)) if ((!this.#waiting && !this.#isBlockedAnywhere(m)) || (release[m] > 1 && now - release[m] > MONTH)) delete release[m];
     if (more && !this.stopped) setTimeout(() => this.hold().catch(() => {}), 400).unref?.();
   }
 
@@ -817,6 +867,7 @@ export class Home extends EventEmitter {
     const list = [...new Set(ids.map(mac))];
     const delta = Number(addMinutes) || 0;
     for (const m of list) {
+      const e = this.keep.d.ends[m]; if (e && !this.isCut(m)) { if (delta) { const at = Math.max(Date.now(), this.later.at(m)) + delta * 60000; delete e.pid; e.at = at; } else delete this.keep.d.ends[m]; continue; }
       if (!this.#isBlockedAnywhere(m) && !this.keep.d.held[m]) continue;
       if (delta === 0) delete this.keep.d.until[m];
       else {
@@ -828,9 +879,30 @@ export class Home extends EventEmitter {
     return true;
   }
 
+  // Puts devices back exactly as they were before the last press: open, closed for good, or closed with the time that was left.
+  async restore(list) {
+    const l = (Array.isArray(list) ? list : []).slice(0, 300).map(x => ({ id: mac(x?.id), blocked: !!x?.blocked, until: Number(x?.until) || 0, sched: String(x?.schedBy || '').slice(0, 64), end: x?.end && Number(x.end.at) > Date.now() ? { at: Number(x.end.at), free: !!x.end.free, minutes: Number(x.end.minutes) || 0, ...(Number(x.end.until) ? { until: Number(x.end.until) } : {}), ...(x.end.sched ? { sched: true } : {}) } : null })).filter(x => this.keep.d.devices[x.id]), now = Date.now();
+    const over = x => x.blocked && x.until && x.until <= now, open = l.filter(x => (!x.blocked || over(x)) && (this.isCut(x.id) || this.keep.d.held[x.id])).map(x => x.id), shut = l.filter(x => x.blocked && !over(x));
+    let bad = null; const tryNet = async (...a) => { try { await this.net(...a); } catch (e) { bad ||= e; } };
+    if (open.length) await tryNet(open, true, 0, { force: true, source: 'undo' });
+    if (shut.length) await tryNet(shut.map(x => x.id), false, 0, { force: true, source: 'undo' });
+    for (const x of shut) if (this.isCut(x.id)) { if (x.until) this.keep.d.until[x.id] = x.until; else delete this.keep.d.until[x.id]; if (x.sched) this.keep.d.schedCut[x.id] = x.sched; else delete this.keep.d.schedCut[x.id]; }
+    // What was open in spite of a schedule stays open in spite of it.
+    const duties = this.#duties(this.getNow()); for (const x of l) if (!x.blocked && !x.end?.free && open.includes(x.id) && !this.family.passes(x.id)) for (const { sch, wk } of duties) this.overrides.set(`${sch.id}:${x.id}`, wk);
+    for (const x of l) { if (!x.end) delete this.keep.d.ends[x.id]; else if (!this.keep.d.ends[x.id]?.pid) this.keep.d.ends[x.id] = x.end; for (const key of [...this.overrides.keys()]) if (key.endsWith(':' + x.id) && (x.sched || x.end?.free)) this.overrides.delete(key); }
+    this.keep.d.over = Object.fromEntries(this.overrides); this.activeScene = null; this.keep.saveNow(); this.push(); this.runSchedules().catch(() => {});
+    if (bad) throw bad; return true;
+  }
+  // The last days of one device: what happened to it and how much it was used.
+  story(m) {
+    m = mac(m); const d = this.keep.d, out = [];
+    for (let i = 6; i >= 0; i--) { const t = new Date(this.getNow()); t.setHours(12); t.setDate(t.getDate() - i); const k = day(t); out.push({ day: k, w: t.getDay(), kb: Math.round(d.usage[k]?.[m] || 0), min: Math.round((d.time[k]?.d?.[m] || 0) / 60) }); }
+    return { id: m, first: d.devices[m]?.first || 0, days: out, events: d.log.filter(e => e.ids?.includes(m)).slice(0, 8) };
+  }
+
   /* ---- target resolution (for scenes, schedules, people) ---- */
-  resolveTarget(target = {}, { includeProtected = false, excludeId = null, includeOffline = false, recent = false } = {}) {
-    const all = this.#all().filter(d => d.kind !== 'router' && !d.fixed && !d.behind);
+  resolveTarget(target = {}, { includeProtected = false, excludeId = null, includeOffline = false, recent = false, from = null } = {}) {
+    const all = (from || this.#all()).filter(d => d.kind !== 'router' && !d.fixed && !d.behind);
     const pool = includeOffline ? all : all.filter(d => d.online || d.blocked || (recent && Date.now() - d.seen < RECENT));
     const t = target || {};
     let picked = [];
@@ -859,7 +931,10 @@ export class Home extends EventEmitter {
     const on = sc.mode === 'open';
     const ids = this.resolveTarget(sc.target, { includeProtected: on, excludeId: on ? null : askerId, includeOffline: on, recent: !on });
     if (on && sc.target?.all) for (const m of [...this.blocked, ...this.meshBlocked]) if (!ids.includes(m) && !this.#fixed(m)) ids.push(m);
-    const filtered = ids.filter(id => on ? this.#isBlockedAnywhere(id) || this.keep.d.held[id] : true);
+    // Opening everything does not let in a stranger that was locked out. Closing leaves alone what is already closed for as long or longer.
+    const named = new Set((sc.target?.ids || []).map(mac)), end = on ? 0 : sc.untilHour != null ? minutesUntilHour(sc.untilHour, this.getNow()) : Number(sc.minutes) || 0;
+    const longer = id => { const u = this.keep.d.until[id]; return this.isCut(id) && !this.keep.d.schedCut[id] && (!u || (end > 0 && u >= Date.now() + end * 60000)); };
+    const filtered = ids.filter(id => on ? (this.#isBlockedAnywhere(id) || this.keep.d.held[id]) && (!this.keep.d.devices[id]?.guardBlocked || named.has(id)) : !longer(id));
     if (!filtered.length) {
       this.activeScene = sc.id; this.push();
       return { ids: [], count: 0, already: true };
@@ -983,22 +1058,37 @@ export class Home extends EventEmitter {
 
   deleteSchedule(id) {
     this.keep.d.schedules = this.keep.d.schedules.filter(x => x.id !== id);
-    for (const [m, sid] of Object.entries(this.keep.d.schedCut)) if (sid === id) delete this.keep.d.schedCut[m];
-    this.keep.saveNow(); this.push();
+    delete this.keep.d.tonight[id]; this.keep.saveNow(); this.push();
+    this.runSchedules().catch(() => {}); // what it had closed opens
     return true;
+  }
+
+  // Only for the next time: half an hour later, or not at all. The week stays as it is.
+  async tonight(id, { more = 0, skip = false, clear = false } = {}) {
+    const s = this.keep.d.schedules.find(x => x.id === id); if (!s) throw fault('notfound');
+    const now = this.getNow(), ex = this.keep.d.tonight[id], n = scheduleNext(s, now, ex); if (!n) throw fault('invalid');
+    if (clear) delete this.keep.d.tonight[id];
+    else {
+      const add = Math.max(0, Math.min(600, Math.round(Number(more) || 0))); if (!skip && !add) throw fault('invalid');
+      const start = Math.max(now.getTime(), n.skip ? n.first : n.start) + add * 60000, out = skip || start >= n.end;
+      this.keep.d.tonight[id] = out ? { day: n.day, shift: 0, skip: true } : { day: n.day, shift: Math.round((start - n.first) / 60000), skip: false };
+    }
+    const x = this.keep.d.tonight[id], at = x && !x.skip ? new Date(n.first + x.shift * 60000).toTimeString().slice(0, 5) : '';
+    this.log('schedule', `Πρόγραμμα «${s.name}»: ${!x ? 'ισχύει πάλι όπως πάντα' : x.skip ? 'δεν ισχύει αυτή τη φορά' : `αυτή τη φορά αρχίζει στις ${at}`}`, `Schedule “${s.name}”: ${!x ? 'back to normal' : x.skip ? 'skipped this once' : `starts at ${at} this once`}`);
+    this.keep.saveNow(); this.push(); await this.runSchedules(); this.push(); return scheduleNext(s, this.getNow(), this.keep.d.tonight[id]);
   }
 
   // Everything that says "closed now" by itself: the weekly schedules and the people whose time for today is over.
   #duties(now) {
     const out = [];
-    for (const sch of this.keep.d.schedules) { const wk = scheduleWindowKey(sch, now); if (wk) out.push({ sch, wk }); }
+    for (const sch of this.keep.d.schedules) { const wk = scheduleWindowKey(sch, now, this.keep.d.tonight[sch.id]); if (wk) out.push({ sch, wk }); }
     return [...out, ...this.family.due()];
   }
-  sleeping(pid) { const now = this.getNow(); return this.keep.d.schedules.some(s => scheduleWindowKey(s, now) && this.resolveTarget(s.target, { includeOffline: true }).some(m => this.keep.d.devices[m]?.owner === pid)); }
+  sleeping(pid) { const now = this.getNow(); return this.keep.d.schedules.some(s => scheduleWindowKey(s, now, this.keep.d.tonight[s.id]) && this.resolveTarget(s.target, { includeOffline: true }).some(m => this.keep.d.devices[m]?.owner === pid)); }
   // When the next schedule of today closes this person's devices.
   bedtime(pid) {
-    const now = this.getNow(), cur = now.getHours() * 60 + now.getMinutes();
-    return this.keep.d.schedules.filter(s => s.enabled && (!s.days?.length || s.days.includes(now.getDay())) && parseHHMM(s.start) > cur && this.resolveTarget(s.target, { includeOffline: true }).some(m => this.keep.d.devices[m]?.owner === pid)).map(s => s.start).sort()[0] || '';
+    const now = this.getNow(), today = day(now);
+    return this.keep.d.schedules.map(s => ({ s, n: scheduleNext(s, now, this.keep.d.tonight[s.id]) })).filter(({ s, n }) => n && !n.skip && !n.active && n.day === today && this.resolveTarget(s.target, { includeOffline: true }).some(m => this.keep.d.devices[m]?.owner === pid)).map(({ n }) => n.start).sort((a, b) => a - b).map(t => new Date(t).toTimeString().slice(0, 5))[0] || '';
   }
 
   async runSchedules() {
@@ -1007,40 +1097,41 @@ export class Home extends EventEmitter {
     return this.busySchedules = this.#runSchedules().finally(() => { this.busySchedules = null; if (this.againSchedules) { this.againSchedules = false; return this.runSchedules(); } });
   }
   async #runSchedules() {
-    const should = new Map(), cut = this.keep.d.schedCut;
-    for (const { sch, wk } of this.#duties(this.getNow())) {
-      for (const m of this.resolveTarget(sch.target, { includeProtected: false, includeOffline: true })) {
+    const should = new Map(), cut = this.keep.d.schedCut, duties = this.#duties(this.getNow()), from = duties.length ? this.#all() : null;
+    for (const { sch, wk } of duties) {
+      for (const m of this.resolveTarget(sch.target, { includeProtected: false, includeOffline: true, from })) {
+        if (sch.limit && this.keep.d.devices[m]?.uncounted) continue;
         if (should.has(m) || this.overrides.get(`${sch.id}:${m}`) === wk || this.family.passes(m)) continue;
         should.set(m, sch);
       }
     }
     this.auto = should;
 
-    const todo = [...should].filter(([m]) => !this.isCut(m));
+    const todo = [...should].filter(([m]) => !this.isCut(m) && this.#mayTry('sched' + m));
     for (const tv of [true, false]) {
       const ids = todo.filter(([, sch]) => !!sch.shutTvs === tv).map(([m]) => m); if (!ids.length) continue;
       try { await (tv ? this.close(ids, 0, { source: 'schedule', skipLog: true, force: true }) : this.net(ids, false, 0, { source: 'schedule', skipLog: true, force: true })); } catch {}
       // One device that refused must not make us forget why the others are closed.
-      const done = ids.filter(m => this.isCut(m)); for (const m of done) cut[m] = should.get(m).id;
+      const done = ids.filter(m => this.isCut(m)); for (const m of done) { cut[m] = should.get(m).id; this.holdTries.delete('sched' + m); } for (const m of ids) if (!this.isCut(m)) this.#tryLater('sched' + m, 300000);
       for (const sch of new Set(done.map(m => should.get(m)))) {
         const mine = done.filter(m => should.get(m) === sch), n = mine.length;
         if (sch.limit) {
           this.log('time', `${sch.name}: τελείωσε ο χρόνος για σήμερα`, `${sch.name}: time is up for today`, { ids: mine });
           this.notify('limit', [`${sch.name}: τελείωσε ο χρόνος για σήμερα`, `${sch.name}: time is up for today`], [n === 1 ? 'Έκλεισε 1 συσκευή.' : `Έκλεισαν ${n} συσκευές.`, n === 1 ? '1 device closed.' : `${n} devices closed.`], ['Τελείωσε ο χρόνος ενός παιδιού για σήμερα.', 'A child’s time is up for today.']);
-        } else this.log('schedule', `Πρόγραμμα «${sch.name}»: έκλεισαν ${n} συσκευές`, `Schedule “${sch.name}”: closed ${n} devices`, { ids: mine });
+        } else this.log('schedule', n === 1 ? `Πρόγραμμα «${sch.name}»: έκλεισε 1 συσκευή` : `Πρόγραμμα «${sch.name}»: έκλεισαν ${n} συσκευές`, n === 1 ? `Schedule “${sch.name}”: closed 1 device` : `Schedule “${sch.name}”: closed ${n} devices`, { ids: mine });
       }
     }
 
     const toOpen = [];
     for (const m of Object.keys(cut)) {
       const why = should.get(m); if (why) { cut[m] = why.id; continue; }
-      if ((this.#isBlockedAnywhere(m) || this.keep.d.held[m]) && !this.keep.d.until[m]) toOpen.push(m); else delete cut[m];
+      if ((this.#isBlockedAnywhere(m) || this.keep.d.held[m]) && !this.keep.d.until[m]) { if (this.#mayTry('sched' + m)) toOpen.push(m); } else delete cut[m];
     }
     if (toOpen.length) {
       const time = toOpen.every(m => String(cut[m]).startsWith('limit:'));
       try { await this.net(toOpen, true, 0, { source: 'schedule', skipLog: true }); } catch {}
-      const done = toOpen.filter(m => !this.isCut(m)); for (const m of done) delete cut[m];
-      if (done.length) this.log(time ? 'time' : 'schedule', time ? `Νέος χρόνος: άνοιξαν ${done.length} συσκευές` : `Τέλος προγράμματος: άνοιξαν ${done.length} συσκευές`, time ? `New time: opened ${done.length} devices` : `Schedule ended: opened ${done.length} devices`, { ids: done });
+      const done = toOpen.filter(m => !this.isCut(m)); for (const m of done) delete cut[m]; for (const m of toOpen) if (this.isCut(m)) this.#tryLater('sched' + m, 300000);
+      const n = done.length; if (n) this.log(time ? 'time' : 'schedule', `${time ? 'Νέος χρόνος' : 'Τέλος προγράμματος'}: ${n === 1 ? 'άνοιξε 1 συσκευή' : `άνοιξαν ${n} συσκευές`}`, `${time ? 'New time' : 'Schedule ended'}: opened ${n === 1 ? '1 device' : `${n} devices`}`, { ids: done });
     }
     this.keep.save();
   }
@@ -1051,7 +1142,7 @@ export class Home extends EventEmitter {
     let due = Object.entries(this.keep.d.until).filter(([, t]) => t <= Date.now()).map(([m]) => m);
     // The timer is over but a schedule or the daily time still says closed: it stays closed, without opening for a moment.
     for (const m of due) if (this.auto.has(m)) { delete this.keep.d.until[m]; this.keep.d.schedCut[m] = this.auto.get(m).id; }
-    due = due.filter(m => !this.auto.has(m));
+    due = due.filter(m => !this.auto.has(m) && this.#mayTry('timer' + m));
     if (!due.length) return;
     this.busyTimers = true;
     try {
@@ -1060,12 +1151,12 @@ export class Home extends EventEmitter {
       const regular = due.filter(m => m !== meshGw);
       if (meshGw) await this.cutMeshGateway(true).catch(() => {});
       if (regular.length) await this.net(regular, true, 0, { source: 'timer' });
-    } catch {}
-    this.busyTimers = false;
+    } catch {} finally { this.busyTimers = false; }
+    for (const m of due) if (this.keep.d.until[m]) this.#tryLater('timer' + m, 300000);
   }
 
   /* ---- device editing, hygiene & prefs ---- */
-  edit(m, { name, kind, room, owner, protected: prot, note, sorted }) {
+  edit(m, { name, kind, room, owner, protected: prot, note, sorted, uncounted }) {
     m = mac(m); const k = this.keep.dev(m);
     if (name !== undefined) k.name = String(name).trim().slice(0, 40) || undefined;
     if (kind) k.kind = String(kind).slice(0, 12);
@@ -1073,6 +1164,7 @@ export class Home extends EventEmitter {
     if (owner !== undefined) k.owner = String(owner).trim().slice(0, 32) || undefined;
     if (typeof prot === 'boolean') k.protected = prot;
     if (typeof sorted === 'boolean') k.sorted = sorted || undefined;
+    if (typeof uncounted === 'boolean') { k.uncounted = uncounted || undefined; this.runSchedules().catch(() => {}); }
     if (note !== undefined) k.note = String(note).trim().slice(0, 120) || undefined;
     delete k.newFlag; delete k.guardBlocked;
     this.keep.save(); this.push();
@@ -1082,8 +1174,8 @@ export class Home extends EventEmitter {
   forgetDevice(m) {
     m = mac(m);
     if (this.live.has(m) || this.meshLive.has(m) || this.#isBlockedAnywhere(m) || this.#fixed(m)) throw fault('cannot');
-    delete this.keep.d.devices[m]; delete this.keep.d.until[m]; delete this.keep.d.tv[m]; delete this.keep.d.schedCut[m]; delete this.keep.d.held[m]; delete this.keep.d.release[m];
-    this.hints.delete(m);
+    delete this.keep.d.devices[m]; delete this.keep.d.until[m]; delete this.keep.d.tv[m]; delete this.keep.d.schedCut[m]; delete this.keep.d.held[m]; delete this.keep.d.release[m]; delete this.keep.d.ends[m];
+    this.hints.delete(m); this.unitList = null;
     this.keep.saveNow(); this.push();
     return true;
   }
@@ -1150,7 +1242,7 @@ export class Home extends EventEmitter {
         || (k.ip && k.ip === this.me?.router && { main: !this.router.doubleNat, name: this.router.doubleNat ? this.router.between : this.router.name })
         || ((this.#deco(m) || this.#unit(m)) && { main: false, name: this.#deco(m) ? this.#decoName(m) : '' });
       const h = this.hints.get(m);
-      const blP = this.blocked.has(m), blM = this.meshBlocked.has(m), blocked = this.isCut(m);
+      const blP = this.blocked.has(m), blM = this.meshBlocked.has(m), blocked = this.isCut(m, natMesh);
       if (!l && !blocked && !node && !k.name && !k.owner && !k.protected && now - (k.seen || 0) > MONTH) continue;
 
       const hints = learn(k.hints, h);
@@ -1158,7 +1250,7 @@ export class Home extends EventEmitter {
       if (node?.spot && node.name && !k.name) d.name = /deco/i.test(node.name) ? [node.name, node.name] : [`Deco · ${node.name}`, `Deco · ${node.name}`];
       const here = node?.spot ? node.online !== false : !blocked && (!!l || (!!node && (node.main !== false || now - (k.seen || 0) < 864e5)) || m === this.me?.mac || (blind && !!k.ip && subnet3(k.ip) === mySub && now - (k.seen || 0) < 240000));
       const fixed = this.#fixed(m);
-      const behind = !fixed && this.#isBehindUnreachableMesh(m);
+      const behind = !fixed && this.#isBehindUnreachableMesh(m, natMesh);
       const via = onP && onM ? 'both' : onM ? 'mesh' : onP ? 'main' : (k.via || '');
       const dropMode = !blocked ? '' : (blP && blM ? 'dual' : blM ? 'mesh' : 'main');
       const meshNodeName = (lm?.nodeMac || k.nodeMac) ? (allNodes.get(lm?.nodeMac || k.nodeMac)?.name || '') : '';
@@ -1166,11 +1258,11 @@ export class Home extends EventEmitter {
       out.push({
         id: m, kind: k.kind || d.kind, name: k.name ? [k.name, k.name] : d.name, given: !!k.name,
         maker: d.maker, model: d.model, said: node ? '' : d.said, room: placeOf(k.room || d.room, this.keep.d.rooms),
-        owner: k.owner || '', sorted: !!k.sorted, protected: !!k.protected, note: k.note || '',
+        owner: k.owner || '', uncounted: !!k.uncounted, sorted: !!k.sorted, protected: !!k.protected, note: k.note || '',
         isNew: !!(k.newFlag && !fixed && (this.keep.d.prefs.alertNewDevices || k.guardBlocked)),
         guardBlocked: !!(k.guardBlocked && blocked),
         guess: d.guess && !k.name && !k.kind, online: here, seen: k.seen || 0, blocked,
-        dropMode, via, meshNode: meshNodeName, held: !!(blocked && this.keep.d.held[m]),
+        dropMode, via, meshNode: meshNodeName, held: !!(blocked && this.keep.d.held[m]), cutAt: blocked ? Number(this.keep.d.held[m]) || 0 : 0, end: blocked ? null : this.later.view(m),
         // The Deco shows up twice, once on each network. The picture needs it once.
         twin: !!(this.router.doubleNat && this.mesh.found && this.#deco(m) && k.ip && subnet3(k.ip) === mainSub && k.ip !== this.router.host),
         meshGateway: !!(natMesh && natMesh.mac === m),
@@ -1207,7 +1299,7 @@ export class Home extends EventEmitter {
 
   view(askerIp) {
     const devices = this.#all(), mine = devices.find(d => d.ip && d.ip === askerIp), now = this.getNow();
-    const schedules = this.keep.d.schedules.map(s => ({ ...s, activeNow: !!scheduleWindowKey(s, now) }));
+    const schedules = this.keep.d.schedules.map(s => { const n = scheduleNext(s, now, this.keep.d.tonight[s.id]); return { ...s, activeNow: !!n?.active, next: n && { start: n.start, end: n.end, shift: n.shift, skip: n.skip, today: n.day === day(now) || (n.first <= now.getTime()) } }; });
     const natMesh = this.#detectNatMesh();
     const hasFlow = (this.router.ready && this.router.flow !== false) || this.mesh.ready;
     return {
@@ -1240,7 +1332,7 @@ export class Home extends EventEmitter {
       scenes: this.keep.d.scenes,
       activeScene: this.activeScene,
       schedules,
-      log: this.keep.d.log.slice(0, 40),
+      log: this.keep.d.log.slice(0, 40), hint: this.anyReady ? this.habit.view() : null,
       prefs: this.keep.d.prefs,
       mine: mine?.id || null,
       down: devices.reduce((s, d) => s + d.down, 0),

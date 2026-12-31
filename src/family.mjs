@@ -44,7 +44,7 @@ export class Family {
     for (const [m, k] of Object.entries(this.d.devices)) {
       if (!k.owner) continue;
       const lm = fresh.has('mesh') && h.meshLive.get(m), lp = fresh.has('main') && h.live.get(m), l = lm || lp;
-      if (!l || h.isCut(m)) { this.hits.delete(m); this.busy.delete(m); continue; }
+      if (!l || k.uncounted || h.isCut(m)) { this.hits.delete(m); this.busy.delete(m); continue; }
       const measured = lm ? true : h.router.flow !== false; let on = true;
       if (measured) {
         const hits = (this.hits.get(m) || []).filter(t => now - t < WINDOW);
@@ -73,7 +73,7 @@ export class Family {
     const key = dayKey(this.now);
     return this.d.people.filter(p => this.today(p).out).map(p => ({ sch: { id: 'limit:' + p.id, name: p.name, shutTvs: true, target: { people: [p.id] }, limit: true }, wk: key }));
   }
-  passes(m) { const o = this.d.devices[m]?.owner; return !!o && (this.d.pass[o]?.until || 0) > Date.now(); }
+  passes(m) { const o = this.d.devices[m]?.owner; return this.home.later.free(m) || (!!o && (this.d.pass[o]?.until || 0) > Date.now()); }
 
   /* ---- more time ---- */
   devicesOf(pid) { return this.home.resolveTarget({ people: [pid] }, { includeOffline: true }); }
@@ -82,11 +82,11 @@ export class Family {
     const r = this.#day(), limit = this.limitOf(p), before = r.bonus[pid] || 0;
     // Half an hour more means half an hour from now, also when the time ran out long ago.
     if (limit !== null) r.bonus[pid] = Math.max(limit + before, Math.floor((r.p[pid] || 0) / 60)) + n - limit;
-    const shut = this.devicesOf(pid).filter(m => h.isCut(m)), byHand = shut.filter(m => !this.d.schedCut[m] || this.d.until[m]);
+    const shut = this.devicesOf(pid).filter(m => h.isCut(m)), byHand = shut.filter(m => !this.d.schedCut[m] || this.d.until[m]), lent = this.devicesOf(pid).filter(m => this.d.ends[m]?.free);
     // Closed by a schedule or by hand: opens now and closes again by itself when the minutes are over.
-    if (byHand.length || h.sleeping(pid)) {
-      const old = this.d.pass[pid];
-      this.d.pass[pid] = { until: Math.max(Date.now(), old?.until || 0) + n * 60000, again: [...new Set([...(old?.again || []), ...byHand.filter(m => !this.d.until[m])])] };
+    if (byHand.length || lent.length || h.sleeping(pid)) {
+      for (const m of [...byHand, ...lent]) this.d.ends[m] = { pid, free: true, ...h.later.back(m) };
+      this.d.pass[pid] = { until: Math.max(Date.now(), this.d.pass[pid]?.until || 0) + n * 60000 };
     }
     if (shut.length) await h.net(shut, true, 0, { force: true, source: 'grant', skipLog: true });
     h.log('time', `${p.name}: +${n} λεπτά`, `${p.name}: +${n} minutes`);
@@ -94,7 +94,7 @@ export class Family {
     return { before, today: this.today(p) };
   }
   async setBonus(pid, value) {
-    this.person(pid); this.#day().bonus[pid] = minutes(value, 1440); delete this.d.pass[pid];
+    this.person(pid); this.#day().bonus[pid] = minutes(value, 1440); if (this.d.pass[pid]) { this.d.pass[pid].until = 1; await this.home.later.run(); }
     this.home.keep.saveNow(); await this.home.runSchedules(); this.home.push(); return true;
   }
   async freeToday(pid, on) {
@@ -102,16 +102,7 @@ export class Family {
     this.home.log('time', on ? `${p.name}: σήμερα χωρίς όριο` : `${p.name}: ισχύει πάλι το όριο`, on ? `${p.name}: no limit today` : `${p.name}: the limit is back`);
     this.home.keep.saveNow(); await this.home.runSchedules(); this.home.push(); return true;
   }
-  // The minutes that were given are over: what had been closed by hand closes again.
-  async endPasses() {
-    for (const [pid, x] of Object.entries(this.d.pass)) {
-      if (x.until > Date.now()) continue;
-      const again = (x.again || []).filter(m => this.d.devices[m]?.owner === pid && !this.home.isCut(m));
-      if (again.length) { try { await this.home.net(again, false, 0, { force: true, source: 'grant' }); } catch (e) { if (e.code !== 'notall' && e.code !== 'self') continue; } }
-      delete this.d.pass[pid]; this.home.keep.save(); this.home.push();
-    }
-  }
-  touched(ids) { for (const x of Object.values(this.d.pass)) if (x.again?.length) x.again = x.again.filter(m => !ids.includes(m)); }
+  touched(ids) { this.home.later.forget(ids); }
 
   /* ---- the child asks, the parent answers ---- */
   waiting() { const key = dayKey(this.now); return this.d.asks.filter(a => !a.answer && a.day === key && this.d.people.some(p => p.id === a.pid)); }
@@ -141,7 +132,7 @@ export class Family {
   kidOf(same, key) { return Object.entries(this.d.kidKeys).find(([pid, k]) => same(key, k) && this.d.people.some(p => p.id === pid))?.[0] || null; }
   kidView(pid) {
     const p = this.person(pid), a = this.lastAsk(pid), shut = this.devicesOf(pid);
-    return { v: 2, kid: true, name: p.name, color: p.color, time: this.today(p), closed: !!shut.length && shut.every(m => this.home.isCut(m)), bed: this.home.bedtime(pid),
+    return { v: 2, kid: true, name: p.name, color: p.color, time: this.today(p), closed: !!shut.length && shut.every(m => this.home.isCut(m)), bed: this.home.bedtime(pid), soon: shut.map(m => this.d.ends[m] ? this.home.later.at(m) : 0).filter(t => t > Date.now()).sort((a, b) => a - b)[0] || 0,
       ask: a && { minutes: a.minutes, answer: a.answer || '', given: a.given || 0, at: a.at, answered: a.answered || 0 }, week: this.week(p).days, at: Date.now() };
   }
 
@@ -157,5 +148,5 @@ export class Family {
     return { days, prev: prevDays >= 5 ? prev : null, top: Object.entries(top).map(([id, s]) => ({ id, min: Math.round(s / 60) })).filter(x => x.min > 0).sort((a, b) => b.min - a.min).slice(0, 3) };
   }
   view() { return this.d.people.map(p => ({ ...p, time: this.today(p), week: this.week(p) })); }
-  forget(pid) { delete this.d.kidKeys[pid]; delete this.d.pass[pid]; this.d.asks = this.d.asks.filter(a => a.pid !== pid); }
+  forget(pid) { for (const [m, e] of Object.entries(this.d.ends)) if (e.pid === pid) delete this.d.ends[m]; delete this.d.kidKeys[pid]; delete this.d.pass[pid]; this.d.asks = this.d.asks.filter(a => a.pid !== pid); }
 }

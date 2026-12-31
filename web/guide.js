@@ -30,14 +30,14 @@ export function makeGuide(x) {
   }
 
   function drawPeople() {
-    const l = people(), used = NAMES.filter(n => !l.some(p => p.name === t(n)));
+    const l = people(), used = NAMES.filter(n => !l.some(p => p.name === t(n))), typed = g.added ? '' : sheet.querySelector('#gName')?.value || ''; g.added = false;
     show(head(['Ποιοι μένουν εδώ;', 'Who lives here?'], ['Βάλε όλους, και πες μου ποιοι είναι παιδιά.', 'Add everyone, and tell me who is a child.'], .05) + `${l.length ? `<div class="mini-rows">${l.map(p => `<div><span class="gp">${ring(p, esc, 44)}<b>${esc(p.name)}</b></span><button class="kidchip ${p.kid ? 'sel' : ''}" type="button" aria-pressed="${!!p.kid}" data-guide="kid" data-id="${esc(p.id)}">${esc(t(['Παιδί', 'Child']))}</button></div>`).join('')}</div>` : ''}<form id="gAdd" class="gadd"><input id="gName" maxlength="30" autocomplete="off" aria-label="${esc(t(['Όνομα', 'Name']))}" placeholder="${esc(t(['Όνομα, π.χ. Νίκος', 'Name, e.g. Nick']))}"><button class="btn quiet" aria-label="${esc(t(['Πρόσθεσε', 'Add']))}">${I.plus}</button></form>${used.length ? `<div class="picks">${used.map(n => `<button type="button" data-guide="name" data-name="${esc(t(n))}">+ ${esc(t(n))}</button>`).join('')}</div>` : ''}<button class="btn" type="button" data-guide="devices" ${l.length ? '' : 'disabled'}>${esc(t(['Επόμενο', 'Next']))}</button>`);
     sheet.querySelector('#gAdd').onsubmit = e => { e.preventDefault(); const n = sheet.querySelector('#gName').value.trim(); if (n) add(n); };
-    if (matchMedia('(pointer:fine)').matches) sheet.querySelector('#gName').focus();
+    const i = sheet.querySelector('#gName'); i.value = typed; if (matchMedia('(pointer:fine)').matches) i.focus();
   }
   async function add(name) {
     const l = people(), color = (COLORS.find(([c]) => !l.some(p => p.color === c)) || COLORS[l.length % COLORS.length])[0];
-    try { await act('savePerson', { person: { name, color } }); await seen(() => people().some(p => p.name === name)); if (g) draw(); } catch (e) { say(wrong(e)); }
+    try { await act('savePerson', { person: { name, color } }); await seen(() => people().some(p => p.name === name)); if (g) { g.added = sheet.querySelector('#gName')?.value.trim() === name; draw(); } } catch (e) { say(wrong(e)); }
   }
   // The screen hears from the program a moment after an order.
   const seen = async f => { for (let i = 0; i < 40 && !f(); i++) await new Promise(r => setTimeout(r, 50)); };
@@ -83,7 +83,7 @@ export function makeGuide(x) {
   async function limit(id, change) { const p = people().find(p => p.id === id); p.limit = { on: false, week: 120, weekend: 180, ...p.limit, ...change }; draw(); try { await act('savePerson', { person: { id, name: p.name, limit: p.limit } }); } catch (e) { say(wrong(e)); } }
   function drawEnd() {
     const n = all().length - left().length; act('prefs', { guideDone: true }).catch(() => {});
-    show(`<div class="gend"><div class="gend-art" aria-hidden="true">${I.check}</div><h2>${esc(t(['Το σπίτι είναι έτοιμο', 'Your home is ready']))}</h2><p>${esc(t([`${n} συσκευές στη θέση τους. Από εδώ και πέρα όλα γίνονται με ένα πάτημα.`, `${n} devices in their place. From now on everything takes one press.`]))}</p><button class="btn" type="button" data-x>${esc(t(['Πάμε στο σπίτι', 'Go to the house']))}</button></div>`);
+    show(`<div class="gend"><div class="gend-art" aria-hidden="true">${I.check}</div><h2>${esc(t(['Το σπίτι είναι έτοιμο', 'Your home is ready']))}</h2><p>${esc(t([`${n} συσκευές στη θέση τους. Από εδώ και πέρα όλα γίνονται με ένα πάτημα.`, `${n} devices in their place. From now on everything takes one press.`]))}</p>${x.view().local && x.view().autostart === false ? `<div class="box"><b>${esc(t(['Ένα τελευταίο', 'One last thing']))}</b><span>${esc(t(['Τα προγράμματα και ο χρόνος δουλεύουν όσο ο Διακόπτης είναι ανοιχτός. Να ξεκινάει μόνος του με τα Windows;', 'Schedules and daily time work while Homeswitch runs. Shall it start with Windows by itself?']))}</span><button class="btn quiet" type="button" data-autostart>${esc(t(['Ναι, να ξεκινάει μόνος του', 'Yes, start by itself']))}</button></div>` : ''}<button class="btn" type="button" data-x>${esc(t(['Πάμε στο σπίτι', 'Go to the house']))}</button></div>`);
   }
 
   function click(s) {

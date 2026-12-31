@@ -24,9 +24,10 @@ export class Netgear extends Box {
     let worst = null;
     for (const w of this.way ? [this.way] : this.ways) {
       Object.assign(this, w, { jar: '' });
-      try { const r = await this.#soap('DeviceConfig:1', 'SOAPLogin', { Username: this.user, Password: this.password }); const k = r.headers['set-cookie']; if (k) { this.jar = k.map(x => x.split(';')[0]).join('; '); this.way = w; return; } } catch (e) { if (e.code === 'session') worst = new RouterError('password', 'refused'); else worst ||= e; if (e.code === 'away') continue; }
+      // One wrong password must not count as eight: a door that said a clear no is the right door, and nobody knocks on the next one.
+      try { const r = await this.#soap('DeviceConfig:1', 'SOAPLogin', { Username: this.user, Password: this.password }); const k = r.headers['set-cookie']; if (k) { this.jar = k.map(x => x.split(';')[0]).join('; '); this.way = w; return; } } catch (e) { if (e.code === 'session') throw new RouterError('password', 'refused'); worst ||= e; if (e.code === 'away') continue; }
       // Older models: the address of this computer is what gets signed in.
-      try { this.jar = ''; await this.#soap('ParentalControl:1', 'Authenticate', { NewUsername: this.user, NewPassword: this.password }, true); await this.#soap('DeviceInfo:1', 'GetInfo'); this.way = w; return; } catch (e) { if (e.code === 'session') worst = new RouterError('password', 'refused'); else worst ||= e; }
+      try { this.jar = ''; await this.#soap('ParentalControl:1', 'Authenticate', { NewUsername: this.user, NewPassword: this.password }, true); await this.#soap('DeviceInfo:1', 'GetInfo'); this.way = w; return; } catch (e) { if (e.code === 'session') throw new RouterError('password', 'refused'); worst ||= e; }
     }
     throw worst || new RouterError('router', 'no way in');
   }

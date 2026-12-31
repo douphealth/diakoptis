@@ -28,7 +28,10 @@ export class House {
       }
     });
     new ResizeObserver(() => { this.shown = ''; if (this.last) this.set(this.last); }).observe(el);
-    document.addEventListener('visibilitychange', () => this.#run());
+    // The lights run only while someone looks at the house: not behind an open sheet, not when scrolled away, not in a hidden tab.
+    this.seen = true; new IntersectionObserver(l => { const on = l.at(-1).isIntersecting; if (on !== this.seen) { this.seen = on; this.#run(); } }).observe(el);
+    const sheet = document.querySelector('#sheet'); if (sheet) new MutationObserver(() => this.#run()).observe(sheet, { attributes: true, attributeFilter: ['open'] });
+    document.addEventListener('visibilitychange', () => this.#run()); calm.addEventListener?.('change', () => this.#run());
     this.#run();
   }
   #plan() {
@@ -137,9 +140,9 @@ export class House {
     const known = new Set(this.rooms.map(r => r.id)), spare = this.rooms.at(-1).id, sig = this.el.clientWidth + 'x' + this.el.clientHeight + this.rooms.map(r => r.id + r.look).join() + list.map(d => d.id + d.kind + d.room + (d.art || '')).join();
     if (sig !== this.shown) {
       this.shown = sig;
-      const f = document.activeElement?.dataset?.id;
+      const f = this.scene.contains(document.activeElement) && document.activeElement.dataset, at = f && (f.id ? `[data-id="${f.id}"]` : f.roomBtn ? `[data-room-btn="${f.roomBtn}"]` : '');
       this.scene.innerHTML = this.#html(list);
-      if (f) this.scene.querySelector(`[data-id="${f}"]`)?.focus();
+      if (at) this.scene.querySelector(at)?.focus({ preventScroll: true });
       this.#fit();
     }
     const lit = {}, counts = {};
@@ -159,7 +162,7 @@ export class House {
       if (!g) continue;
       g.classList.toggle('on', on);
       g.classList.toggle('cut', !!d.blocked);
-      g.classList.toggle('timed', !!(d.blocked && d.until && d.until > now));
+      g.classList.toggle('timed', !!(d.blocked && d.until && d.until > now) || !!(!d.blocked && d.end?.at > now));
       g.classList.toggle('prot', !!(d.protected && !d.blocked));
       g.classList.toggle('busy', !!d.busy);
       g.classList.toggle('hot', d.down + d.up > 600);
@@ -187,11 +190,13 @@ export class House {
   static flow(kb) { return kb <= 0 ? { every: 2400, time: 2600, size: 2.0 } : { every: Math.max(65, 1400 / (1 + kb / 45)), time: Math.max(850, 2400 - Math.log10(1 + kb) * 480), size: 2.2 + Math.min(2.0, Math.log10(1 + kb) * .52) }; }
   #run() {
     cancelAnimationFrame(this.raf);
-    if (document.hidden || calm.matches) { this.g.clearRect(0, 0, 1e4, 1e4); return; }
+    if (calm.matches) { this.g.setTransform(1, 0, 0, 1, 0, 0); this.g.clearRect(0, 0, 1e4, 1e4); return; }
+    if (document.hidden || !this.seen || document.querySelector('#sheet')?.open) return;
     let prev = performance.now();
     const next = this.due ||= new Map();
     const step = now => {
       this.raf = requestAnimationFrame(step);
+      if (now - prev < 30) return; // thirty times a second is smooth enough and half the work
       const dt = Math.min(60, now - prev); prev = now;
       if (!this.t || !this.want) return;
       const { g, t } = this, [sx, sy] = this.source;

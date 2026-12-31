@@ -25,5 +25,15 @@ if (on) {
     for (let i = 0; i < 20 && (on = await up()); i++) await wait(150);
   }
 }
-if (!on) { spawn(process.execPath, [path.join(here, 'src', 'server.mjs')], { cwd: here, detached: true, stdio: 'ignore', windowsHide: true }).unref(); for (let i = 0; i < 80 && !await up(); i++) await wait(120); }
+const old = path.join(here, '.old'), launch = async tries => { const c = spawn(process.execPath, [path.join(here, 'src', 'server.mjs')], { cwd: here, detached: true, stdio: 'ignore', windowsHide: true }); c.unref(); for (let i = 0; i < tries; i++) { if (await up()) return null; await wait(120); } return c; };
+if (!on) {
+  const c = await launch(fs.existsSync(old) ? 170 : 80);
+  // A new version that does not start: the one before it comes back.
+  if (c && fs.existsSync(path.join(old, 'start.mjs'))) {
+    try { c.kill(); } catch {} await wait(500);
+    try { for (const t of fs.readdirSync(old)) { const a = path.join(here, t); fs.rmSync(a, { recursive: true, force: true, maxRetries: 3 }); fs.renameSync(path.join(old, t), a); } } catch (e) { console.error('back:', e.message); }
+    await launch(80);
+  }
+}
+if (fs.existsSync(old) && await up()) try { fs.rmSync(old, { recursive: true, force: true }); } catch {}
 if (!process.argv.includes('--quiet') && process.env.NO_OPEN !== '1') { const [c, a] = process.platform === 'win32' ? ['rundll32.exe', ['url.dll,FileProtocolHandler', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]]; spawn(c, a, { detached: true, stdio: 'ignore' }).unref(); }

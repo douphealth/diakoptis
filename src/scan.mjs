@@ -41,8 +41,8 @@ export async function arpTable(me) {
 
 function ssdp(me, found) {
   const s = dgram.createSocket({ type: 'udp4', reuseAddr: true });
-  s.on('error', () => {}); s.on('message', (m, i) => { const l = /^location:\s*(\S+)/im.exec(m.toString()); if (l) (found.get(i.address) || found.set(i.address, new Set()).get(i.address)).add(l[1]); });
-  return new Promise(r => s.bind(0, me, () => { for (const st of ['upnp:rootdevice', 'urn:dial-multiscreen-org:service:dial:1', 'urn:schemas-upnp-org:device:MediaRenderer:1', 'roku:ecp']) s.send(`M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 2\r\nST: ${st}\r\n\r\n`, 1900, '239.255.255.250', () => {}); r(s); }));
+  s.on('error', () => s.gone?.()); s.on('message', (m, i) => { const l = /^location:\s*(\S+)/im.exec(m.toString()); if (l) (found.get(i.address) || found.set(i.address, new Set()).get(i.address)).add(l[1]); });
+  return new Promise(r => { s.gone = () => r(s); s.bind(0, me, () => { for (const st of ['upnp:rootdevice', 'urn:dial-multiscreen-org:service:dial:1', 'urn:schemas-upnp-org:device:MediaRenderer:1', 'roku:ecp']) s.send(`M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 2\r\nST: ${st}\r\n\r\n`, 1900, '239.255.255.250', () => {}); r(s); }); });
 }
 
 const label = (b, o) => { const out = []; let end = -1, n = 0; while (n++ < 60 && o < b.length) { const l = b[o]; if (!l) { if (end < 0) end = o + 1; break; } if ((l & 0xc0) === 0xc0) { if (end < 0) end = o + 2; o = ((l & 0x3f) << 8) | b[o + 1]; continue; } out.push(b.toString('utf8', o + 1, o + 1 + l)); o += l + 1; } return [out.join('.'), end < 0 ? o : end]; };
@@ -62,7 +62,7 @@ function mdns(me, found) {
   const s = dgram.createSocket({ type: 'udp4', reuseAddr: true });
   s.on('error', () => {}); s.on('message', (m, i) => { try { const r = readMdns(m), e = found.get(i.address) || { services: new Set(), text: {}, names: new Set() }; r.services.forEach(x => e.services.add(x)); r.names.forEach(x => e.names.add(x)); Object.assign(e.text, r.text); found.set(i.address, e); } catch {} });
   const ask = () => SERVICES.forEach(v => { const h = Buffer.alloc(12); h.writeUInt16BE(1, 4); s.send(Buffer.concat([h, ...v.split('.').map(p => Buffer.concat([Buffer.from([p.length]), Buffer.from(p)])), Buffer.from([0, 0, 12, 0, 1])]), 5353, '224.0.0.251', () => {}); });
-  return new Promise(r => { s.on('error', () => r(null)); s.bind(5353, () => { try { s.addMembership('224.0.0.251', me); s.setMulticastInterface(me); ask(); setTimeout(ask, 1500); } catch {} r(s); }); });
+  return new Promise(r => { setTimeout(() => r(s), 3000).unref(); s.on('error', () => r(null)); s.bind(5353, () => { try { s.addMembership('224.0.0.251', me); s.setMulticastInterface(me); ask(); setTimeout(() => { try { ask(); } catch {} }, 1500); } catch {} r(s); }); });
 }
 
 const tag = (x, n) => (new RegExp(`<${n}>([^<]*)<`, 'i').exec(x) || [])[1]?.trim() || '';
@@ -71,9 +71,9 @@ const tag = (x, n) => (new RegExp(`<${n}>([^<]*)<`, 'i').exec(x) || [])[1]?.trim
 export async function look(me) {
   const said = new Map(), locs = new Map(), a = await ssdp(me, locs), b = await mdns(me, said), base = me.replace(/\d+$/, '');
   // One small packet to every address makes the computer learn who is there. Phones and TVs that doze need to be asked more than once.
-  const knock = dgram.createSocket('udp4'), arp = new Map(); knock.on('error', () => {}); await new Promise(r => knock.bind(0, me, r));
+  const knock = dgram.createSocket('udp4'), arp = new Map(); await new Promise((r, no) => { knock.on('error', e => no(e)); knock.bind(0, me, r); }).catch(e => { try { a.close(); b?.close(); } catch {} throw e; });
   for (let round = 0; round < 4; round++) { for (let i = 1; i < 255; i++) { if (!arp.has(base + i)) knock.send(Buffer.alloc(1), 9, base + i, () => {}); if (i % 32 === 0) await wait(50); } await wait(round < 3 ? 900 : 1300); for (const [i, m] of await arpTable(me)) arp.set(i, m); }
-  try { knock.close(); a.close(); b?.close(); } catch {}
+  for (const x of [knock, a, b]) try { x?.close(); } catch {}
   const out = new Map();
   await Promise.all([...arp].map(async ([ip, m]) => {
     const e = said.get(ip), h = { services: [...(e?.services || [])], text: e?.text || {}, names: [...(e?.names || [])] };
@@ -96,4 +96,4 @@ export async function nudge(me, ips) {
 }
 
 // Wakes a sleeping device, when it allows it.
-export function wake(m, me) { const b = Buffer.concat([Buffer.alloc(6, 255), ...Array(16).fill(Buffer.from(m.replace(/:/g, ''), 'hex'))]), s = dgram.createSocket('udp4'); return new Promise(r => { s.on('error', () => r()); s.bind(0, me, () => { s.setBroadcast(true); let n = 3; const go = () => { s.send(b, 9, me.replace(/\d+$/, '255'), () => { if (--n) setTimeout(go, 200); else { s.close(); r(); } }); }; go(); }); }); }
+export function wake(m, me) { const b = Buffer.concat([Buffer.alloc(6, 255), ...Array(16).fill(Buffer.from(m.replace(/:/g, ''), 'hex'))]), s = dgram.createSocket('udp4'); return new Promise(r => { s.on('error', () => { try { s.close(); } catch {} r(); }); s.bind(0, me, () => { s.setBroadcast(true); let n = 3; const go = () => { s.send(b, 9, me.replace(/\d+$/, '255'), () => { if (--n) setTimeout(go, 200); else { s.close(); r(); } }); }; go(); }); }); }

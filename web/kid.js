@@ -18,10 +18,12 @@ function paint() {
   if (!view) { box.innerHTML = `<section class="k-card"><h1>${esc(t(down ? ['Δεν βρίσκω το σπίτι', 'I cannot reach home'] : ['Μια στιγμή…', 'One moment…']))}</h1>${down ? `<p>${esc(t(['Το κινητό πρέπει να είναι στο Wi-Fi του σπιτιού.', 'The phone must be on the home Wi-Fi.']))}</p>` : ''}</section>`; return; }
   const v = view, T = v.time, open = T.left === null, a = v.ask, wait = a && !a.answer, soon = !open && !T.out && T.left <= 10;
   const big = open ? t(dur(T.used)) : t(dur(T.left)), label = open ? t(['σήμερα ως τώρα', 'today so far']) : T.out ? t(['ο χρόνος τελείωσε', 'time is up']) : t(['ακόμα για σήμερα', 'left for today']);
+  const shut = v.soon > Date.now() && v.soon - Date.now() < 36e5 * 3 ? v.soon : 0, inM = Math.ceil((shut - Date.now()) / 60000);
   const note = down ? ['', t(['Χάθηκε η σύνδεση με το σπίτι. Αν τελείωσε ο χρόνος, έκλεισε και το Wi-Fi.', 'The connection to home was lost. If the time is up, the Wi-Fi closed too.'])]
     : wait ? ['wait', t([`Ζήτησες ${a.minutes} λεπτά. Περιμένουμε απάντηση…`, `You asked for ${a.minutes} minutes. Waiting for an answer…`])]
     : a?.answer === 'yes' && Date.now() - a.answered < 36e5 ? ['yes', t([`Ναι! Πήρες ${a.given} λεπτά ακόμα.`, `Yes! You got ${a.given} more minutes.`])]
     : a?.answer === 'no' && Date.now() - a.answered < 36e5 ? ['no', t(['Όχι τώρα. Μπορείς να ξαναρωτήσεις σε λίγο.', 'Not now. You can ask again in a while.'])]
+    : shut ? ['soon', t([`Κλείνει ${inM < 60 ? (inM === 1 ? 'σε 1 λεπτό' : `σε ${inM} λεπτά`) : `στις ${clock(shut)}`}. Τελείωσε αυτό που κάνεις.`, `It closes ${inM < 60 ? `in ${inM} minute${inM === 1 ? '' : 's'}` : `at ${clock(shut)}`}. Finish what you are doing.`])]
     : soon ? ['soon', t(['Τελειώνει σε λίγο. Αν χρειάζεσαι κι άλλο, ζήτα το τώρα, γιατί μετά κλείνει και το Wi-Fi.', 'Almost over. If you need more, ask now, because then the Wi-Fi closes too.'])]
     : T.out ? ['', t(['Τα λέμε αύριο το πρωί. Ώρα για κάτι άλλο!', 'See you tomorrow morning. Time for something else!'])] : v.bed ? ['', t([`Στις ${v.bed} κλείνει για τη νύχτα.`, `It closes for the night at ${v.bed}.`])] : null;
   const html = `<header><span class="p-av p-${esc(v.color)}">${esc(v.name.slice(0, 1).toUpperCase())}</span><h1>${esc(v.name)}</h1></header>
@@ -29,7 +31,7 @@ function paint() {
     ${open || !T.limit || asking ? '' : `<p class="k-sub">${esc(t([`Πέρασαν ${dur(T.used)[0]} από ${dur(T.limit + T.bonus)[0]}${T.active ? '. Μετράει τώρα.' : '. Τώρα δεν μετράει.'}`, `${dur(T.used)[1]} of ${dur(T.limit + T.bonus)[1]} used.${T.active ? ' Counting now.' : ' Not counting now.'}`]))}</p>`}
     ${note && !asking ? `<p class="k-note ${note[0]}" role="status">${esc(note[1])}</p>` : ''}
     ${open && !v.closed || wait || down ? '' : asking ? `<section class="k-card"><h2>${esc(t(['Πόσο ακόμα;', 'How much more?']))}</h2><div class="k-row">${[15, 30, 60].map(m => `<button type="button" data-m="${m}" aria-pressed="${mins === m}">${esc(t(m === 60 ? ['1 ώρα', '1 hour'] : [`${m} λεπτά`, `${m} min`]))}</button>`).join('')}</div><h2>${esc(t(['Για τι;', 'What for?']))}</h2><div class="k-row two">${WHY.map(([k, n]) => `<button type="button" data-w="${k}" aria-pressed="${why === k}">${esc(t(n))}</button>`).join('')}</div>${bad ? `<p class="err">${esc(bad)}</p>` : ''}<button class="btn" type="button" data-send>${esc(t(['Ρώτα τους γονείς', 'Ask my parents']))}</button><button class="btn quiet" type="button" data-back>${esc(t(['Άσ’ το', 'Never mind']))}</button></section>` : `<button class="btn k-ask" type="button" data-open>${esc(t(['Θέλω λίγο ακόμα', 'I would like a little more']))}</button>`}`;
-  if (box.__h !== html) { box.__h = html; box.innerHTML = html; }
+  if (box.__h !== html) { const f = box.contains(document.activeElement) && Object.entries(document.activeElement.dataset)[0], at = f && `[data-${f[0]}="${f[1]}"]`; box.__h = html; box.innerHTML = html; if (at) box.querySelector(at)?.focus({ preventScroll: true }); }
 }
 box.addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return; const s = b.dataset;

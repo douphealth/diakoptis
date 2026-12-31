@@ -10,6 +10,7 @@ import { Keep } from './keep.mjs';
 import { Notifier } from './notify.mjs';
 import { wifi } from './wifi.mjs';
 import { autostart, setAutostart, canAutostart } from './autostart.mjs';
+import { standGuard } from './guard.mjs';
 import { Updater } from './update.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url)), WEB = path.join(here, '..', 'web');
@@ -41,6 +42,12 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
   const acts = {
     net: b => home.net(b.ids || [], !!b.on, Number(b.minutes) || 0, { force: !!b.force }),
     close: b => home.close(b.ids || [], Number(b.minutes) || 0, { force: !!b.force }),
+    openFor: b => home.later.openFor(b.ids, b.minutes),
+    closeIn: b => home.later.closeIn(b.ids, b.wait, b.minutes, !!b.tv),
+    restore: b => home.restore(b.list),
+    tonight: b => home.tonight(b.id, { more: b.more, skip: !!b.skip, clear: !!b.clear }),
+    story: b => home.story(b.id),
+    habitNo: b => home.habit.no((Array.isArray(b.ids) ? b.ids : []).slice(0, 20).map(String)),
     extendTimer: b => home.extendTimer(b.ids || [], Number(b.minutes) || 0),
     power: b => home.power(b.id, !!b.on),
     wake: b => home.wakeDevice(b.id),
@@ -113,7 +120,8 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
     const mine = local ? [`127.0.0.1:${port0()}`, `localhost:${port0()}`] : [own()];
     if (!mine.includes(q.headers.host)) { s.writeHead(421, SAFE); return s.end(); }
     if (q.headers.origin && !mine.includes(q.headers.origin.replace(/^http:\/\//, ''))) return send(403, { error: 'origin' });
-    const url = new URL(q.url, 'http://x'), ip = local ? home.me?.ip : String(q.socket.remoteAddress).replace('::ffff:', '');
+    let url; try { url = new URL(q.url, 'http://x'); } catch { return send(400, { error: 'path' }); }
+    const ip = local ? home.me?.ip : String(q.socket.remoteAddress).replace('::ffff:', '');
     if (url.pathname.startsWith('/api/')) {
       if (q.headers['x-home'] !== '1') return send(403, { error: 'header' });
       const owner = local || same(q.headers['x-key'], keep.d.phoneKey), kid = owner ? null : home.family.kidOf(same, q.headers['x-key']);
@@ -128,7 +136,7 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
         return;
       }
       if (url.pathname === '/api/do' && q.method === 'POST') {
-        let t = ''; q.on('data', c => { t += c; if (t.length > 131072) q.destroy(); });
+        let t = ''; q.setEncoding('utf8'); q.on('data', c => { t += c; if (t.length > 131072) q.destroy(); });
         q.on('end', async () => {
           try {
             const b = JSON.parse(t), list = kid ? kidActs : acts, f = Object.hasOwn(list, b.act) && list[b.act];
@@ -193,7 +201,7 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
 export async function begin({ port = Number(process.env.PORT) || 8795, makersFile = path.join(here, 'makers.json') } = {}) {
   let makers = {}; try { makers = JSON.parse(fs.readFileSync(makersFile, 'utf8')); } catch {}
   const keep = new Keep(), home = new Home(keep, { makers, wifi }), bye = () => { home.stop(); s.close(); process.exit(0); }, s = serve(home, keep, { port, onQuit: () => bye() });
-  const p = await s.listen();
+  const p = await s.listen(); standGuard(keep, { leave: () => { home.stop(); s.close(); } });
   await home.start();
   if (keep.d.phone || process.env.PHONE === '1') await s.setPhone(true).catch(e => console.error('phone:', e.code));
   if (process.env.PHONE === '1' && s.phoneLink()) console.log('open on a phone of this Wi-Fi: ' + s.phoneLink());

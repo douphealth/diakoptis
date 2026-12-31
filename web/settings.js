@@ -30,7 +30,7 @@ export function makeSettings(x) {
     return `<div class="set-page">${network(v, dev)}
     ${group(['Το σπίτι', 'The home'], [
       row(I.users, ['Μέλη οικογένειας', 'Family members'], n ? [`${n} ${n === 1 ? 'μέλος' : 'μέλη'}`, `${n} ${n === 1 ? 'member' : 'members'}`] : ['Κανένα ακόμα', 'None yet'], '', 'data-person-manage'),
-      row(I.home, ['Δωμάτια', 'Rooms'], [`${v.rooms?.length || 0} δωμάτια. Άλλαξε ονόματα, πρόσθεσε ή βγάλε`, `${v.rooms?.length || 0} rooms. Rename, add or remove`], '', 'data-set="rooms"'),
+      row(I.home, ['Δωμάτια', 'Rooms'], [`${v.rooms?.length === 1 ? '1 δωμάτιο' : `${v.rooms?.length || 0} δωμάτια`}. Άλλαξε ονόματα, πρόσθεσε ή βγάλε`, `${v.rooms?.length === 1 ? '1 room' : `${v.rooms?.length || 0} rooms`}. Rename, add or remove`], '', 'data-set="rooms"'),
       ready && row(I.check, ['Ποιανού είναι τι', 'Whose is what'], ['Κάθε συσκευή στον άνθρωπο και στο δωμάτιό της', 'Every device to its person and room'], '', 'data-guide="people"'),
       row(I.search, ['Ποιο κινητό είναι ποιο;', 'Which phone is which?'], ['Κλείνεις το Wi-Fi του και το βρίσκω', 'Switch off its Wi-Fi and I will spot it'], '', 'data-do="find"'),
       row(I.refresh, ['Ψάξε ξανά για συσκευές', 'Look for devices again'], null, '', 'data-do="look"'),

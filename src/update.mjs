@@ -68,7 +68,7 @@ export class Updater {
       if (JSON.parse(files.get('package.json').toString()).version !== f.version) throw bad('update', 'other version');
       // Everything is written next to the old files first; only then do they change places. The old ones stay until all is well.
       this.busy = 'place'; const next = path.join(this.dir, '.next'), old = path.join(this.dir, '.old'), tops = [...new Set([...files.keys()].map(n => n.split('/')[0]))];
-      for (const d of [next, old]) fs.rmSync(d, { recursive: true, force: true });
+      for (const d of [next, old]) fs.rmSync(d, { recursive: true, force: true, maxRetries: 3 });
       for (const [n, body] of files) { const p = path.join(next, ...n.split('/')); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, body); }
       fs.mkdirSync(old); const moved = [];
       try {
@@ -76,8 +76,8 @@ export class Updater {
       } catch (e) {
         for (const t of moved.reverse()) { const a = path.join(this.dir, t), was = path.join(old, t); if (fs.existsSync(was)) { fs.rmSync(a, { recursive: true, force: true }); fs.renameSync(was, a); } }
         throw bad('update', e.code || e.message);
-      } finally { fs.rmSync(next, { recursive: true, force: true }); }
-      fs.rmSync(old, { recursive: true, force: true });
+      } finally { try { fs.rmSync(next, { recursive: true, force: true }); } catch {} }
+      // The old files wait in .old. start.mjs throws them away once the new version has answered, or puts them back if it does not.
       setTimeout(() => this.restart(), 300);
       return { version: f.version };
     } finally { this.busy = ''; }

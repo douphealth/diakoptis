@@ -42,10 +42,14 @@ TVs: Android TV and Google TV on and off, Samsung of 2014 and 2015 off (both tri
 
 - **A switch for every device, every room, the whole house.** What you close stays closed until you open it, or for as long as you say.
 - **It holds.** After a restart of the router or the computer, for devices that were away, and when a device moves to the other Wi-Fi of the house.
-- **Write what you want** (`Ctrl K`): "close the tablet for 1 hour", "Nick +30", "open the living room". It shows what it understood first. A word it does not know stops it; it never guesses.
+- **What comes next**: what closes or opens by itself and when, with "+30 minutes" and "not tonight" next to it.
+- **Only for a while**: open something closed for one hour, or close it in ten minutes. Every press can be undone.
+- **Write what you want** (`Ctrl K`): "close the tablet in 10 minutes", "Nick +30", "close the TV every night from 10 until 7". It shows what it understood first. A word it does not know stops it; it never guesses.
 - **Your rooms**: up to twelve, with your own names and pictures.
 - **Time for each child**: different on weekdays and weekends, with a page where the child sees what is left and asks for more.
 - **One-tap scenes, schedules, a week in plain words, messages** when the internet drops or a stranger joins.
+- **It notices habits**: the same device closed by hand around the same hour on three days, and it offers to do it by itself. It decides this on your computer.
+- **Why is this closed?** Every device says who or what closed it, since when, and when it opens, with its last seven days.
 - **Strangers stay out**: a new device stays without internet until you approve it.
 - **Two routers as one**: a Deco behind the provider's router is shown as one home.
 - **Updates in one press**, with a way back if something fails.
@@ -57,6 +61,8 @@ TVs: Android TV and Google TV on and off, Samsung of 2014 and 2015 off (both tri
 - A phone keeps the mobile data of its own card. Nothing at home can close that.
 - A phone that keeps changing its private Wi-Fi address can look new. "Lock unknown devices out" covers this.
 - With two networks (provider's router and Deco), the computer has to be on the Wi-Fi of the Deco.
+- The saved password of the router is sent only inside a home the program knows. With a laptop in another place it asks you first.
+- On OpenWrt, a wired device that is in the middle of a video may play on for a little after you close it, unless the package `conntrack` is installed.
 
 ## Privacy
 

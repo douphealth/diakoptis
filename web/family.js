@@ -16,17 +16,20 @@ export const ring = (p, esc, size = 56) => {
 
 export function makeFamily(x) {
   const { t, esc, I, show, xBtn, say, toast, wrong, toggle, put1, usable, isOn, lives, clock } = x;
-  let open = null, saving = 0;
+  let open = null, saving = 0; const chosen = new Map(); // what was just pressed and the program has not repeated yet
   const P = id => x.view()?.people?.find(p => p.id === id), act = (a, b) => x.wire().act(a, b), sheet = document.querySelector('#sheet');
   const mine = p => x.view().devices.filter(d => usable(d) && d.owner === p.id && lives(d)), bulk = p => mine(p).filter(d => !d.protected);
 
+  // When this person's devices close or open by themselves.
+  const later = p => { const l = bulk(p).filter(d => !d.blocked && d.end?.at > Date.now() && !d.end.free); return l.length ? Math.min(...l.map(d => d.end.at)) : 0; };
   // One short sentence about a person, the same everywhere.
   function line(p) {
-    const T = p.time || {}, l = bulk(p);
+    const T = p.time || {}, l = bulk(p), soon = later(p);
     if (!mine(p).length) return t(['Διάλεξε τις συσκευές', 'Pick the devices']);
     const shut = l.length && !l.some(isOn);
     if (shut && T.out) return t(['Τέλος για σήμερα', 'Done for today']);
-    if (shut) return t(['Κλειστά', 'Closed']);
+    if (shut) { const u = l.every(d => d.until) && Math.min(...l.map(d => d.until)); return t(u ? [`Κλειστά ως ${clock(u)}`, `Closed until ${clock(u)}`] : ['Κλειστά', 'Closed']); }
+    if (soon) return t([`Κλείνουν στις ${clock(soon)}`, `Closing at ${clock(soon)}`]);
     if (T.pass) return t([`Ως τις ${clock(T.pass)}`, `Until ${clock(T.pass)}`]);
     if (T.free) return t(['Σήμερα ελεύθερα', 'No limit today']);
     if (T.out) return t(['Ανοιχτά από εσένα', 'Opened by you']);
@@ -57,7 +60,7 @@ export function makeFamily(x) {
   }
 
   /* ---- one person ---- */
-  const clean = p => ({ on: !!p.limit?.on, week: p.limit?.week ?? 120, weekend: p.limit?.weekend ?? 180 });
+  const clean = p => chosen.get(p.id) || { on: !!p.limit?.on, week: p.limit?.week ?? 120, weekend: p.limit?.weekend ?? 180 };
   function person(id) {
     const p = P(id); if (!p) return;
     show(`<header class="who"><span id="pfRing"></span><div><h2>${esc(p.name)}</h2><p id="pfLine"></p></div>${xBtn()}</header><div id="pfNow"></div><div id="pfLim"></div><div id="pfWeek"></div><div id="pfDev"></div><div id="pfKid"></div><button class="btn quiet" type="button" data-person-edit="${esc(id)}">${I.edit} ${esc(t(['Όνομα, χρώμα και συσκευές', 'Name, colour and devices']))}</button>`);
@@ -68,11 +71,11 @@ export function makeFamily(x) {
     const T = p.time || {}, l = mine(p), lim = clean(p), has = T.limit !== null && T.limit !== undefined, all = has ? T.limit + T.bonus : 0;
     put1(s('pfRing'), ring(p, esc, 76)); s('pfLine').textContent = line(p);
     const gifts = [[15, ['15λ', '15m']], [30, ['30λ', '30m']], [60, ['1 ώρα', '1 hour']]].map(([m, n]) => `<button type="button" data-give="${esc(p.id)}" data-min="${m}">+${esc(t(n))}</button>`).join('');
-    put1(s('pfNow'), !l.length ? '' : `<div class="now ${T.out ? 'is-out' : ''}"><div class="now-top"><strong>${esc(t(T.free || !has ? dur(T.used) : dur(T.left)))}</strong><span>${esc(t(T.free || !has ? ['σήμερα ως τώρα', 'today so far'] : ['ακόμα για σήμερα', 'left for today']))}</span></div>${has && !T.free ? `<div class="now-bar" role="img" aria-label="${esc(t([`${dur(T.used)[0]} από ${dur(all)[0]}`, `${dur(T.used)[1]} of ${dur(all)[1]}`]))}"><i class="p-${esc(p.color)}" style="width:${all ? Math.min(100, T.used / all * 100).toFixed(1) : 100}%"></i></div><p>${esc(t([`Πέρασαν ${dur(T.used)[0]} από ${dur(all)[0]}${T.bonus ? `, μαζί με ${dur(T.bonus)[0]} δώρο` : ''}.`, `${dur(T.used)[1]} of ${dur(all)[1]} used${T.bonus ? `, with ${dur(T.bonus)[1]} as a gift` : ''}.`]))}</p>` : ''}<div class="picks">${has && !T.free || !l.some(isOn) ? gifts : ''}${lim.on ? `<button type="button" data-free="${esc(p.id)}" class="${T.free ? 'sel' : ''}">${esc(t(T.free ? ['Βάλε πάλι το όριο', 'Bring the limit back'] : ['Σήμερα ελεύθερα', 'No limit today']))}</button>` : ''}</div></div>`);
+    put1(s('pfNow'), !l.length ? '' : `<div class="now ${T.out ? 'is-out' : ''}"><div class="now-top"><strong>${esc(t(T.free || !has ? dur(T.used) : dur(T.left)))}</strong><span>${esc(t(T.free || !has ? ['σήμερα ως τώρα', 'today so far'] : ['ακόμα για σήμερα', 'left for today']))}</span></div>${has && !T.free ? `<div class="now-bar" role="img" aria-label="${esc(t([`${dur(T.used)[0]} από ${dur(all)[0]}`, `${dur(T.used)[1]} of ${dur(all)[1]}`]))}"><i class="p-${esc(p.color)}" style="width:${all ? Math.min(100, T.used / all * 100).toFixed(1) : 100}%"></i></div><p>${esc(t([`Πέρασαν ${dur(T.used)[0]} από ${dur(all)[0]}${T.bonus ? `, μαζί με ${dur(T.bonus)[0]} δώρο` : ''}.`, `${dur(T.used)[1]} of ${dur(all)[1]} used${T.bonus ? `, with ${dur(T.bonus)[1]} as a gift` : ''}.`]))}</p>` : ''}<div class="picks">${has && !T.free || !l.some(isOn) ? gifts : ''}${lim.on ? `<button type="button" data-free="${esc(p.id)}" class="${T.free ? 'sel' : ''}">${esc(t(T.free ? ['Βάλε πάλι το όριο', 'Bring the limit back'] : ['Σήμερα ελεύθερα', 'No limit today']))}</button>` : ''}</div>${!bulk(p).some(isOn) ? '' : later(p) ? `<div class="picks"><button type="button" data-stay="${bulk(p).filter(d => d.end && !d.end.free).map(d => d.id).join(' ')}">${esc(t([`Ακύρωσε το κλείσιμο στις ${clock(later(p))}`, `Cancel the closing at ${clock(later(p))}`]))}</button></div>` : `<div class="picks"><button type="button" data-soon="${esc(p.id)}" data-w="10">${esc(t(['Κλείσε σε 10 λεπτά', 'Close in 10 minutes']))}</button><button type="button" data-soon="${esc(p.id)}" data-m="60">${esc(t(['Κλείσε για 1 ώρα', 'Close for 1 hour']))}</button></div>`}</div>`);
     const step = (k, n) => `<div class="step"><span>${esc(t(n))}</span><div><button type="button" data-lim="${k}" data-d="-1" aria-label="${esc(t(['Λιγότερο: ', 'Less: ']) + t(n))}" ${lim[k] <= 0 ? 'disabled' : ''}>−</button><output>${esc(t(long(lim[k])))}</output><button type="button" data-lim="${k}" data-d="1" aria-label="${esc(t(['Περισσότερο: ', 'More: ']) + t(n))}" ${lim[k] >= 1440 ? 'disabled' : ''}>+</button></div></div>`;
     put1(s('pfLim'), `<div class="box"><div class="box-top"><div><b>${esc(t(['Χρόνος για κάθε μέρα', 'Time for each day']))}</b><span>${esc(t(lim.on ? ['Όταν τελειώσει, κλείνουν όλες οι συσκευές του μέλους. Ανοίγουν πάλι στις 5 το πρωί.', 'When it is over, all devices of this person close. They open again at 5 in the morning.'] : ['Διάλεξε πόσο. Τα υπόλοιπα γίνονται μόνα τους.', 'Choose how much. The rest happens by itself.']))}</span></div><button class="sw" type="button" role="switch" aria-checked="${lim.on}" data-lim-on="${esc(p.id)}" aria-label="${esc(t(['Χρόνος για κάθε μέρα', 'Time for each day']))}"></button></div>${lim.on ? step('week', ['Καθημερινές', 'Weekdays']) + step('weekend', ['Σαββατοκύριακο', 'Weekend']) + `<p class="small">${esc(t(['Μετράει μόνο όσο κάποια συσκευή χρησιμοποιεί ίντερνετ. Στην τσέπη δεν μετράει.', 'Only counts while a device uses the internet. In a pocket it does not count.']))}</p>` : ''}</div>`);
     put1(s('pfWeek'), week(p));
-    put1(s('pfDev'), l.length ? `<h3>${esc(t(['Συσκευές', 'Devices']))}</h3><div class="mini-rows">${l.map(d => `<div><button type="button" data-card="${d.id}"><b>${esc(t(d.name))}</b><small>${esc(x.status(d))}</small></button>${toggle(d)}</div>`).join('')}</div>` : `<div class="box"><b>${esc(t([`Ποιες συσκευές έχει: ${p.name};`, `Which devices belong to ${p.name}?`]))}</b><button class="btn" type="button" data-person-edit="${esc(p.id)}">${esc(t(['Διάλεξε συσκευές', 'Pick devices']))}</button></div>`);
+    put1(s('pfDev'), l.length ? `<h3>${esc(t(['Συσκευές', 'Devices']))}</h3><div class="mini-rows">${l.map(d => `<div><button type="button" data-card="${d.id}"><b>${esc(t(d.name))}</b><small>${esc(x.status(d) + (d.uncounted && lim.on ? t([' · δεν μετράει στον χρόνο', ' · not counted']) : ''))}</small></button>${toggle(d)}</div>`).join('')}</div>` : `<div class="box"><b>${esc(t([`Ποιες συσκευές έχει: ${p.name};`, `Which devices belong to ${p.name}?`]))}</b><button class="btn" type="button" data-person-edit="${esc(p.id)}">${esc(t(['Διάλεξε συσκευές', 'Pick devices']))}</button></div>`);
     put1(s('pfKid'), p.kid && lim.on ? `<div class="box"><div><b>${esc(t(['Σελίδα για το παιδί', 'A page for the child']))}</b><span>${esc(t(['Στο κινητό του βλέπει πόσος χρόνος μένει και ζητάει κι άλλον. Εσύ απαντάς με Ναι ή Όχι.', 'On their own phone they see how much is left and ask for more. You answer Yes or No.']))}</span></div><button class="btn quiet" type="button" data-kid-link="${esc(p.id)}">${I.phone} ${esc(t(['Βάλ’ τη στο κινητό του παιδιού', 'Put it on the child’s phone']))}</button></div>` : '');
   }
 
@@ -99,8 +102,8 @@ export function makeFamily(x) {
   }
   // The steps answer at once; the program hears the final choice.
   function setLimit(p, change) {
-    p.limit = { ...clean(p), ...change }; live(); clearTimeout(saving);
-    saving = setTimeout(() => act('savePerson', { person: { id: p.id, name: p.name, limit: p.limit } }).catch(e => say(wrong(e))), change.on === undefined ? 650 : 0);
+    const l = { ...clean(p), ...change }; chosen.set(p.id, l); live(); clearTimeout(saving);
+    saving = setTimeout(async () => { try { await act('savePerson', { person: { id: p.id, name: p.name, limit: l } }); await new Promise(r => setTimeout(r, 400)); } catch (e) { say(wrong(e)); } if (chosen.get(p.id) === l) { chosen.delete(p.id); if (open) live(); } }, change.on === undefined ? 650 : 0);
   }
   async function kidLink(id, fresh = false) {
     const p = P(id), v = x.view(); let r; try { r = await act('kidLink', { id, fresh }); } catch (e) { return say(wrong(e)); }
@@ -112,6 +115,7 @@ export function makeFamily(x) {
   function click(s) {
     if (s.person) { person(s.person); return true; }
     if (s.give) { give(s.give, +s.min || 30); return true; }
+    if (s.soon) { const l = bulk(P(s.soon)).filter(isOn).map(d => d.id); s.w ? x.closeIn(l, +s.w) : x.put(l, false, { minutes: +s.m }); return true; }
     if (s.free) { const p = P(s.free); act('freeToday', { id: p.id, on: !p.time.free }).catch(e => say(wrong(e))); return true; }
     if (s.limOn) { const p = P(s.limOn); setLimit(p, { on: !clean(p).on }); return true; }
     if (s.lim) { const p = P(open), l = clean(p), i = LADDER.findIndex(n => n >= l[s.lim]); setLimit(p, { [s.lim]: LADDER[Math.max(0, Math.min(LADDER.length - 1, i + +s.d))] }); return true; }

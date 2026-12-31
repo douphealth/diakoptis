@@ -1,12 +1,13 @@
 // An invented house, for trying the remote without a router. Two routers, a Speedport and a Deco, as in many real homes.
 import { dayKey, weekday } from './days.js';
 import { cleanRooms, firstRooms, placeOf, shown } from './rooms.js';
+import { scheduleNext } from './when.js';
 const GB = 1e6, DAY = 864e5;
 const D = (id, kind, name, room, down, today, more = {}) => ({
   id, kind, name: Array.isArray(name) ? name : [name, name], room, base: down, today,
   maker: '', model: '', said: '', owner: '', protected: false, note: '', isNew: false, guardBlocked: false,
   sorted: true, guess: false, online: true, blocked: false, dropMode: '', via: 'mesh', meshNode: 'Deco Σαλόνι', meshGateway: false,
-  until: 0, schedBy: '', seen: Date.now(), ip: '', wired: false, band: '5g', power: null, fixed: false, behind: false, self: false, main: false, ...more,
+  until: 0, schedBy: '', cutAt: 0, end: null, uncounted: false, seen: Date.now(), ip: '', wired: false, band: '5g', power: null, fixed: false, behind: false, self: false, main: false, ...more,
 });
 
 const DEFAULT_SCENES = () => ([
@@ -37,6 +38,7 @@ export class Demo {
     this.schedules = [
       { id: 'sch-kids', name: 'Ύπνος παιδιών', enabled: true, days: [0, 1, 2, 3, 4], start: '22:00', end: '07:00', target: { people: ['p-nikos'] }, shutTvs: true, activeNow: false },
     ];
+    this.exc = {}; this.over = new Set(); this.hint = { ids: ['tv2'], days: 5, start: '23:00', end: '07:00' };
     this.prefs = { theme: 'auto', manualRouter: '', manualMesh: '', alertNewDevices: true, guardNewDevices: false };
     this.health = { at: Date.now(), routerOk: true, routerMs: 4, meshOk: true, meshMs: 2, wanOk: true, wanMs: 12 };
     this.meshNodes = [
@@ -69,10 +71,12 @@ export class Demo {
   }
 
   // Who was out when the switch was closed is still out when it opens.
-  #turn(d, on) { if (on) { d.online = d.was ?? true; } else { if (!d.blocked) d.was = d.online; d.online = false; } d.blocked = !on; if (on) d.schedBy = ''; }
+  #turn(d, on) { if (on) { d.online = d.was ?? true; } else { if (!d.blocked) d.was = d.online; d.online = false; } if (!on && !d.blocked) d.cutAt = Date.now(); d.blocked = !on; if (on) { d.schedBy = ''; d.until = 0; } }
 
-  #addLog(type, el, en) {
-    this.log.unshift({ at: Date.now(), type, text: [el, en] });
+  // Opened by hand while a schedule says closed: it stays open until that schedule ends.
+  #allow(d) { for (const s of this.schedules) { const n = this.#next(s); if (n?.active) this.over.add(n.key + s.id + d.id); } }
+  #addLog(type, el, en, ids) {
+    this.log.unshift({ at: Date.now(), type, text: [el, en], ids });
     if (this.log.length > 40) this.log.length = 40;
   }
 
@@ -100,16 +104,26 @@ export class Demo {
     for (const p of this.people) {
       const T = this.#time(p), key = 'limit:' + p.id;
       for (const d of this.d) {
-        if (d.owner === p.id && T.out && !d.blocked && !d.protected && !d.byHand) { this.#turn(d, false); d.schedBy = key; d.dropMode = 'mesh'; if (!this.said) { this.said = true; this.#addLog('time', `${p.name}: τελείωσε ο χρόνος για σήμερα`, `${p.name}: time is up for today`); } }
-        else if (d.schedBy === key && (!T.out || d.owner !== p.id)) { this.#turn(d, true); d.schedBy = ''; this.said = false; }
+        if (d.owner === p.id && T.out && !d.uncounted && !d.blocked && !d.protected && !d.byHand) { this.#turn(d, false); d.schedBy = key; d.dropMode = 'mesh'; if (!this.said) { this.said = true; this.#addLog('time', `${p.name}: τελείωσε ο χρόνος για σήμερα`, `${p.name}: time is up for today`); } }
+        else if (d.schedBy === key && (!T.out || d.owner !== p.id || d.uncounted)) { this.#turn(d, true); d.schedBy = ''; this.said = false; }
       }
     }
   }
 
+  // Schedules and timers run here as they do in the real program.
+  #next(s) { return scheduleNext(s, new Date(), this.exc[s.id]); }
+  #plans(now) {
+    const due = new Map(); for (const s of this.schedules) { const n = this.#next(s); if (n?.active) for (const d of this.#resolveTarget(s.target, { includeOffline: true })) if (!this.over.has(n.key + s.id + d.id)) due.set(d, s); }
+    for (const [d, s] of due) if (!d.blocked && !d.end?.free) { this.#turn(d, false); d.schedBy = s.id; d.dropMode = d.via === 'both' ? 'dual' : d.via; if (s.shutTvs && d.power) d.power.state = 'off'; }
+    for (const d of this.d) {
+      if (d.blocked && this.schedules.concat(this.gone || []).some(s => s.id === d.schedBy) && !due.has(d)) { this.#turn(d, true); d.dropMode = ''; }
+      if (d.end && d.end.at <= now) { const e = d.end; d.end = null; if (!d.blocked) { this.#turn(d, false); d.dropMode = d.via === 'both' ? 'dual' : d.via; d.until = e.until > now ? e.until : e.minutes ? now + e.minutes * 60000 : 0; this.#addLog('cut', `${d.name[0]}: έκλεισε, όπως είχες ορίσει`, `${d.name[1]}: closed, as you had set`, [d.id]); } }
+    }
+  }
   #tick() {
     const now = Date.now();
     for (const p of this.people) if (this.#time(p).active) this.used[p.id] = (this.used[p.id] || 0) + 2 / 60;
-    this.#clockwork();
+    this.#clockwork(); this.#plans(now);
     for (const d of this.d) {
       if (d.blocked && d.until && d.until <= now) { this.#turn(d, true); d.dropMode = ''; d.until = 0; }
       const run = d.online && !d.blocked && d.power?.state !== 'off';
@@ -127,13 +141,13 @@ export class Demo {
       mesh: { found: true, ready: true, need: null, error: null, name: 'TP-Link Deco M4R', kind: 'deco', host: '192.168.68.1', ms: this.health.meshMs, nodes: this.meshNodes, natDetected: null },
       health: { ...this.health },
       rooms: shown(this.rooms),
-      devices: this.d.map(d => ({ ...d, room: placeOf(d.room, this.rooms), name: [...d.name], power: d.power && { ...d.power } })),
+      devices: this.d.map(d => ({ ...d, room: placeOf(d.room, this.rooms), name: [...d.name], power: d.power && { ...d.power }, end: d.end && { ...d.end } })),
       people: this.people.map(p => ({ ...p, limit: p.limit && { ...p.limit }, time: this.#time(p), week: this.#week(p) })),
       asks: this.asks.map(a => ({ ...a })), wanDown: this.trouble ? Date.now() - 24e4 : 0,
       scenes: this.scenes.map(s => ({ ...s, name: [...s.name], desc: s.desc && [...s.desc] })),
       activeScene: this.activeScene,
-      schedules: this.schedules.map(s => ({ ...s })),
-      log: this.log.slice(0, 40),
+      schedules: this.schedules.map(s => { const n = this.#next(s); return { ...s, activeNow: !!n?.active, next: n && { start: n.start, end: n.end, shift: n.shift, skip: n.skip, today: new Date(n.first).toDateString() === new Date().toDateString() } }; }),
+      hint: this.hint, log: this.log.slice(0, 40),
       prefs: { ...this.prefs },
       mine: null,
       down: this.d.reduce((s, d) => s + d.down, 0),
@@ -154,7 +168,10 @@ export class Demo {
     if (a === 'net' || a === 'close') {
       const on = a === 'net' && b.on;
       if (!some.length) throw { error: 'self' };
+      const end = !on && b.minutes ? Date.now() + b.minutes * 60000 : 0;
       for (const d of some) {
+        if (end && some.length > 1 && d.blocked && !d.schedBy && (!d.until || d.until > end)) continue; // closed for longer: left as it is
+        d.end = null; if (on) this.#allow(d);
         if (a === 'close' && d.power) d.power.state = 'off';
         this.#turn(d, on); d.schedBy = ''; d.byHand = on;
         d.dropMode = on ? '' : (d.via === 'both' ? 'dual' : d.via || 'mesh');
@@ -165,10 +182,28 @@ export class Demo {
       this.activeScene = null;
       this.#addLog(on ? 'open' : 'cut',
         some.length === 1 ? `${some[0].name[0]}: ${on ? 'άνοιξε' : 'έκλεισε'}` : `${on ? 'Άνοιξαν' : 'Έκλεισαν'} ${some.length} συσκευές`,
-        some.length === 1 ? `${some[0].name[1]}: ${on ? 'opened' : 'closed'}` : `${on ? 'Opened' : 'Closed'} ${some.length} devices`);
+        some.length === 1 ? `${some[0].name[1]}: ${on ? 'opened' : 'closed'}` : `${on ? 'Opened' : 'Closed'} ${some.length} devices`, some.map(d => d.id));
+    } else if (a === 'openFor') {
+      if (!some.length) throw { error: 'self' }; const at = Date.now() + b.minutes * 60000;
+      for (const d of some) { const until = d.blocked ? d.until : 0; this.#turn(d, true); d.dropMode = ''; d.byHand = true; d.end = { at, free: true, minutes: 0, until }; }
+      this.#addLog('open', `${some.length === 1 ? some[0].name[0] : some.length + ' συσκευές'}: ίντερνετ για ${b.minutes}λ`, `${some.length === 1 ? some[0].name[1] : some.length + ' devices'}: internet for ${b.minutes}m`, some.map(d => d.id));
+    } else if (a === 'closeIn') {
+      some = some.filter(d => !d.blocked); if (!some.length) throw { error: 'already' };
+      for (const d of some) d.end = { at: Date.now() + b.wait * 60000, free: false, minutes: b.minutes || 0 };
+    } else if (a === 'restore') {
+      for (const o of b.list || []) { const d = this.d.find(x => x.id === o.id); if (!d || d.fixed) continue; if (d.blocked !== o.blocked) this.#turn(d, !o.blocked); if (!o.blocked) this.#allow(d); d.dropMode = o.blocked ? (d.via === 'both' ? 'dual' : d.via) : ''; d.until = o.blocked ? o.until || 0 : 0; d.schedBy = o.blocked ? o.schedBy || '' : ''; d.end = o.end || null; d.byHand = !o.blocked; }
+    } else if (a === 'tonight') {
+      const s = this.schedules.find(x => x.id === b.id), n = s && this.#next(s); if (!n) throw { error: 'invalid' };
+      if (b.clear) delete this.exc[s.id]; else { const start = Math.max(Date.now(), n.skip ? n.first : n.start) + (b.more || 0) * 60000, out = b.skip || start >= n.end; this.exc[s.id] = out ? { day: n.day, shift: 0, skip: true } : { day: n.day, shift: Math.round((start - n.first) / 60000), skip: false }; }
+      this.#tick(); return this.#next(s);
+    } else if (a === 'story') {
+      const d = this.d.find(x => x.id === b.id), base = [38, 52, 21, 64, 45, 80, 57], own = d?.kind === 'router' ? 0 : { ps: 1.3, tv1: 1.8, tab: 1.1 }[b.id] || .6;
+      return { id: b.id, first: 0, days: Array.from({ length: 7 }, (_, i) => { const t = Date.now() - (6 - i) * DAY; return { day: dayKey(t), w: weekday(t), kb: 0, min: d?.online || d?.blocked ? Math.round(base[weekday(t)] * own) : 0 }; }), events: this.log.filter(e => e.ids?.includes(b.id)).slice(0, 8) };
+    } else if (a === 'habitNo') { this.hint = null;
     } else if (a === 'extendTimer') {
       const delta = Number(b.minutes) || 0;
       for (const d of some) {
+        if (!d.blocked && d.end) { if (delta) d.end = { ...d.end, at: Math.max(Date.now(), d.end.at) + delta * 60000 }; else d.end = null; continue; }
         if (!d.blocked) continue;
         d.until = delta === 0 ? 0 : Math.max(Date.now(), d.until || Date.now()) + delta * 60000;
       }
@@ -177,16 +212,16 @@ export class Demo {
       if (!sc) throw { error: 'failed' };
       const on = sc.mode === 'open';
       const targets = this.#resolveTarget(sc.target, { includeProtected: on, includeOffline: on })
-        .filter(d => on ? d.blocked : true);
+        .filter(d => on ? d.blocked : !d.blocked || (d.until && !d.schedBy));
       const mins = !on ? (sc.untilHour != null ? minutesUntilHour(sc.untilHour) : sc.minutes || 0) : 0;
       for (const d of targets) {
         if (!on && sc.shutTvs && d.power) d.power.state = 'off';
-        this.#turn(d, on);
+        this.#turn(d, on); d.end = null; if (on) this.#allow(d);
         d.dropMode = on ? '' : (d.via === 'both' ? 'dual' : d.via || 'mesh');
         d.until = !on && mins ? Date.now() + mins * 60000 : 0;
       }
       this.activeScene = sc.id;
-      this.#addLog('scene', `Σενάριο «${sc.name[0]}» (${targets.length})`, `Scene “${sc.name[1]}” (${targets.length})`);
+      this.#addLog('scene', `Σενάριο «${sc.name[0]}» (${targets.length})`, `Scene “${sc.name[1]}” (${targets.length})`, targets.map(d => d.id));
       this.#tick();
       return { ids: targets.map(d => d.id), count: targets.length, on, minutes: mins };
     } else if (a === 'giveTime' || a === 'answerAsk') {
@@ -227,14 +262,14 @@ export class Demo {
     } else if (a === 'saveSchedule') {
       const s = b.schedule || b;
       const id = s.id || 'sch-' + Math.random().toString(36).slice(2, 8);
-      const item = { ...s, id, enabled: s.enabled !== false, activeNow: false };
+      const item = { id, name: s.name, enabled: s.enabled !== false, days: s.days, start: s.start, end: s.end, target: s.target || { all: true }, shutTvs: !!s.shutTvs }; if (this.hint && item.target.ids?.includes(this.hint.ids[0])) this.hint = null;
       const i = this.schedules.findIndex(x => x.id === id);
-      if (i >= 0) this.schedules[i] = item; else this.schedules.push(item);
+      if (i >= 0) this.schedules[i] = item; else this.schedules.push(item); this.#tick(); return item;
     } else if (a === 'toggleSchedule') {
       const s = this.schedules.find(x => x.id === b.id);
       if (s) s.enabled = !!b.enabled;
     } else if (a === 'deleteSchedule') {
-      this.schedules = this.schedules.filter(x => x.id !== b.id);
+      (this.gone ||= []).push(...this.schedules.filter(x => x.id === b.id)); this.schedules = this.schedules.filter(x => x.id !== b.id);
     } else if (a === 'power') {
       for (const d of some) { d.power.state = b.on ? 'on' : 'off'; if (b.on) { d.blocked = false; d.dropMode = ''; d.online = true; d.base ||= 1400; } }
     } else if (a === 'wake') {
@@ -249,6 +284,7 @@ export class Demo {
         if (b.owner !== undefined) d.owner = b.owner || '';
         if (typeof b.sorted === 'boolean') d.sorted = b.sorted;
         if (typeof b.protected === 'boolean') d.protected = b.protected;
+        if (typeof b.uncounted === 'boolean') d.uncounted = b.uncounted;
         if (b.note !== undefined) d.note = b.note || '';
         d.isNew = false; d.guardBlocked = false;
       }

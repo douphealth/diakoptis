@@ -55,6 +55,16 @@ try {
       await Promise.all([home.net([SW], false), wait(20).then(() => home.net([SW], true))]); assert.equal(dc.bl.size, 0, 'the later opening wins'); assert.deepEqual(keep.d.held, {});
       await Promise.all([home.net([SW], false), wait(10).then(() => home.net([SW], true)), wait(20).then(() => home.net([SW], false))]); assert.ok(dc.bl.has(SW), 'the later closing wins'); assert.ok(keep.d.held[SW]); home.stop();
     })(),
+    // The list of the router was read just before a press and arrives after it: the press is not forgotten.
+    (async () => {
+      const { sp, dc, home } = make('stale'); await home.start(); await both(home); await home.net([SW], false); await home.net([TB], false);
+      for (const [b, m, k] of [[dc, SW, 'meshAskedBlocked'], [sp, TB, 'askedBlocked']]) {
+        const real = b.blocked.bind(b); let read = false; b.blocked = async () => { const l = await real(); read = true; await wait(150); return l; };
+        home[k] = 0; const r = home.refresh(); await until(() => read); await home.net([m], true); await r; b.blocked = real;
+        assert.equal(home.isCut(m), false, 'an old list is not believed'); await home.net([m], false); assert.ok(b.bl.has(m), 'and the next press counts');
+      }
+      home.stop();
+    })(),
     // One router away: the other still does its part. What could not be opened is opened when it is back.
     (async () => {
       const { sp, dc, home, keep } = make('half'); sp.list.push({ mac: PH, ip: '192.168.1.45', name: 'Phone' }); await home.start(); await both(home);

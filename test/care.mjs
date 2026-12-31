@@ -1,0 +1,178 @@
+// The things that must never go wrong quietly: closed for good by accident, opened by accident, a program that falls, a router asked too often.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { fileURLToPath } from 'node:url';
+import { Keep } from '../src/keep.mjs';
+import { Home, scheduleNext, scheduleWindowKey } from '../src/home.mjs';
+import { serve } from '../src/server.mjs';
+import { standGuard } from '../src/guard.mjs';
+import { Netgear } from '../src/router/netgear.mjs';
+
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'diakoptis-care-')), wait = ms => new Promise(r => setTimeout(r, ms));
+const until = async (f, ms = 5000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await f()) return true; await wait(25); } return false; };
+const away = () => Object.assign(new Error('timeout'), { code: 'away' });
+class Box {
+  constructor(kind, host, list) { Object.assign(this, { kind, host, name: kind, list, bl: new Set(), calls: 0, lose: 0, deaf: false }); this.constructor = { flow: false }; }
+  async login() { return true; }
+  async clients() { return this.list.filter(c => !this.bl.has(c.mac)).map(c => ({ online: true, down: 0, up: 0, ...c })); }
+  async blocked() { if (this.deaf) throw away(); return [...this.bl].map(mac => ({ mac, name: '', type: '' })); }
+  async nodes() { return []; }
+  async setBlocked(want, on) {
+    this.calls++; const missed = want.filter(d => d.mac === this.stubborn).map(d => d.mac); for (const d of want) if (!missed.includes(d.mac)) on ? this.bl.add(d.mac) : this.bl.delete(d.mac);
+    if (this.lose-- > 0) throw away(); return { blocked: new Set(this.bl), missed };
+  }
+}
+const PC = '10:00:00:00:00:01', TV = 'BC:CE:25:00:00:02', TAB = '6A:00:00:00:00:03', PHONE = '6A:00:00:00:00:04', NEW = '6A:00:00:00:00:05', DECO = '50:C7:BF:00:00:09', M = 60000;
+const make = async (name, start = '2026-12-29T15:00:00') => {
+  const keep = new Keep(path.join(dir, name)), t = { now: new Date(start).getTime() };
+  const box = new Box('speedport', '192.168.1.1', [{ mac: PC, ip: '192.168.1.10' }, { mac: TV, ip: '192.168.1.20', name: 'TV' }, { mac: TAB, ip: '192.168.1.21', name: 'iPad' }, { mac: PHONE, ip: '192.168.1.22', name: 'iPhone' }]);
+  const home = new Home(keep, { router: box, clock: () => new Date(t.now), where: async () => ({ ip: '192.168.1.10', mac: PC, router: '192.168.1.1' }), scan: async () => new Map(), table: async () => new Map(), ping: async () => 3, poke: async () => {} });
+  const notes = []; home.on('note', n => notes.push(n));
+  await home.start(); clearInterval(home.clock); clearTimeout(home.next); home.stopped = true; await home.login('ok', false, 'admin', 'primary');
+  return { keep, box, home, t, notes, see: m => home.view().devices.find(d => d.id === m) };
+};
+const got = (port, p, raw) => new Promise(r => { const s = net.connect(port, '127.0.0.1', () => s.write(raw || `GET ${p} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`)); let t = ''; s.on('data', d => t += d); s.on('close', () => r(Number(/^HTTP\/1\.1 (\d+)/.exec(t)?.[1]) || 0)); s.on('error', () => r(0)); });
+
+try {
+  await Promise.all([
+    // An odd address asked by anyone on the computer does not take the program down.
+    (async () => { const { home, keep } = await make('odd'), s = serve(home, keep, { port: 0, notes: { tell: async () => {} } }), p = await s.listen(); assert.equal(await got(p, '//'), 400); assert.equal(await got(p, '/%'), 400); assert.equal(await got(p, '/'), 200); s.close(); home.stop(); })(),
+
+    // Opened while the computer sits on the Wi-Fi that does not see the Deco: it opens as soon as the Deco is back.
+    (async () => {
+      const { home, keep, box } = await make('otherwifi'), dc = new Box('deco', '192.168.68.1', [{ mac: PHONE, ip: '192.168.68.22' }]); dc.bl.add(TAB);
+      keep.d.devices[TAB].ip = '192.168.68.21'; keep.d.held[TAB] = Date.now(); keep.d.meshHost = '192.168.68.1'; box.list = box.list.filter(c => c.mac !== TAB); home.live.delete(TAB);
+      await home.net([TAB], true, 0, { force: true }); await home.hold(); assert.ok(keep.d.release[TAB], 'remembered, not forgotten');
+      home.meshBox = dc; Object.assign(home.mesh, { found: true, ready: true, host: '192.168.68.1' }); await home.refresh(); assert.ok(await until(() => !dc.bl.has(TAB)), 'opens when the Deco is back');
+      await home.hold(); await home.hold(); assert.equal(keep.d.release[TAB], undefined); home.stop();
+    })(),
+
+    // One press for many leaves alone what was closed for longer, and does not let strangers in.
+    (async () => {
+      const { home, keep, box } = await make('longer'); await home.net([TV], false, 0); const day = Date.now() + 600 * M; await home.net([TAB], false, 600);
+      await home.net([TV, TAB, PHONE], false, 60); assert.equal(keep.d.until[TV], undefined, 'closed for good stays so'); assert.ok(Math.abs(keep.d.until[TAB] - day) < 5000, 'the longer time stays'); assert.ok(keep.d.until[PHONE]);
+      const sc = home.saveScene({ name: 'Ώρα', mode: 'cut', minutes: 30, target: { all: true } }); await home.runScene(sc.id); assert.equal(keep.d.until[TV], undefined);
+      keep.d.devices[NEW] = { first: 1, seen: Date.now(), guardBlocked: true }; keep.d.held[NEW] = 1; box.bl.add(NEW); home.blocked.add(NEW);
+      await home.runScene('open-all'); assert.deepEqual([...box.bl], [NEW], 'everything opens but the stranger'); assert.equal((await home.runScene('open-all')).already, true); home.stop();
+    })(),
+
+    // A schedule that is thrown away opens what it had closed.
+    (async () => {
+      const { home, box, keep } = await make('gone'); const s = home.saveSchedule({ name: 'Ύπνος', start: '14:00', end: '16:00', target: { ids: [TAB] } }); assert.ok(await until(() => box.bl.has(TAB)));
+      home.deleteSchedule(s.id); assert.ok(await until(() => !box.bl.has(TAB)), 'opens'); assert.deepEqual(keep.d.schedCut, {}); assert.deepEqual(keep.d.held, {}); home.stop();
+    })(),
+
+    // Only this evening: later, or not at all. Tomorrow is as always.
+    (async () => {
+      const { home, box, t, keep, see } = await make('tonight', '2026-12-29T20:00:00'); const s = home.saveSchedule({ name: 'Ύπνος', start: '21:00', end: '07:00', target: { ids: [TAB] } });
+      await home.tonight(s.id, { more: 30 }); t.now = new Date('2026-12-29T21:10:00').getTime(); await home.runSchedules(); assert.ok(!box.bl.has(TAB), 'half an hour later'); t.now = new Date('2026-12-29T21:31:00').getTime(); await home.runSchedules(); assert.ok(box.bl.has(TAB));
+      const n = await home.tonight(s.id, { more: 30 }); assert.ok(!box.bl.has(TAB), 'opens for half an hour more'); assert.equal(new Date(n.start).toTimeString().slice(0, 5), '22:01'); t.now = new Date('2026-12-29T22:02:00').getTime(); await home.runSchedules(); assert.ok(box.bl.has(TAB));
+      await home.tonight(s.id, { skip: true }); assert.ok(!box.bl.has(TAB), 'not tonight'); assert.equal(home.view().schedules[0].next.skip, true); t.now = new Date('2026-12-30T06:00:00').getTime(); await home.runSchedules(); assert.ok(!box.bl.has(TAB), 'all night');
+      t.now = new Date('2026-12-30T21:01:00').getTime(); await home.runSchedules(); assert.ok(box.bl.has(TAB), 'tomorrow as always'); assert.ok(see(TAB).schedBy);
+      await home.tonight(s.id, { skip: true }); await home.tonight(s.id, { clear: true }); assert.ok(box.bl.has(TAB), 'taken back'); home.stop();
+      const w = { enabled: true, start: '23:45', end: '06:00', days: [2] }, at = x => new Date(x), ex = { day: '2026-12-29', shift: 30 };
+      assert.deepEqual([scheduleWindowKey(w, at('2026-12-30T00:05:00')), scheduleWindowKey(w, at('2026-12-30T00:05:00'), ex), scheduleWindowKey(w, at('2026-12-30T00:20:00'), ex)], ['2026-12-29@23:45', null, '2026-12-29@23:45'], 'also past midnight');
+      assert.equal(scheduleNext(w, at('2026-12-30T07:00:00')).day, '2027-01-05', 'the next one is in a week'); assert.equal(scheduleNext({ ...w, enabled: false }), null); assert.equal(scheduleNext({ ...w, end: '23:45' }), null);
+    })(),
+
+    // Open for an hour, then back to what it was: for good, for the time that was left, or as the schedule says.
+    (async () => {
+      const { home, keep, box, see, t } = await make('lend'); const over = m => { keep.d.ends[m].at = 1; };
+      await home.net([TV], false); await home.later.openFor([TV], 60); assert.ok(!box.bl.has(TV)); assert.ok(see(TV).end.free && see(TV).end.at > Date.now() + 59 * M); over(TV); await home.later.run(); assert.ok(box.bl.has(TV)); assert.equal(keep.d.until[TV], undefined, 'for good again');
+      await home.net([TAB], false, 120); const end = keep.d.until[TAB]; await home.later.openFor([TAB], 30); assert.equal(keep.d.until[TAB], undefined); over(TAB); await home.later.run(); assert.ok(Math.abs(keep.d.until[TAB] - end) < 50, 'the time that was left');
+      await home.net([PHONE], false, 1); await home.later.openFor([PHONE], 30); keep.d.ends[PHONE].until = 2; over(PHONE); await home.later.run(); assert.ok(!box.bl.has(PHONE), 'its time is over anyway');
+      const s = home.saveSchedule({ name: 'Μελέτη', start: '14:00', end: '16:00', target: { ids: [PHONE] } }); assert.ok(await until(() => box.bl.has(PHONE))); await home.later.openFor([PHONE], 30); await home.runSchedules(); assert.ok(!box.bl.has(PHONE), 'the schedule waits'); over(PHONE); await home.later.run(); assert.ok(await until(() => box.bl.has(PHONE)), 'and takes over again'); assert.ok(await until(() => keep.d.schedCut[PHONE] === s.id));
+      await home.later.openFor([PHONE], 30); t.now = new Date('2026-12-29T16:30:00').getTime(); await home.runSchedules(); over(PHONE); await home.later.run(); await wait(60); assert.ok(!box.bl.has(PHONE), 'the schedule is over: stays open');
+      // A press by hand is the last word, and the time can be changed or taken back.
+      await home.later.openFor([TV], 30); await home.net([TV], false, 0); assert.equal(keep.d.ends[TV], undefined); await home.later.openFor([TV], 30); home.extendTimer([TV], 15); assert.ok(see(TV).end.at > Date.now() + 44 * M); home.extendTimer([TV], 0); assert.equal(see(TV).end, null); assert.equal(see(TV).blocked, false);
+      await assert.rejects(home.later.openFor([PC], 30), { code: 'self' }); await assert.rejects(home.later.openFor([TV], 0), { code: 'invalid' }); home.stop();
+    })(),
+
+    // Closes in ten minutes: known beforehand, done on time, also when the router does not answer at that moment.
+    (async () => {
+      const { home, keep, box, see } = await make('soon'); await home.later.closeIn([TV, TAB], 10, 60); assert.equal(box.bl.size, 0); assert.equal(see(TV).end.free, false); keep.d.ends[TV].at = keep.d.ends[TAB].at = 1; await home.later.run(); assert.equal(box.bl.size, 2); assert.ok(keep.d.until[TV] > Date.now() + 59 * M); assert.ok(keep.d.log[0].text[0].includes('όπως είχες ορίσει'));
+      await assert.rejects(home.later.closeIn([TV], 10), { code: 'already' });
+      await home.later.closeIn([PHONE], 10); keep.d.ends[PHONE].at = 1; box.lose = 1; box.deaf = true; await home.later.run(); assert.ok(keep.d.held[PHONE], 'not forgotten'); home.stop();
+    })(),
+
+    // Back exactly as it was.
+    (async () => {
+      const { home, keep, box, see } = await make('undo'); await home.net([TV], false); await home.net([TAB], false, 90); const before = [TV, TAB, PHONE].map(see), left = keep.d.until[TAB];
+      await home.net([TV, TAB, PHONE], true); assert.equal(box.bl.size, 0); await home.restore(before.map(d => ({ id: d.id, blocked: d.blocked, until: d.until, schedBy: d.schedBy, end: d.end }))); assert.deepEqual([...box.bl].sort(), [TAB, TV].sort()); assert.deepEqual([keep.d.until[TV], keep.d.until[TAB]], [undefined, left]);
+      const open = [see(PHONE)]; await home.net([PHONE], false, 60); await home.restore(open); assert.ok(!box.bl.has(PHONE)); await home.restore([{ id: 'nonsense', blocked: true }, null]); home.stop();
+    })(),
+
+    // A stranger is called locked out only when it is, and the router is asked again until it is.
+    (async () => {
+      const { home, box, keep, notes } = await make('guard'); await home.setPrefs({ guardNewDevices: true }); box.stubborn = NEW; box.list.push({ mac: NEW, ip: '192.168.1.99' }); await home.refresh();
+      assert.ok(await until(() => notes.some(n => n.title[1] === 'Unknown device on the Wi-Fi'))); assert.ok(!notes.some(n => /locked out/.test(n.title[1]))); const calls = box.calls; await home.refresh(); await wait(40); assert.equal(box.calls, calls, 'not again at once');
+      box.stubborn = ''; home.holdTries.clear(); await home.refresh(); assert.ok(await until(() => box.bl.has(NEW)), 'tried again'); assert.ok(await until(() => notes.some(n => /locked out/.test(n.title[1])))); assert.ok(home.view().devices.find(d => d.id === NEW).guardBlocked); home.stop();
+    })(),
+
+    // The router did it, but its answer was lost: the time is kept.
+    (async () => {
+      const { home, box, keep } = await make('lost'); box.lose = 1; await home.net([TV], false, 30); assert.ok(keep.d.until[TV], 'looked again');
+      box.lose = 1; box.deaf = true; await assert.rejects(home.net([TAB], false, 30), { code: 'away' }); assert.equal(keep.d.held[TAB], undefined); box.deaf = false; home.askedBlocked = 0; await home.refresh(); assert.ok(keep.d.held[TAB] && keep.d.until[TAB], 'and later, when it answers'); home.stop();
+    })(),
+
+    // A router that refuses is not asked every five seconds.
+    (async () => { const { home, box } = await make('calm'); box.stubborn = TAB; home.saveSchedule({ name: 'x', start: '14:00', end: '16:00', target: { ids: [TAB] } }); await until(() => box.calls); await wait(700); const c = box.calls; for (let i = 0; i < 5; i++) await home.runSchedules(); assert.equal(box.calls, c); home.stop(); })(),
+
+    // The school laptop does not use up the child's time, and does not close with it. Sleep time still counts for it.
+    (async () => {
+      const { home, box, keep, t } = await make('school'); const p = home.savePerson({ name: 'Νίκος', kid: true, deviceIds: [TAB, TV], limit: { on: true, week: 10, weekend: 10 } }); home.edit(TAB, { uncounted: true });
+      box.list = box.list.filter(c => c.mac !== TV); for (let i = 0; i < 60; i++) { t.now += 20000; await home.refresh(); } assert.equal(home.view().people[0].time.used, 0, 'only the laptop was in use');
+      box.list.push({ mac: TV, ip: '192.168.1.20' }); for (let i = 0; i < 40; i++) { t.now += 20000; await home.refresh(); } await home.runSchedules(); assert.ok(box.bl.has(TV) && !box.bl.has(TAB));
+      home.saveSchedule({ name: 'Ύπνος', start: '14:00', end: '23:00', target: { people: [p.id] } }); assert.ok(await until(() => box.bl.has(TAB))); assert.equal(home.view().devices.find(d => d.id === TAB).uncounted, true); assert.equal(home.story(TAB).days.length, 7); assert.ok(home.story(TV).events.length); assert.ok(home.story(TV).days[6].min > 5); home.stop();
+    })(),
+
+    // A big list stays quick, and forgotten phones leave it.
+    (async () => {
+      const { home, keep } = await make('many'), now = Date.now(); for (let i = 0; i < 400; i++) keep.d.devices[`6A:11:00:00:${(i >> 8).toString(16).padStart(2, '0')}:${(i & 255).toString(16).padStart(2, '0')}`.toUpperCase()] = { ip: `192.168.68.${i % 250}`, first: 1, seen: now - (i < 200 ? 0 : 90 * 864e5), ...(i === 399 ? { name: 'Θείος' } : {}) };
+      const ms = Math.min(...Array.from({ length: 6 }, () => { const a = performance.now(); home.view(); return performance.now() - a; })); assert.ok(ms < 60, `one look at 400 devices takes ${ms.toFixed(0)} ms`);
+      home.pruned = 0; await home.refresh(); assert.equal(Object.keys(keep.d.devices).filter(m => m.startsWith('6A:11')).length, 201, 'the old ones without a name are gone'); home.stop();
+    })(),
+
+    // Nothing new, nothing written.
+    (async () => { const k = new Keep(path.join(dir, 'disk')); k.saveNow(); const a = fs.statSync(k.file).mtimeMs; await wait(30); for (let i = 0; i < 5; i++) k.saveNow(); assert.equal(fs.statSync(k.file).mtimeMs, a); k.d.x = 1; k.save(60000); await wait(500); assert.ok(!fs.readFileSync(k.file, 'utf8').includes('"x"')); k.save(); await wait(600); assert.ok(fs.readFileSync(k.file, 'utf8').includes('"x"')); })(),
+
+    // The saved password goes only to a house we know, and one refusal does not throw it away.
+    (async () => {
+      const keep = new Keep(path.join(dir, 'house')); let tries = 0, code = null, gate = 'AA:AA:AA:00:00:01', beside = []; keep.password = async () => keep.gone ? null : 'secret'; keep.setPassword = async p => { if (!p) keep.gone = true; return true; }; keep.meshPassword = async () => null; keep.d.forRouter = 'speedport';
+      const box = () => { const b = new Box('speedport', '192.168.1.1', []); b.login = async () => { tries++; if (code) throw Object.assign(new Error('no'), { code }); return true; }; return b; };
+      const run = async () => { const h = new Home(keep, { where: async () => ({ ip: '192.168.1.10', mac: PC, router: '192.168.1.1' }), find: async () => ({ primary: { box: box(), kind: 'speedport', name: 'S', host: '192.168.1.1' }, mesh: null }), scan: async () => new Map(), table: async () => new Map([['192.168.1.1', gate], ...beside]), ping: async () => 3, poke: async () => {} }); await h.start(); await wait(20); h.stop(); return h.router.ready; };
+      assert.equal(await run(), true); assert.deepEqual(keep.d.homes, ['AA:AA:AA:00:00:01']); gate = 'BB:BB:BB:00:00:01'; const n = tries; assert.equal(await run(), false); assert.equal(tries, n, 'a stranger never hears it'); assert.ok(!keep.gone);
+      keep.d.devices[DECO] = { ip: '192.168.1.44', rn: 'decoMeshM4R', via: 'main', seen: Date.now(), first: 1 }; keep.d.devices[TAB] = { ip: '192.168.1.45', rn: 'iPad', via: 'main', seen: Date.now(), first: 1 }; beside = [['192.168.1.45', TAB]]; assert.equal(await run(), false, 'a tablet that travels with us is no proof'); assert.equal(tries, n);
+      beside = [['192.168.1.44', DECO]]; assert.equal(await run(), true, 'the other Wi-Fi of the same house'); assert.deepEqual(keep.d.homes, ['BB:BB:BB:00:00:01', 'AA:AA:AA:00:00:01']); keep.d.homes = ['AA:AA:AA:00:00:01']; delete keep.d.devices[DECO];
+      gate = 'AA:AA:AA:00:00:01'; code = 'password'; await run(); assert.ok(!keep.gone, 'once may be a mistake'); await run(); assert.ok(keep.gone, 'twice is not');
+    })(),
+
+    // One wrong password is one try.
+    (async () => {
+      let asked = 0; const s = http.createServer((q, r) => { q.resume(); q.on('end', () => { asked++; r.end('<x><ResponseCode>401</ResponseCode></x>'); }); }); await new Promise(r => s.listen(0, '127.0.0.1', r)); const w = { port: s.address().port, tls: false };
+      await assert.rejects(new Netgear('127.0.0.1', { ways: [w, w, w, w] }).login('wrong', 'admin'), { code: 'password' }); assert.equal(asked, 1); s.close();
+    })(),
+
+    // The program falls: it writes why, lets go of the door and starts again.
+    (async () => {
+      const d = path.join(dir, 'fall'), proc = new EventEmitter(); fs.mkdirSync(d); let left = 0, again = 0, exit = 0; proc.exit = c => { exit = c; }; const say = console.error; standGuard({ dir: d }, { leave: () => left++, again: n => { again = n; }, proc, wait: 20 }); console.error = say;
+      proc.emit('unhandledRejection', new Error('small')); await wait(40); assert.equal(left, 0); proc.emit('uncaughtException', new Error('big')); proc.emit('uncaughtException', new Error('big two')); assert.ok(await until(() => exit)); assert.deepEqual([left, again, exit], [1, 1, 1]); const log = fs.readFileSync(path.join(d, 'problems.log'), 'utf8'); assert.ok(/unhandled: Error: small/.test(log) && /fell: Error: big/.test(log));
+    })(),
+
+    // A new version that does not start gives its place back to the old one.
+    (async () => {
+      const at = path.join(dir, 'Diakoptis'), old = path.join(at, '.old'), port = 18000 + Math.floor(Math.random() * 2000), env = { ...process.env, PORT: String(port), NO_OPEN: '1', HOME_REMOTE_DATA: path.join(dir, 'data') }; fs.mkdirSync(old, { recursive: true });
+      for (const to of [at, old]) { for (const f of ['src', 'web']) fs.cpSync(path.join(root, f), path.join(to, f), { recursive: true }); for (const f of ['start.mjs', 'package.json']) fs.copyFileSync(path.join(root, f), path.join(to, f)); }
+      fs.writeFileSync(path.join(at, 'src', 'server.mjs'), 'throw new Error("broken")'); const c = spawn(process.execPath, [path.join(at, 'start.mjs'), '--quiet'], { env, stdio: 'ignore' }); await new Promise(r => c.on('close', r));
+      const ask = (p, o = {}) => fetch(`http://127.0.0.1:${port}/${p}`, { headers: { 'X-Home': '1' }, ...o }).then(r => r.json(), () => null); assert.ok((await ask('api/version'))?.version, 'the old one answers'); assert.ok(!fs.existsSync(old));
+      await ask('api/do', { method: 'POST', body: '{"act":"quit"}' }); assert.ok(await until(async () => !await ask('api/version')));
+    })(),
+  ]);
+} finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {} }
+console.log('care tests passed'); process.exit(0);

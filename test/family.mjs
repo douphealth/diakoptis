@@ -65,7 +65,7 @@ try {
       await home.net([TAB], true, 0, { force: true }); await home.runSchedules(); assert.ok(!dc.bl.has(TAB) && dc.bl.has(PS), 'opened by hand');
       const again = new Home(keep, { router: home.box, meshRouter: dc, clock: () => new Date(t.now), where: home.where }); assert.equal(again.overrides.get(`limit:${nikos.id}:${TAB}`), dayKey(t.now), 'remembered');
       await home.net([PS], false, 0, { force: true }); t.now += 864e5; await home.runSchedules(); assert.ok(dc.bl.has(PS), 'closed by hand is not opened by a new day');
-      await home.family.give(nikos.id, 30); assert.equal(dc.bl.size, 0, 'more time opens it'); keep.d.pass[nikos.id].until = 1; await home.family.endPasses(); assert.deepEqual([...dc.bl], [PS], 'and it closes again afterwards');
+      await home.family.give(nikos.id, 30); assert.equal(dc.bl.size, 0, 'more time opens it'); keep.d.pass[nikos.id].until = 1; await home.later.run(); assert.deepEqual([...dc.bl], [PS], 'and it closes again afterwards');
       await home.family.freeToday(nikos.id, true); assert.equal(time().left, null); await home.family.freeToday(nikos.id, false); assert.notEqual(time().left, null);
       home.savePerson({ id: nikos.id, name: 'Νίκος' }); assert.equal(keep.d.people[0].limit.week, 60, 'a new colour does not lose the limit'); home.stop();
     })(),
@@ -75,7 +75,7 @@ try {
       home.saveSchedule({ name: 'Ύπνος', start: '21:00', end: '23:00', target: { people: [nikos.id] } }); await home.runSchedules(); assert.equal(dc.bl.size, 2);
       t.now = new Date('2026-12-29T23:05:00').getTime(); await home.runSchedules(); assert.equal(dc.bl.size, 2, 'the schedule ended, the time is still over');
       t.now = new Date('2026-12-30T21:30:00').getTime(); await home.runSchedules(); assert.equal(dc.bl.size, 2); assert.equal(home.sleeping(nikos.id), true);
-      await home.family.give(nikos.id, 30); await home.runSchedules(); assert.equal(dc.bl.size, 0, 'half an hour past bedtime'); keep.d.pass[nikos.id].until = 1; await home.family.endPasses(); await home.runSchedules(); assert.equal(dc.bl.size, 2, 'then to bed');
+      await home.family.give(nikos.id, 30); await home.runSchedules(); assert.equal(dc.bl.size, 0, 'half an hour past bedtime'); keep.d.pass[nikos.id].until = 1; await home.later.run(); await home.runSchedules(); assert.equal(dc.bl.size, 2, 'then to bed');
       keep.d.until[PS] = 1; t.now += 1000; assert.ok(home.auto.has(PS));
       t.now = new Date('2026-12-30T23:05:00').getTime(); keep.d.until = {}; await home.runSchedules(); assert.equal(dc.bl.size, 0);
       dc.stubborn = TAB; t.now = new Date('2026-12-31T21:30:00').getTime(); await home.runSchedules(); assert.ok(dc.bl.has(PS)); assert.ok(keep.d.schedCut[PS]);
