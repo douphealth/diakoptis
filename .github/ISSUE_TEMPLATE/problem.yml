@@ -1,0 +1,19 @@
+name: Something is wrong, or an idea · Κάτι δεν πάει καλά, ή μια ιδέα
+description: Anything that is not about one make of router · Ό,τι δεν αφορά μια μάρκα router
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not post passwords, MAC addresses or names of devices.** · **Μη γράψεις κωδικούς, διευθύνσεις MAC ή ονόματα συσκευών.**
+  - type: textarea
+    id: what
+    attributes:
+      label: What did you do, what did you expect, what happened? · Τι έκανες, τι περίμενες, τι έγινε;
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and computer · Έκδοση και υπολογιστής
+      description: The version is at the bottom of Settings. · Η έκδοση είναι κάτω κάτω στις Ρυθμίσεις.
+      placeholder: 2.0.0, Windows 11

@@ -90,7 +90,7 @@ export function makeGuide(x) {
     const w = s.guide; if (!w) return false;
     if (w === 'go') { if (people().length && left().length) { g = {}; next(); } else start(); }
     else if (w === 'people') start();
-    else if (w === 'later') { act('prefs', { guideDone: true }).catch(() => {}); say(t(['Εντάξει. Θα το βρεις στην καρτέλα Router, «Οδηγός».', 'All right. You will find it in the Router tab, “Guide”.'])); }
+    else if (w === 'later') { act('prefs', { guideDone: true }).catch(() => {}); say(t(['Εντάξει. Θα το βρεις στις Ρυθμίσεις, «Ποιανού είναι τι».', 'All right. You will find it in Settings, “Whose is what”.'])); }
     else if (!g) return true;
     else if (w === 'name') add(s.name);
     else if (w === 'kid') { const p = people().find(p => p.id === s.id); p.kid = !p.kid; draw(); act('savePerson', { person: { id: p.id, name: p.name, kid: p.kid } }).catch(e => say(wrong(e))); }

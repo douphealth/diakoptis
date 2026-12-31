@@ -1,85 +1,82 @@
-# Διακόπτης (Homeswitch) 1.2
+# Homeswitch (Διακόπτης)
 
-Όλο το δίκτυο του σπιτιού και το κεντρικό router σε ένα one-stop τηλεχειριστήριο: ποιος είναι στο Wi-Fi, σενάρια με ένα πάτημα, μέλη οικογένειας, αυτόματα προγράμματα, προστατευμένες συσκευές και έλεγχος τηλεοράσεων.
+**Close and open the internet of any device at home, from one screen.** See who is on the Wi-Fi, switch a device, a room or the whole house, give each child a daily time, set schedules. It runs on your own computer and talks straight to your router. No account, no cloud, no subscription.
 
-**Ζωντανά:** https://diakoptis.pages.dev/
+[Ελληνικά](README.el.md) · [Website](https://diakoptis.pages.dev/en/) · [Try it in the browser](https://diakoptis.pages.dev/demo/) with an invented house
 
-![Η σελίδα](site/share.jpg)
+![The page](site/share.jpg)
 
-Έχει δύο κομμάτια, γιατί μια σελίδα στο ίντερνετ δεν μπορεί να μιλήσει απευθείας στο router ενός σπιτιού:
+## Install
 
-| | Πού τρέχει | Τι είναι |
-|---|---|---|
-| **Η σελίδα** (`site/`) | Cloudflare Pages (`diakoptis.pages.dev`) | Ζωντανό διαδραστικό demo (`/demo/`) και το πακέτο για κατέβασμα |
-| **Το πρόγραμμα** (`src/`, `web/`) | Σε έναν υπολογιστή στο σπίτι | Ο αληθινός έλεγχος, μέσα από το κεντρικό router |
+You need a computer that stays on, connected to the home network.
 
-## Τι κάνει
-
-- **Η εικόνα του σπιτιού με το άνοιγμα**: Ίντερνετ → κεντρικό router → Deco → συσκευές, με το μοντέλο και την κατάσταση του καθενός. Αν κάτι λείπει (π.χ. ένας κωδικός), φαίνεται εκεί που λείπει.
-- **Διακόπτης για κάθε δωμάτιο, κάθε συσκευή, όλο το σπίτι.**
-- **Ό,τι κλείνει μένει κλειστό μέχρι να το ανοίξεις.** Αντέχει επανεκκίνηση του router ή του υπολογιστή, πιάνει και όσους λείπουν όταν γυρίσουν, και ακολουθεί τη συσκευή αν περάσει στο άλλο Wi-Fi. Ο έλεγχος αυτός γίνεται όσο τρέχει το πρόγραμμα· οι κανόνες που έχουν ήδη μπει στο router ισχύουν και χωρίς αυτό.
-- **Ή μόνο για λίγο**: 30 λεπτά, 1 ώρα, 2 ώρες, ως τις 07:00.
-- **Με ένα πάτημα**: Όλα ανοιχτά, Διάβασμα, Τραπέζι, Καληνύχτα και δικά σου κουμπιά, με Αναίρεση.
-- **Πρόγραμμα** με μέρες και ώρες, **μέλη οικογένειας**, **προστατευμένες συσκευές** που δεν κλείνουν ποτέ μαζικά.
-- **Χρόνος για κάθε μέλος**: άλλος τις καθημερινές, άλλος το Σαββατοκύριακο. Μετράει μόνο όσο κάποια συσκευή χρησιμοποιεί ίντερνετ, δύο συσκευές μαζί μετράνε μία φορά, και η μέρα αλλάζει στις 5 το πρωί. Με ένα πάτημα +30 λεπτά ή «Σήμερα ελεύθερα».
-- **Σελίδα για το παιδί**: βλέπει πόσος χρόνος μένει και ζητάει κι άλλον. Ο γονιός απαντά Ναι, Μόνο 15λ ή Όχι τώρα. Με αυτόν τον σύνδεσμο το παιδί δεν μπορεί να αλλάξει τίποτα.
-- **Η εβδομάδα**: ώρες ανά μέρα, σε ποια συσκευή, και σύγκριση με την προηγούμενη.
-- **Προειδοποιήσεις**: έπεσε το ίντερνετ, έσβησε σημείο Deco, μπήκε άγνωστη συσκευή, τελείωσε ο χρόνος. Στα Windows, και προαιρετικά στο κινητό.
-- **Οδηγός «Ποιανού είναι αυτό;»**: βάζει κάθε συσκευή στον άνθρωπο και στο δωμάτιό της, μία μία.
-- **Άγνωστες συσκευές**: ειδοποίηση, ή κλείδωμα έξω μέχρι να τις εγκρίνεις.
-- **Τηλεοράσεις**: άναμμα και σβήσιμο σε Android TV και Samsung 2014–2015.
-- **Ξεκίνα μαζί με τα Windows**: διακόπτης στην καρτέλα Router.
-
-## Speedport με TP-Link Deco από πίσω
-
-Τα δύο δίκτυα φαίνονται σαν ένα. Χρειάζονται δύο κωδικοί, μία φορά: του Speedport (στο αυτοκόλλητο) και αυτός με τον οποίο μπαίνεις στην εφαρμογή Deco (όχι του Wi-Fi). Χωρίς τον δεύτερο, το πρόγραμμα δείχνει ποιος είναι στο Deco αλλά δεν μπορεί να τον κλείσει. Εναλλακτικά: εφαρμογή Deco → More → Advanced → Operation Mode → Access Point, και τότε αρκεί ο κωδικός του Speedport.
-
-## Χρόνος, μηνύματα και έλεγχος απ' έξω: τι να ξέρεις
-
-- Ο χρόνος και το πρόγραμμα δουλεύουν **όσο ο υπολογιστής είναι ανοιχτός** και τρέχει το πρόγραμμα.
-- Στο Deco ο χρόνος μετριέται από την κίνηση κάθε συσκευής. Το Speedport δεν δίνει τέτοιο νούμερο, οπότε εκεί μετράει όσο η συσκευή είναι συνδεδεμένη.
-- Με Speedport και Deco μαζί, ο υπολογιστής πρέπει να είναι στο Wi-Fi του Deco. Αν τα Windows περάσουν στο άλλο, το πρόγραμμα ειδοποιεί και γυρίζει με ένα πάτημα.
-- Τα δεδομένα της κάρτας του κινητού δεν ελέγχονται. Κινητό που αλλάζει συνέχεια διεύθυνση Wi-Fi («ιδιωτική διεύθυνση») μπορεί να φανεί σαν καινούριο.
-- Η σελίδα του παιδιού ανοίγει μόνο μέσα στο Wi-Fi του σπιτιού. Πρέπει να ζητήσει χρόνο πριν κλείσει το ίντερνετ της συσκευής του.
-- **Μηνύματα στο κινητό** (κλειστά αρχικά): περνούν από την υπηρεσία [ntfy.sh](https://ntfy.sh) με μυστικό όνομα καναλιού, χωρίς ονόματα ανθρώπων ή συσκευών.
-- **Έλεγχος απ' έξω** (κλειστός αρχικά): αν υπάρχει [Tailscale](https://tailscale.com) στον υπολογιστή και στο κινητό, το πρόγραμμα το βρίσκει μόνο του. Δεν ανοίγει καμία πόρτα στο router.
-
-## Ανέβασε μια αλλαγή στη σελίδα
-
-Η σελίδα είναι το έργο `diakoptis` στο Cloudflare Pages (`wrangler.jsonc`). Σε PowerShell, μέσα στον φάκελο:
-
-```powershell
-$env:SITE_URL = 'https://diakoptis.pages.dev'
-node build.mjs
-npx wrangler pages deploy
-```
-
-Δεν χρειάζεται `npm install`.
-
-## Βάλε το πρόγραμμα στο σπίτι
-
-**Windows 10 ή 11:** διπλό κλικ στο `Start.cmd`. Φτιάχνει εικονίδιο στην επιφάνεια εργασίας. Αν λείπει το Node.js, ρωτάει και το κατεβάζει από το nodejs.org με έλεγχο SHA-256. Για εκκίνηση μαζί με τα Windows: `Start.cmd -WithWindows`.
-
-**Mac, Linux** (Node 22+): `node start.mjs`.
-
-**Docker (Linux):** αντίγραψε το `env.example` σε `.env`, γράψε τον κωδικό του router και τρέξε `docker compose up -d`.
-
-## Με τι δουλεύει
-
-| | Τι κάνει | Πόσο σίγουρο είναι |
-|---|---|---|
-| Cosmote Speedport Plus 2 | Δείχνει συσκευές & ζώνη (5GHz/2.4GHz/Ethernet), κλείνει & ανοίγει, ξανασυνδέεται μόνο του | Δοκιμασμένο σε αληθινό |
-| TP-Link Deco, μόνο του ή πίσω από το Speedport | Το ίδιο + ζωντανή ταχύτητα ανά συσκευή & σημεία Wi-Fi | Σύνδεση και συσκευές: σε αληθινό. Κλείσιμο: σε προσομοίωση |
-| Android TV, Google TV | Ανάβει και κλείνει, με κωδικό μία φορά | Δοκιμασμένο σε προσομοίωση |
-| Samsung 2014 και 2015 | Κλείνει (άναμμα με Wake-on-LAN) | Δοκιμασμένο σε προσομοίωση |
-
-## Για προγραμματιστές
-
-| Εντολή | Τι κάνει |
+| | |
 |---|---|
-| `node start.mjs` | Ξεκινάει το πρόγραμμα και ανοίγει το `http://127.0.0.1:8795/` (`?demo=1` για δοκιμαστικό σπίτι) |
-| `node build.mjs` | Φτιάχνει το `dist/`: σελίδα, live demo, Windows zip, headers ασφαλείας |
-| `npm test` | Όλα τα tests (`speedport`, `home`, `dual-router`, `hold`, `family`, `tv`, `demo`, `pack`) |
-| `node test/screen.mjs <εικόνες> <φάκελος με puppeteer-core>` | Περίπατος στην αληθινή οθόνη με ψεύτικα routers, σε οκτώ μεγέθη |
+| **Windows 10, 11** | [Download the zip](https://diakoptis.pages.dev/en/), unzip it, double-click `Start`. If Node.js is missing it asks first, then gets it from nodejs.org and checks its SHA-256. |
+| **Mac, Linux** | Install Node 22 or newer, download this repository, run `node start.mjs`. |
+| **Docker on Linux** | Copy `env.example` to `.env`, write the router's password in it, run `docker compose up -d`. |
 
-Περισσότερα για άδειες τρίτων: [NOTICE.md](NOTICE.md). Ανεξάρτητο πρόγραμμα, χωρίς σχέση με την Cosmote, την TP-Link, τη Samsung ή τη Google.
+It opens in the browser, finds your router and tells you where its password is. You type it once. There is nothing to `npm install`.
+
+## Which routers
+
+| Router | Close and open | Speed per device | Restart | Tried on |
+|---|---|---|---|---|
+| Cosmote Speedport Plus 2 | yes | no | no | a real one |
+| TP-Link Deco | yes | yes | no | signing in and listing on a real one, closing in simulation |
+| FRITZ!Box | yes | no | yes | simulation only |
+| Keenetic | yes | yes | yes | simulation only |
+| ASUS | yes | no | yes | simulation only |
+| NETGEAR | yes | no | yes | simulation only |
+| UniFi | yes | yes | no | simulation only |
+| MikroTik, RouterOS 7 | yes | no | yes | simulation only |
+| OpenWrt, GL.iNet | yes | no | no | simulation only |
+
+**"Simulation only" means exactly that.** The driver passes strict tests against an invented router, but nobody has reported it on real hardware yet. If you have one, please [tell us how it went](https://github.com/douphealth/diakoptis/issues/new/choose), good or bad.
+
+**Not covered yet:** TP-Link Archer and most boxes that providers give (ZTE, Huawei, Sagemcom). With those you still see who is on the Wi-Fi. To close devices too, put a router from the list behind the provider's box and let everyone join its Wi-Fi. Want yours added? [Ask for it](https://github.com/douphealth/diakoptis/issues/new/choose), or [write it yourself](docs/ROUTERS.md): a router is one file.
+
+TVs: Android TV and Google TV on and off, Samsung of 2014 and 2015 off (both tried in simulation).
+
+## What it does
+
+- **A switch for every device, every room, the whole house.** What you close stays closed until you open it, or for as long as you say.
+- **It holds.** After a restart of the router or the computer, for devices that were away, and when a device moves to the other Wi-Fi of the house.
+- **Write what you want** (`Ctrl K`): "close the tablet for 1 hour", "Nick +30", "open the living room". It shows what it understood first. A word it does not know stops it; it never guesses.
+- **Your rooms**: up to twelve, with your own names and pictures.
+- **Time for each child**: different on weekdays and weekends, with a page where the child sees what is left and asks for more.
+- **One-tap scenes, schedules, a week in plain words, messages** when the internet drops or a stranger joins.
+- **Strangers stay out**: a new device stays without internet until you approve it.
+- **Two routers as one**: a Deco behind the provider's router is shown as one home.
+- **Updates in one press**, with a way back if something fails.
+- Greek and English, day and night, phone and computer.
+
+## Good to know
+
+- Schedules, times and "it holds" work **while the computer is on**. Rules already in the router stay there without it.
+- A phone keeps the mobile data of its own card. Nothing at home can close that.
+- A phone that keeps changing its private Wi-Fi address can look new. "Lock unknown devices out" covers this.
+- With two networks (provider's router and Deco), the computer has to be on the Wi-Fi of the Deco.
+
+## Privacy
+
+Passwords, names and devices stay on your computer. On Windows the passwords are locked with your Windows account. Nothing goes out unless you switch it on:
+
+| Option, off at first | What goes out |
+|---|---|
+| Messages on the phone | Short messages through [ntfy.sh](https://ntfy.sh), without names of people or devices |
+| Look for a new version by itself | Once a day, one request for `version.json` on the website |
+| Control from outside | Through your own [Tailscale](https://tailscale.com). No port is opened on the router |
+
+## For developers
+
+| Command | |
+|---|---|
+| `node start.mjs` | Starts the program at `http://127.0.0.1:8795/` (`?demo=1` for the invented house) |
+| `npm test` | Every test that needs no browser |
+| `node test/screen.mjs <pictures> <folder with puppeteer-core>` | A walk through the real screen with invented routers |
+| `node build.mjs` | Makes `dist/`: the website, the demo and the Windows zip |
+
+`src/` is the program, `web/` its screen, `site/` the website. Plain JavaScript, no dependencies. See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/ROUTERS.md](docs/ROUTERS.md).
+
+Parts by others: [NOTICE.md](NOTICE.md). An independent program, not connected with the companies that make the routers and TVs.

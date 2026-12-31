@@ -1,6 +1,9 @@
 {
   "name": "diakoptis",
-  "version": "1.2.1",
+  "version": "2.0.0",
+  "description": "Close and open the internet of any device at home, from one screen.",
+  "homepage": "https://diakoptis.pages.dev",
+  "repository": "github:douphealth/diakoptis",
   "private": true,
   "license": "UNLICENSED",
   "type": "module",
@@ -10,6 +13,6 @@
   "scripts": {
     "start": "node start.mjs",
     "build": "node build.mjs",
-    "test": "node test/speedport.mjs && node test/home.mjs && node test/dual-router.mjs && node test/hold.mjs && node test/family.mjs && node test/tv.mjs && node test/demo.mjs && node test/pack.mjs"
+    "test": "node test/all.mjs"
   }
 }

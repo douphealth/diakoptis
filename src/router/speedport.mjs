@@ -69,7 +69,7 @@ class PriorityQueue {
 }
 
 export class Speedport {
-  static flow = false;
+  static flow = false; static oneByOne = true; // takes one device at a time, and slowly
   constructor(host, { port, plain = false } = {}) {
     this.host = host; this.port = port || (plain ? 80 : 443); this.plain = plain;
     this.jar = new Map(); this.q = new PriorityQueue(); this.in = false; this.kind = 'speedport';

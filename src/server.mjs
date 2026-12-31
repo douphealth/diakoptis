@@ -10,6 +10,7 @@ import { Keep } from './keep.mjs';
 import { Notifier } from './notify.mjs';
 import { wifi } from './wifi.mjs';
 import { autostart, setAutostart, canAutostart } from './autostart.mjs';
+import { Updater } from './update.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url)), WEB = path.join(here, '..', 'web');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2' };
@@ -20,15 +21,16 @@ const same = (a, b) => { const x = Buffer.from(String(a || '')), y = Buffer.from
 // The owner's own private network (Tailscale). Only its adapter counts: the same addresses are also used by some internet providers.
 const tailnet = () => Object.entries(os.networkInterfaces()).filter(([n]) => /tailscale/i.test(n)).flatMap(([, l]) => l).find(a => a.family === 'IPv4' && /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(a.address))?.address || '';
 
-export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null, notes = null, far = tailnet, lan = () => home.me?.ip } = {}) {
+export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null, notes = null, updates = null, far = tailnet, lan = () => home.me?.ip } = {}) {
   const streams = new Set(); let phone = null, away = null, withWindows = null;
   notes ||= new Notifier(keep, { link: () => `http://127.0.0.1:${port0() || port}/` });
+  updates ||= new Updater(keep, { version: VERSION });
   home.on('note', n => { notes.tell(n).catch(() => {}); });
   if (canAutostart) autostart().then(x => { withWindows = x; home.push(); }).catch(() => {});
   const phoneLink = () => lan() && phone ? `http://${lan()}:${phone.address().port}/#${keep.d.phoneKey}` : null;
   const at = (ip, p, page = '', key = keep.d.phoneKey) => `http://${ip}:${p}/${page}#${key}`;
   const farLink = () => away ? at(away.ip, away.srv.address().port) : null;
-  const see = s => JSON.stringify(s.kid ? { ...home.family.kidView(s.kid), version: VERSION } : { ...home.view(s.ip), version: VERSION, push: s.local ? notes.phone : undefined, far: s.local ? { found: !!(away || far()), link: farLink() } : undefined, local: s.local, autostart: s.local ? withWindows : undefined, phone: s.local ? { on: !!phone, link: phoneLink() } : undefined });
+  const see = s => JSON.stringify(s.kid ? { ...home.family.kidView(s.kid), version: VERSION } : { ...home.view(s.ip), version: VERSION, update: s.local ? updates.view : undefined, push: s.local ? notes.phone : undefined, far: s.local ? { found: !!(away || far()), link: farLink() } : undefined, local: s.local, autostart: s.local ? withWindows : undefined, phone: s.local ? { on: !!phone, link: phoneLink() } : undefined });
   home.on('change', () => {
     for (const s of [...streams]) {
       try { s.res.write(`data: ${see(s)}\n\n`); } catch { streams.delete(s); s.res.end(); }
@@ -57,6 +59,10 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
     saveSchedule: b => home.saveSchedule(b.schedule || b),
     toggleSchedule: b => home.toggleSchedule(b.id, !!b.enabled),
     deleteSchedule: b => home.deleteSchedule(b.id),
+    saveRooms: b => home.saveRooms(b.rooms),
+    restartRouter: b => home.restartRouter(b.target === 'mesh' ? 'mesh' : 'primary'),
+    checkUpdate: async (b, local) => { requireLocal(local); try { return await updates.check(); } finally { home.push(); } },
+    applyUpdate: async (b, local) => { requireLocal(local); home.push(); try { return await updates.apply(); } finally { home.push(); } },
     giveTime: b => home.family.give(b.id, b.minutes),
     setBonus: b => home.family.setBonus(b.id, b.minutes),
     freeToday: b => home.family.freeToday(b.id, !!b.on),
@@ -175,11 +181,12 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
     try { await new Promise((ok, no) => { srv.once('error', no); srv.listen(phonePort, ip, ok); }); away = { ip, srv }; home.push(); } catch (e) { console.error('far:', e.code); }
   }
   const lookFar = setInterval(() => { setFar(true).catch(() => {}); }, 30000); lookFar.unref();
+  const lookNew = setInterval(() => { updates.daily().then(yes => { if (yes) { home.push(); home.notify('update', ['Νέα έκδοση του Διακόπτη', 'A new version of Homeswitch'], [`Βγήκε η ${updates.found.version}. Μπαίνει με ένα πάτημα, από τις Ρυθμίσεις.`, `Version ${updates.found.version} is out. One press in Settings installs it.`]); } }).catch(() => {}); }, 60000); lookNew.unref();
   return {
     listen: () => new Promise((ok, no) => { main.once('error', no); main.listen(port, '127.0.0.1', () => ok(main.address().port)); }),
     setPhone, phoneLink,
     farLink,
-    close: () => { clearInterval(lookFar); away?.srv.close(); away?.srv.closeAllConnections?.(); for (const s of streams) s.res.end(); main.close(); main.closeAllConnections?.(); phone?.close(); phone?.closeAllConnections?.(); },
+    close: () => { clearInterval(lookFar); clearInterval(lookNew); away?.srv.close(); away?.srv.closeAllConnections?.(); for (const s of streams) s.res.end(); main.close(); main.closeAllConnections?.(); phone?.close(); phone?.closeAllConnections?.(); },
   };
 }
 

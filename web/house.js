@@ -1,7 +1,8 @@
 // The living picture: the house cut open, every device in its room, interactive room tags, beads of light running from the router, and night fireflies.
-import { DRAW, ROOMS, ROOM_ORDER } from './draw.js';
+import { DRAW, ROOMS, ROOM_ORDER, SPARE } from './draw.js';
 
 const RW = 260, RH = 190, T = 12;
+const SIX = ROOM_ORDER.map(id => ({ id, look: id }));
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -11,7 +12,7 @@ export class House {
     el.innerHTML = '<div class="scene"></div><canvas aria-hidden="true"></canvas>';
     this.scene = el.firstChild; this.canvas = el.lastChild; this.g = this.canvas.getContext('2d');
     this.beads = []; this.flies = Array.from({ length: 10 }, (_, i) => ({ ph: i * 1.9, x: (i % 2 ? 0.08 + i * 0.03 : 0.72 + (i % 4) * 0.07), y: 0.72 + (i % 3) * 0.08, sp: 0.6 + (i % 4) * 0.25 }));
-    this.spots = new Map(); this.shown = ''; this.anyOnline = true;
+    this.rooms = SIX; this.spots = new Map(); this.shown = ''; this.anyOnline = true;
     this.scene.addEventListener('click', e => {
       const d = e.target.closest('[data-id]');
       if (d) { this.onPick(d.dataset.id, d); return; }
@@ -32,18 +33,18 @@ export class House {
   }
   #plan() {
     const w = this.el.clientWidth, h = this.el.clientHeight || w;
-    const cols = w / h > .92 ? 3 : 2, rows = 6 / cols;
+    const n = this.rooms.length, cols = w / h > .92 && n > 4 ? 3 : 2, rows = Math.ceil(n / cols);
     const bw = cols * RW + (cols + 1) * T, bh = rows * RH + (rows + 1) * T;
     const roof = cols === 3 ? 170 : 158, side = cols === 3 ? 90 : 34;
     return { cols, rows, bw, bh, roof, side, W: bw + side * 2, H: roof + bh + 66 + (cols === 3 ? 46 : 30), x: side, y: roof + (cols === 3 ? 46 : 30) };
   }
-  static place(list) {
+  static place(list, all = SIX) {
     // Televisions on the wall, machines on desks, small things wherever there is a free spot.
-    const out = [], by = {};
-    for (const d of list) (by[ROOMS[d.room] ? d.room : 'hall'] ||= []).push(d);
+    const out = [], by = {}, look = Object.fromEntries(all.map(r => [r.id, r.look]));
+    for (const d of list) (by[look[d.room] ? d.room : all.at(-1).id] ||= []).push(d);
     const rank = { tv: 0, computer: 1, printer: 2, box: 3, console: 4 };
     for (const [room, ds] of Object.entries(by)) {
-      const R = ROOMS[room], free = { tv: [...R.tv], desk: [...R.desk], small: [...R.small] }, used = [];
+      const R = ROOMS[look[room]], free = { tv: [...R.tv], desk: [...R.desk], small: [...R.small] }, used = [];
       let more = 0;
       const clear = (p, w) => used.every(u => Math.abs(u[0] - p[0]) >= (u[2] + w) / 2 - 3 || Math.abs(u[1] - p[1]) > 30);
       for (const d of [...ds].sort((a, b) => (rank[a.kind] ?? 9) - (rank[b.kind] ?? 9))) {
@@ -87,10 +88,11 @@ export class House {
   }
   #html(list) {
     const p = this.p = this.#plan(), { x, y, bw, bh, cols, rows, W } = p;
-    const order = cols === 3 ? ROOM_ORDER : ['bedroom', 'kids', 'kitchen', 'office', 'living', 'hall'];
-    const at = id => { const i = order.indexOf(id); return [x + T + (i % cols) * (RW + T), y + T + Math.floor(i / cols) * (RH + T)]; };
+    // The six rooms everyone starts with keep their well-known places; a house with rooms of its own follows the order of the owner.
+    const first = this.rooms.length === 6 && SIX.every(r => this.rooms.some(x => x.id === r.id && x.look === r.look)), order = first ? (cols === 3 ? ROOM_ORDER : ['bedroom', 'kids', 'kitchen', 'office', 'living', 'hall']) : this.rooms.map(r => r.id), look = Object.fromEntries(this.rooms.map(r => [r.id, r.look]));
+    const cell = i => [x + T + (i % cols) * (RW + T), y + T + Math.floor(i / cols) * (RH + T)], at = id => { const i = order.indexOf(id); return [x + T + (i % cols) * (RW + T), y + T + Math.floor(i / cols) * (RH + T)]; };
     const router = list.find(d => d.kind === 'router' && d.fixed && d.main !== false) || list.find(d => d.kind === 'router');
-    const placed = House.place(list.filter(d => d !== router));
+    const placed = House.place(list.filter(d => d !== router), this.rooms);
     this.spots.clear(); const mid = x + bw / 2, ry = y - 34; this.source = [mid, ry - 40];
 
     const dev = (d, X, Y, s = 1) => {
@@ -108,14 +110,15 @@ export class House {
     let rooms = '', lids = '', devs = '', labels = '';
     for (const id of order) {
       const [X, Y] = at(id);
-      rooms += `<g transform="translate(${X} ${Y})"><svg width="${RW}" height="${RH}" viewBox="0 0 ${RW} ${RH}">${ROOMS[id].back()}</svg></g>`;
+      rooms += `<g transform="translate(${X} ${Y})"><svg width="${RW}" height="${RH}" viewBox="0 0 ${RW} ${RH}">${ROOMS[look[id]].back()}</svg></g>`;
       lids += `<rect class="lid" data-room="${id}" x="${X}" y="${Y}" width="${RW}" height="${RH}"/>`;
       labels += `<g class="rm-tag" data-room-btn="${id}" role="button" tabindex="0" transform="translate(${X + 8} ${Y + 8})"><rect height="23" rx="11.5" width="96"/><circle class="rm-dot" cx="11" cy="11.5" r="3.8"/><text x="20" y="15.5">${esc(this.roomLabel(id))}</text></g>`;
     }
+    for (let i = order.length, n = 0; i < cols * rows; i++, n++) { const [X, Y] = cell(i); rooms += `<g transform="translate(${X} ${Y})"><svg width="${RW}" height="${RH}" viewBox="0 0 ${RW} ${RH}">${SPARE[n % SPARE.length]()}</svg></g>`; lids += `<rect class="lid" x="${X}" y="${Y}" width="${RW}" height="${RH}"/>`; }
     for (const q of placed) {
       const [X, Y] = at(q.room);
       if (q.more) devs += `<g class="more" transform="translate(${X + RW - 24} ${Y + 24})"><circle r="17"/><text y="6" text-anchor="middle">+${q.more}</text></g>`;
-      else devs += dev(q.d, X + q.x, Y + q.y, q.d.kind === 'tv' && q.room === 'living' && q.x > 100 ? 1.13 : q.d.kind === 'phone' ? .92 : q.d.kind === 'router' ? .66 : 1);
+      else devs += dev(q.d, X + q.x, Y + q.y, q.d.kind === 'tv' && look[q.room] === 'living' && q.x > 100 ? 1.13 : q.d.kind === 'phone' ? .92 : q.d.kind === 'router' ? .66 : 1);
     }
     const view = `0 0 ${W} ${p.H}`, stem = Array.from({ length: rows }, (_, i) => `<rect x="${x - 7}" y="${y + T + (i + 1) * (RH + T) - T}" width="${bw + 14}" height="${T}" rx="3" fill="#e2cfa9"/>`).join('');
     return `<svg viewBox="${view}" preserveAspectRatio="xMidYMax meet" role="group"><defs>
@@ -129,9 +132,9 @@ export class House {
     ${rooms}${lids}${stem}${this.#roof(p)}${router ? dev(router, mid, ry + 6, 1.15) : ''}${devs}${labels}
     <g class="bushes">${[[x - 20, 1], [x + 34, .74], [x + bw + 16, 1.08], [x + bw - 40, .7]].map(([a, s]) => `<path transform="translate(${a} ${y + bh + 10}) scale(${s})" d="M-44 0q-8-26 14-30 4-22 28-18 20-12 32 8 24 2 20 26 6 8-2 14z"/>`).join('')}</g></svg>`;
   }
-  set(list) {
-    this.last = list;
-    const sig = this.el.clientWidth + 'x' + this.el.clientHeight + list.map(d => d.id + d.kind + d.room + (d.art || '')).join();
+  set(list, rooms) {
+    this.last = list; if (rooms?.length) this.rooms = rooms;
+    const known = new Set(this.rooms.map(r => r.id)), spare = this.rooms.at(-1).id, sig = this.el.clientWidth + 'x' + this.el.clientHeight + this.rooms.map(r => r.id + r.look).join() + list.map(d => d.id + d.kind + d.room + (d.art || '')).join();
     if (sig !== this.shown) {
       this.shown = sig;
       const f = document.activeElement?.dataset?.id;
@@ -146,7 +149,7 @@ export class House {
       const g = this.scene.querySelector(`[data-id="${d.id}"]`);
       const on = d.online && !d.blocked && d.power?.state !== 'off';
       if (d.kind !== 'router') {
-        const rm = ROOMS[d.room] ? d.room : 'hall';
+        const rm = known.has(d.room) ? d.room : spare;
         counts[rm] ||= { on: 0, cut: 0 };
         if (on) counts[rm].on++;
         if (d.blocked) counts[rm].cut++;
@@ -165,7 +168,7 @@ export class House {
     }
     this.anyOnline = any;
     for (const l of this.scene.querySelectorAll('.lid')) l.classList.toggle('open', !!lit[l.dataset.room]);
-    this.scene.querySelector('.lamp')?.classList.toggle('on', !!lit.living);
+    for (const l of this.scene.querySelectorAll('.lamp')) l.classList.toggle('on', this.rooms.some(r => r.look === 'living' && lit[r.id]));
     // Update room badges cleanly (label + active count + auto-width)
     for (const rm of this.scene.querySelectorAll('[data-room-btn]')) {
       const id = rm.dataset.roomBtn, c = counts[id] || { on: 0, cut: 0 };

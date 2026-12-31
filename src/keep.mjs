@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { makeCert } from './tv/cert.mjs';
 import { cleanLimit } from './family.mjs';
+import { cleanRooms, firstRooms } from '../web/rooms.js';
 
 const ps = (script, input) => new Promise((ok, no) => { const c = execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 20000 }, (e, o) => e ? no(e) : ok(String(o).trim())); c.stdin.end(input); });
 
@@ -29,11 +30,12 @@ export class Keep {
     if (!Array.isArray(this.d.people)) this.d.people = [];
     if (!Array.isArray(this.d.scenes) || !this.d.scenes.length) this.d.scenes = DEFAULT_SCENES();
     if (!Array.isArray(this.d.schedules)) this.d.schedules = [];
+    this.d.rooms = cleanRooms(this.d.rooms) || firstRooms();
     if (!this.d.schedCut || typeof this.d.schedCut !== 'object') this.d.schedCut = {};
     if (!Array.isArray(this.d.log)) this.d.log = [];
     for (const k of ['held', 'release', 'knows']) if (!this.d[k] || typeof this.d[k] !== 'object') this.d[k] = {}; // closed until opened from here · still to be opened · routers whose people we know
     for (const k of ['over', 'spots']) if (!this.d[k] || typeof this.d[k] !== 'object') this.d[k] = {}; // opened by hand in spite of a schedule · Wi-Fi points that went off
-    this.d.prefs = Object.assign({ theme: 'auto', manualRouter: '', manualMesh: '', alertNewDevices: true, guardNewDevices: false, pcNotes: true, guideDone: false }, this.d.prefs || {});
+    this.d.prefs = Object.assign({ theme: 'auto', manualRouter: '', manualMesh: '', alertNewDevices: true, guardNewDevices: false, pcNotes: true, guideDone: false, updates: false }, this.d.prefs || {});
     if (!this.d.remote) { this.d.remote = { ...makeCert('Home Remote'), device: crypto.randomUUID() }; this.save(); }
   }
   save() { clearTimeout(this.t); this.t = setTimeout(() => this.saveNow(), 400); this.t.unref?.(); }
@@ -58,6 +60,7 @@ export class Keep {
       v: 2,
       exportedAt: Date.now(),
       devices,
+      rooms: this.d.rooms,
       people: this.d.people,
       scenes: this.d.scenes,
       schedules: this.d.schedules.map(({ overrides, ...s }) => s),
@@ -80,6 +83,7 @@ export class Keep {
         if (typeof k.note === 'string') d.note = k.note.trim().slice(0, 120) || undefined;
       }
     }
+    this.d.rooms = cleanRooms(data.rooms) || this.d.rooms;
     if (Array.isArray(data.people)) {
       this.d.people = data.people.slice(0, 20).filter(p => p && p.id && p.name).map(p => ({
         id: String(p.id).slice(0, 32), name: String(p.name).trim().slice(0, 30),

@@ -122,5 +122,5 @@ export function makeFamily(x) {
     if (s.personToggle) { const p = P(s.personToggle), l = bulk(p); if (p?.time?.out && l.length && !l.some(isOn)) { howLong(p); return true; } }
     return false;
   }
-  return { paint, alerts, click, person, closed: () => { open = null; }, get open() { return open; } };
+  return { paint, alerts, click, person, give, closed: () => { open = null; }, get open() { return open; } };
 }

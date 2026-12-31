@@ -1,9 +1,13 @@
 // Διακόπτης: the whole house on one screen.
-import { art, ROOM_ORDER } from './draw.js';
+import { art } from './draw.js';
 import { House } from './house.js';
 import { Link } from './link.js';
 import { makeFamily, COLORS } from './family.js';
 import { makeGuide } from './guide.js';
+import { makeOrder } from './order.js';
+import { makeSettings } from './settings.js';
+import { LOOKS } from './rooms.js';
+import { makeOf, nearly, SUPPORTED, REPO } from './makes.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -15,7 +19,7 @@ const q = new URLSearchParams(location.search), DEMO = q.has('demo') || document
 
 let L = store.get('lang') === 'en' || (!store.get('lang') && !/^el/i.test(navigator.language || 'el') && DEMO) ? 1 : 0;
 let themeMode = store.get('theme') || 'auto'; // 'auto' | 'day' | 'night'
-let activeTab = store.get('tab') || 'devices'; // 'devices' | 'schedules' | 'router'
+let activeTab = 'home'; // 'home' | 'devices' | 'schedules' | 'router' (the settings)
 let by = store.get('by') || 'room'; // 'room' | 'people' | 'use'
 let filterStatus = 'all'; // 'all' | 'on' | 'cut'
 let searchTerm = '';
@@ -27,6 +31,11 @@ const n1 = (x, d = 1) => x.toLocaleString(L ? 'en-GB' : 'el-GR', { maximumFracti
 
 /* ---- crisp inline SVG icons ---- */
 const I = {
+  spark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.6L19.5 10.500l-5.6 1.900L12 18l-1.900-5.600L4.500 10.500l5.600-1.900z"/><path d="M19 16v4M17 18h4"/></svg>',
+  home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.500 11 12 4l8.500 7"/><path d="M6 9.500V20h12V9.500M10 20v-5.500h4V20"/></svg>',
+  gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.200"/><circle cx="9" cy="17" r="2.200"/></svg>',
+  next: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg>',
+  up: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 15 7-7 7 7"/></svg>',
   sun: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="4.5"/><path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"/></svg>',
   moon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.2 14.5A8.2 8.2 0 0 1 9.5 3.8a8.5 8.5 0 1 0 10.7 10.7z"/></svg>',
   auto: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M12 4v16" opacity=".4"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none"/></svg>',
@@ -84,17 +93,14 @@ const T = {
   boxPower: ['Η ίδια η συσκευή', 'The device itself'],
   tabDevices: ['Συσκευές', 'Devices'],
   tabSchedules: ['Πρόγραμμα', 'Schedules'],
-  tabRouter: ['Router', 'Router'],
+  tabRouter: ['Ρυθμίσεις', 'Settings'],
+  tabHome: ['Σπίτι', 'Home'],
 };
 
-const ROOM = {
-  bedroom: ['Υπνοδωμάτιο', 'Bedroom'],
-  kids: ['Παιδικό', 'Kids’ room'],
-  office: ['Γραφείο', 'Office'],
-  kitchen: ['Κουζίνα', 'Kitchen'],
-  living: ['Σαλόνι', 'Living room'],
-  hall: ['Είσοδος', 'Hallway'],
-};
+// The rooms of this home, in the order the owner gave them. Filled from what the program says.
+const ROOM = { ...LOOKS };
+const roomIds = () => Object.keys(ROOM);
+const takeRooms = l => { if (!l?.length) return; for (const k of Object.keys(ROOM)) delete ROOM[k]; for (const r of l) ROOM[r.id] = r.name; };
 const KIND = {
   tv: ['Τηλεόραση', 'TV'], box: ['TV Box', 'TV box'], console: ['Παιχνιδομηχανή', 'Game console'],
   phone: ['Κινητό', 'Phone'], tablet: ['Τάμπλετ', 'Tablet'], computer: ['Υπολογιστής', 'Computer'],
@@ -132,6 +138,13 @@ const WRONG = {
   invalid: ['Συμπλήρωσε σωστά τα πεδία.', 'Please check the fields.'],
   asked: ['Υπάρχει ήδη ένα αίτημα που περιμένει.', 'A request is already waiting.'],
   push: ['Το μήνυμα δεν έφυγε. Έλεγξε το ίντερνετ και δοκίμασε ξανά.', 'The message did not go out. Check the internet and try again.'],
+  rights: ['Αυτός ο χρήστης του router δεν έχει δικαίωμα για αλλαγές. Χρειάζεται διαχειριστής.', 'This user of the router is not allowed to change things. It needs an administrator.'],
+  mfa: ['Αυτός ο λογαριασμός ζητάει και κωδικό μιας χρήσης. Φτιάξε στο router έναν τοπικό διαχειριστή και γράψε εκείνον.', 'This account also asks for a one-time code. Make a local admin on the router and use that one.'],
+  full: ['Η λίστα του router για κλειστές συσκευές είναι γεμάτη. Άνοιξε κάποια και δοκίμασε ξανά.', 'The router’s list of closed devices is full. Open one and try again.'],
+  offline: ['Δεν μπόρεσα να μπω στη σελίδα του προγράμματος. Έλεγξε το ίντερνετ.', 'I could not reach the program’s page. Check the internet.'],
+  update: ['Η νέα έκδοση δεν κατέβηκε σωστά, οπότε δεν άλλαξα τίποτα. Δοκίμασε ξανά αργότερα.', 'The new version did not arrive properly, so I changed nothing. Try again later.'],
+  newest: ['Έχεις ήδη την πιο καινούρια.', 'You already have the newest.'],
+  busy2: ['Μπαίνει ήδη.', 'Already installing.'],
   failed: ['Κάτι πήγε στραβά. Δοκίμασε ξανά.', 'Something went wrong. Try again.'],
 };
 const wrong = e => t(WRONG[e?.error] || WRONG.failed);
@@ -234,17 +247,18 @@ function openDevicePop(id, anchorEl) {
 
 function openRoomPop(roomId, anchorEl) {
   if (!view) return;
-  if (window.innerWidth < 640 || !anchorEl) { activeTab = 'devices'; by = 'room'; filterStatus = 'all'; searchTerm = ''; paint(); return; }
+  if (window.innerWidth < 640 || !anchorEl) return toRoom(roomId);
   popTarget = { type: 'room', id: roomId, anchor: anchorEl };
   tip.hidden = true;
   renderPop();
 }
 
 function roomState(r) {
-  const all = view.devices.filter(d => d.kind !== 'router' && !d.twin && (ROOM[d.room] ? d.room : 'hall') === r && lives(d));
+  const all = view.devices.filter(d => d.kind !== 'router' && !d.twin && d.room === r && lives(d));
   const can = all.filter(d => usable(d) && !d.protected), cut = can.filter(d => !isOn(d));
   return { r, all, can, cut, open: can.some(isOn), here: all.filter(d => d.online && isOn(d)).length, locked: all.filter(d => d.behind).length, busy: can.some(d => busy.has(d.id)), until: cut.length && cut.every(d => d.until) ? Math.min(...cut.map(d => d.until)) : 0 };
 }
+const toRoom = r => { closePop(); by = 'room'; filterStatus = 'all'; searchTerm = ''; tabTo('devices'); document.querySelector(`[data-h="${r}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
 const roomText = R => R.can.length && !R.open ? (R.until ? [`Κλειστό ως ${clock(R.until)}`, `Closed until ${clock(R.until)}`] : ['Κλειστό μέχρι να το ανοίξεις', 'Closed until you open it'])
   : [R.here ? (R.here === 1 ? '1 συσκευή ανοιχτή' : `${R.here} συσκευές ανοιχτές`) + (R.cut.length ? `, ${R.cut.length} κλειστές` : '') : R.cut.length ? `${R.cut.length} κλειστές` : 'Κανείς συνδεδεμένος τώρα', R.here ? (R.here === 1 ? '1 device on' : `${R.here} devices on`) + (R.cut.length ? `, ${R.cut.length} closed` : '') : R.cut.length ? `${R.cut.length} closed` : 'Nobody connected now'];
 
@@ -505,7 +519,7 @@ function paintNow() {
   paintNet(v, near.filter(d => d.online).length);
 
   // Update living house SVG + canvas
-  house.set(all.map(d => ({ ...d, blocked: !isOn(d) && usable(d), online: d.online || (busy.get(d.id) === true), busy: busy.has(d.id) || powering.has(d.id) })).filter(d => d.online || d.blocked));
+  house.set(all.map(d => ({ ...d, blocked: !isOn(d) && usable(d), online: d.online || (busy.get(d.id) === true), busy: busy.has(d.id) || powering.has(d.id) })).filter(d => d.online || d.blocked), v.rooms);
 
   // Bottom Stage Telemetry HUD
   const hud = $('#hud');
@@ -532,36 +546,33 @@ function paintNow() {
     : v.router.error === 'nonet' ? 'nonet'
     : v.router.ready && v.router.behind && !v.mesh?.found ? 'behind'
     : v.router.ready && v.router.canBlock === false ? 'noblock' : '';
-  const nTag = kind + v.router.kind + v.router.name + v.router.between + v.router.detected + (v.mesh?.host || '') + (v.mesh?.name || '') + L, sp = v.router.kind === 'speedport';
+  const nTag = kind + v.router.kind + v.router.name + v.router.between + v.router.detected + (v.mesh?.host || '') + (v.mesh?.name || '') + L, make = makeOf(v.router.kind);
   if (no.__t !== nTag) {
     no.__t = nTag;
     const box = (h, p, more = '') => `<div class="note"><h2>${esc(t(h))}</h2><p>${esc(t(p))}</p>${more}</div>`;
-    const loginForm = (target, heading, body, needUser) => `<form class="note" id="login" data-target="${target}"><h2>${esc(t(heading))}</h2><p>${esc(t(body))}</p>${needUser ? `<div class="field"><label for="user">${esc(t(['Όνομα χρήστη', 'User name']))}</label><input id="user" value="admin" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>` : ''}<div class="field"><label for="pw">${esc(t(['Κωδικός', 'Password']))}</label><div class="pass"><input id="pw" type="password" autocomplete="current-password" required><button type="button" id="eye">${esc(t(['Δείξε', 'Show']))}</button></div></div><label class="check"><input type="checkbox" id="keep" checked>${esc(t(['Να τον θυμάται, κλειδωμένο από τα Windows', 'Remember it, locked by Windows']))}</label><p class="err" id="loginErr" role="alert"></p><div id="loginHelp" hidden></div><button class="btn">${esc(t(['Σύνδεση', 'Connect']))}</button></form>`;
+    const nameField = m => { const f = `<div class="field"><label for="user">${esc(t(['Όνομα χρήστη', 'User name']))}</label><input id="user" value="${esc(m.blank ? '' : v.router.user || '')}" autocomplete="username" autocapitalize="none" spellcheck="false" ${m.name === 'ask' ? 'required' : ''}>${m.user ? `<small>${esc(t(m.user))}</small>` : ''}</div>`; return m.name === 'none' ? '' : m.name === 'ask' ? f : `<details class="away"><summary>${esc(t(['Έχω άλλο όνομα χρήστη', 'I use another user name']))}</summary>${f}</details>`; };
+    const loginForm = (target, heading, body, m) => `<form class="note" id="login" data-target="${target}"><h2>${esc(t(heading))}</h2><p>${esc(t(body))}</p>${m.first ? `<p class="first"><b>${esc(t(['Πριν από αυτό:', 'Before that:']))}</b> ${esc(t(m.first))}</p>` : ''}${m.name === 'ask' ? nameField(m) : ''}<div class="field"><label for="pw">${esc(t(['Κωδικός', 'Password']))}</label><div class="pass"><input id="pw" type="password" autocomplete="current-password" required><button type="button" id="eye">${esc(t(['Δείξε', 'Show']))}</button></div></div>${m.name === 'ask' ? '' : nameField(m)}<label class="check"><input type="checkbox" id="keep" checked>${esc(t(['Να τον θυμάται, κλειδωμένο σε αυτόν τον υπολογιστή', 'Remember it, locked on this computer']))}</label><p class="err" id="loginErr" role="alert"></p><div id="loginHelp" hidden></div><button class="btn">${esc(t(['Σύνδεση', 'Connect']))}</button>${m.tried ? '' : `<p class="small">${esc(t(['Αυτή η μάρκα είναι καινούρια εδώ και δεν έχει δοκιμαστεί ακόμα σε αληθινό router.', 'This make is new here and has not been tried on a real router yet.']))} <a href="${REPO}/issues" target="_blank" rel="noreferrer">${esc(t(['Πες μας πώς πήγε', 'Tell us how it went']))}</a></p>`}</form>`;
     const DECO_ASK = [`Οι περισσότερες συσκευές του σπιτιού είναι στο Wi-Fi του ${v.mesh?.name || 'Deco'}. Γράψε μία φορά τον κωδικό με τον οποίο μπαίνεις στην εφαρμογή Deco στο κινητό. Δεν είναι ο κωδικός του Wi-Fi.`, `Most devices at home are on the Wi-Fi of ${v.mesh?.name || 'the Deco'}. Type once the password you use in the Deco app on your phone. It is not the Wi-Fi password.`];
     no.innerHTML = {
-      password: loginForm('primary',
-        sp ? ['Σύνδεση στο κεντρικό router', 'Connect to the main router'] : ['Γράψε τον κωδικό του Deco', 'Type your Deco password'],
-        sp ? [`Βρήκα το ${v.router.name}. Τον κωδικό τον γράφει το αυτοκόλλητο πάνω στο router (όχι του Wi-Fi). Μένει κλειδωμένος μόνο σε αυτόν τον υπολογιστή.`, `Found ${v.router.name}. The password is on the router sticker (not the Wi-Fi password). Stored locked on this computer only.`] : ['Είναι ο κωδικός TP-Link που έστησε το Deco (όχι του Wi-Fi). Μένει μόνο σε αυτόν τον υπολογιστή.', 'Your TP-Link Deco account password (not Wi-Fi). Stays on this computer only.'],
-        sp),
+      password: loginForm('primary', [`Βρήκα το ${v.router.name}`, `Found ${v.router.name}`], [`Γράψε τον κωδικό του μία φορά. ${make.where[0]}`, `Type its password once. ${make.where[1]}`], make),
       'login-mesh-first': loginForm('mesh',
         ['Ξεκλείδωσε το Deco', 'Unlock the Deco'],
-        DECO_ASK, false),
+        DECO_ASK, makeOf('deco')),
       'login-mesh-extra': loginForm('mesh',
         ['Ένα βήμα ακόμα: ξεκλείδωσε το Deco', 'One more step: unlock the Deco'],
-        DECO_ASK, false),
+        DECO_ASK, makeOf('deco')),
       'login-primary-extra': loginForm('primary',
         [`Σύνδεσε και το ${v.router.name || 'κεντρικό router'}`, `Also connect ${v.router.name || 'main router'}`],
-        ['Το Deco δουλεύει ήδη. Με το κεντρικό router ελέγχεις και όσες συσκευές συνδέονται κατευθείαν πάνω του. Ο κωδικός είναι στο αυτοκόλλητο του router (όχι του Wi-Fi).', 'The Deco already works. With the main router you also control devices connected straight to it. The password is on the router sticker (not the Wi-Fi one).'],
-        sp),
+        [`Το Deco δουλεύει ήδη. Με το κεντρικό router ελέγχεις και όσες συσκευές συνδέονται κατευθείαν πάνω του. ${make.where[0]}`, `The Deco already works. With the main router you also control the devices connected straight to it. ${make.where[1]}`], make),
       'ask-computer': box(['Λείπει ο κωδικός του router', 'The router password is missing'], ['Γράψ’ τον μία φορά στον υπολογιστή που τρέχει το πρόγραμμα.', 'Type it once on the computer that runs the program.']),
       'other-router': box(
-        [v.router.detected ? `Βρήκα το ${v.router.detected}` : 'Το router σου δεν υποστηρίζεται ακόμα', v.router.detected ? `Found ${v.router.detected}` : 'Your router is not supported yet'],
-        ['Βλέπω όλες τις συσκευές, ελέγχω το δίκτυο και κλείνω τηλεοράσεις. Για να κλείνω και συσκευές υποστηρίζω Cosmote Speedport Plus 2 και TP-Link Deco. Αν το router ή το Deco είναι σε άλλη IP, όρισέ την στην καρτέλα Router.', 'I can monitor devices, run diagnostics, and switch TVs off. Direct blocking supports Cosmote Speedport Plus 2 & TP-Link Deco. Set a custom Router or Deco IP in the Router tab.'],
-        v.router.page ? `<a class="btn quiet" href="${esc(v.router.page)}" target="_blank" rel="noreferrer">${esc(t(['Άνοιξε τη σελίδα του router', 'Open router page']))}</a>` : ''
+        [v.router.detected ? `Βρήκα το ${v.router.detected}` : 'Αυτό το router δεν το ξέρω ακόμα', v.router.detected ? `Found ${v.router.detected}` : 'I do not know this router yet'],
+        nearly(v.router.detected) || ['Βλέπω ποιος είναι στο Wi-Fi και κλείνω τηλεοράσεις. Για να κλείνω και το ίντερνετ των συσκευών, χρειάζεται ένα από τα router που ξέρω.', 'I can see who is on the Wi-Fi and switch TVs off. To close the internet of devices I need one of the routers I know.'],
+        `<div class="makes">${SUPPORTED.map(n => `<span>${esc(n)}</span>`).join('')}</div><details class="away"><summary>${esc(t(['Τι μπορώ να κάνω;', 'What can I do?']))}</summary><ol class="why"><li>${esc(t(['Έχεις και δεύτερο router από τη λίστα; Γράψε τη διεύθυνσή του.', 'Do you have a second router from the list? Type its address.']))}</li><li>${esc(t(['Ένα router της λίστας πίσω από αυτό του παρόχου αρκεί, αν όλοι μπαίνουν στο δικό του Wi-Fi.', 'A router from the list behind the provider’s box is enough, if everyone joins its Wi-Fi.']))}</li><li>${esc(t(['Ζήτησε να μπει το δικό σου. Στέλνεις μόνο το μοντέλο.', 'Ask for yours to be added. You send only the model.']))}</li></ol></details><div class="hub-acts">${v.local && !v.demo ? `<button class="mini-btn" type="button" data-do="router-ip">${I.edit} ${esc(t(['Γράψε διεύθυνση', 'Type an address']))}</button>` : ''}${v.router.page ? `<a class="mini-btn" href="${esc(v.router.page)}" target="_blank" rel="noreferrer">${I.router} ${esc(t(['Σελίδα router', 'Router page']))}</a>` : ''}<a class="mini-btn" href="${REPO}/issues/new?title=${encodeURIComponent('Router: ' + (v.router.detected || '?'))}" target="_blank" rel="noreferrer">${I.plus} ${esc(t(['Ζήτησέ το', 'Ask for it']))}</a></div>`
       ),
       nonet: box(['Ο υπολογιστής δεν είναι στο Wi-Fi', 'This computer is not on the Wi-Fi'], ['Σύνδεσέ τον στο δίκτυο του σπιτιού και άνοιξε ξανά τον Διακόπτη.', 'Connect it to the home network and open Homeswitch again.']),
       noblock: box(['Το router δεν δέχεται να κλείσει συσκευές', 'The router does not cut devices'], ['Βλέπω ποιος είναι στο σπίτι, αλλά δεν βρήκα λίστα αποκλεισμού σε αυτό το router.', 'I can see who is home, but found no block list on this router.']),
-      behind: box([`Το ${v.router.between || 'δεύτερο router'} κρύβει τις συσκευές`, `The ${v.router.between || 'second router'} hides the devices`], ['Συνδέθηκα στο κεντρικό router. Για να κλείνει κάθε συσκευή, βάλε το Deco σε λειτουργία Access Point:', 'Connected to the main router. Switch your Deco to Access Point mode so every device is visible:'], `<ol class="why"><li>${esc(t(['Άνοιξε την εφαρμογή Deco στο κινητό.', 'Open the Deco app on your phone.']))}</li><li>${esc(t(['Πάτα', 'Tap']))} <b>More</b> → <b>Advanced</b> → <b>Operation Mode</b>.</li><li>${esc(t(['Διάλεξε', 'Choose']))} <b>Access Point</b> ${esc(t(['και πάτα', 'and tap']))} <b>Save</b>.</li></ol>`),
+      behind: !/deco/i.test(v.router.between || 'deco') ? box([`Το ${v.router.between} κρύβει τις συσκευές`, `${v.router.between} hides the devices`], ['Συνδέθηκα στο κεντρικό router, αλλά ανάμεσα υπάρχει δεύτερο. Στη σελίδα του βάλε το σε λειτουργία Access Point (ή Bridge), και θα φανούν όλες.', 'I am connected to the main router, but there is a second one in between. On its page switch it to Access Point (or Bridge) mode and every device will show up.']) : box([`Το ${v.router.between || 'δεύτερο router'} κρύβει τις συσκευές`, `The ${v.router.between || 'second router'} hides the devices`], ['Συνδέθηκα στο κεντρικό router. Για να κλείνει κάθε συσκευή, βάλε το Deco σε λειτουργία Access Point:', 'Connected to the main router. Switch your Deco to Access Point mode so every device is visible:'], `<ol class="why"><li>${esc(t(['Άνοιξε την εφαρμογή Deco στο κινητό.', 'Open the Deco app on your phone.']))}</li><li>${esc(t(['Πάτα', 'Tap']))} <b>More</b> → <b>Advanced</b> → <b>Operation Mode</b>.</li><li>${esc(t(['Διάλεξε', 'Choose']))} <b>Access Point</b> ${esc(t(['και πάτα', 'and tap']))} <b>Save</b>.</li></ol>`),
       'down-away': box(['Χάθηκε η σύνδεση με το σπίτι', 'Lost connection to the house'], ['Ξαναδοκιμάζω αυτόματα. Ο υπολογιστής πρέπει να είναι ανοιχτός και το κινητό στο Wi-Fi.', 'Reconnecting automatically. Keep the computer on and your phone on home Wi-Fi.']),
       'down-key': box(['Αυτό το κινητό δεν έχει άδεια', 'This phone has no permission'], ['Σκάναρε ξανά τον κωδικό QR από τον υπολογιστή, στο κουμπί «Στο κινητό».', 'Scan the QR code on the computer again under “On phone”.']),
     }[kind] || '';
@@ -580,7 +591,8 @@ function paintNow() {
         b.disabled = true; b.textContent = t(['Συνδέομαι…', 'Connecting…']); $('#loginErr').textContent = '';
         try {
           await wire.act('login', { target, password: word, user: $('#user')?.value.trim(), remember: $('#keep').checked });
-          say(t(target === 'mesh' ? ['Έτοιμο! Ελέγχεις και όλες τις συσκευές του Deco.', 'Done! You now control every device on the Deco too.'] : ['Έτοιμο! Το σπίτι είναι στα χέρια σου.', 'Connected! The house is in your hands.']));
+          for (let i = 0; i < 20 && target === 'primary' && !view.router.primaryReady; i++) await new Promise(r => setTimeout(r, 60));
+          say(t(target === 'primary' && (view.router.behind || (view.mesh?.found && !view.mesh.ready)) ? ['Συνδέθηκα. Μένει ένα βήμα ακόμα.', 'Connected. One more step to go.'] : target === 'mesh' ? ['Έτοιμο! Ελέγχεις και όλες τις συσκευές του Deco.', 'Done! You now control every device on the Deco too.'] : ['Έτοιμο! Το σπίτι είναι στα χέρια σου.', 'Connected! The house is in your hands.']));
         } catch (x) {
           const f = $('#loginErr');
           if (f) f.textContent = wrong(x.error === 'away' ? { error: 'norouter' } : x) + (x.why ? ` (${x.why})` : '') + (x.left > 0 ? ' ' + t([x.left === 1 ? 'Μένει 1 προσπάθεια.' : `Μένουν ${x.left} προσπάθειες.`, x.left === 1 ? '1 try left.' : `${x.left} tries left.`]) : '');
@@ -608,7 +620,7 @@ function paintNow() {
   // Hero Master Control Card
   const k = on.length, c = cut.length, quiet = can.length && !k && c;
   const headline = v.starting && !ready() ? t(['Συνδέομαι με το router…', 'Connecting to the router…']) : !dev.length || (v.scanning && near.length < 2) ? t(T.look)
-    : !whole ? t([`Βρήκα ${near.length} συσκευές στο σπίτι`, `Found ${near.length} devices at home`])
+    : !whole ? t(near.length === 1 ? ['Βρήκα 1 συσκευή στο σπίτι', 'Found 1 device at home'] : [`Βρήκα ${near.length} συσκευές στο σπίτι`, `Found ${near.length} devices at home`])
     : quiet ? t(['Το σπίτι ησύχασε', 'The house is quiet'])
     : t(lit === 1 ? ['1 συσκευή έχει ίντερνετ', '1 device is online'] : [`${lit} συσκευές έχουν ίντερνετ`, `${lit} devices are online`]);
   const subParts = whole
@@ -624,8 +636,8 @@ function paintNow() {
   fam.paint(whole);
 
   // Rooms: the switch of a room closes everyone in it, also those who are out right now, until it is opened again.
-  const RS = ['living', 'bedroom', 'kids', 'office', 'kitchen', 'hall'].map(roomState).filter(R => R.can.length || R.locked);
-  put1($('#rooms'), ready() && RS.length ? `<div class="sec-head"><h2>${esc(t(['Δωμάτια', 'Rooms']))}</h2></div><div class="rooms-grid">${RS.map(R => {
+  const RS = roomIds().map(roomState).filter(R => R.can.length || R.locked);
+  put1($('#rooms'), ready() && RS.length ? `<div class="sec-head"><h2>${esc(t(['Δωμάτια', 'Rooms']))}</h2><button class="sec-add" type="button" data-set="rooms">${I.edit} ${esc(t(['Αλλαγή', 'Edit']))}</button></div><div class="rooms-grid">${RS.map(R => {
     const n = t(ROOM[R.r]), shut = R.can.length && !R.open;
     return `<div class="rm-card ${shut ? 'is-cut' : ''} ${R.here ? 'is-on' : ''}"><button class="rm-open" type="button" data-room-focus="${R.r}"><b>${esc(n)}</b><span>${esc(R.can.length ? t(roomText(R)) : t(R.locked === 1 ? ['1 συσκευή στο Deco', '1 device on the Deco'] : [`${R.locked} συσκευές στο Deco`, `${R.locked} devices on the Deco`]))}</span></button>${R.can.length && whole ? `<button class="sw big ${R.busy ? 'busy' : ''}" type="button" role="switch" aria-checked="${!!R.open}" data-roomcut="${R.r}" aria-label="${esc(t(['Ίντερνετ στο δωμάτιο: ', 'Internet in the room: ']) + n)}"></button>` : lockBtn(n)}</div>`;
   }).join('')}</div>` : '');
@@ -633,7 +645,7 @@ function paintNow() {
   // One-tap scenes
   const scenes = v.scenes || [];
   const guardOn = !!v.prefs?.guardNewDevices;
-  put1($('#scenes'), whole && scenes.length ? `<div class="sec-head"><h2>${esc(t(['Με ένα πάτημα', 'One-tap scenes']))}</h2><button class="sec-add" type="button" data-scene-new>${I.plus} ${esc(t(['Νέο κουμπί', 'New button']))}</button></div><div class="scenes-grid">${scenes.map(sc => `<div class="scene-btn sc-${esc(sc.color || 'brick')} ${v.activeScene === sc.id ? 'is-active' : ''}" role="button" tabindex="0" data-scene="${esc(sc.id)}"><span class="sc-ico">${ico(sc.icon)}</span><span><b>${esc(t(sc.name))}</b><small>${esc(sc.desc ? t(sc.desc) : (sc.mode === 'open' ? t(['Ανοίγει συσκευές', 'Opens devices']) : sc.untilHour != null ? t([`Ως τις 0${sc.untilHour}:00`, `Until 0${sc.untilHour}:00`]) : sc.minutes ? `${sc.minutes}${L ? 'm' : 'λ'}` : t(['Χειροκίνητο', 'Manual'])))}</small></span><button class="sc-edit" type="button" data-scene-edit="${esc(sc.id)}" aria-label="${esc(t(['Επεξεργασία', 'Edit']))}">${I.edit}</button></div>`).join('')}</div>` : '');
+  put1($('#scenes'), whole && scenes.length ? `<div class="sec-head"><h2>${esc(t(['Με ένα πάτημα', 'One-tap scenes']))}</h2><button class="sec-add" type="button" data-scene-new>${I.plus} ${esc(t(['Νέο κουμπί', 'New button']))}</button></div><div class="scenes-grid">${scenes.map(sc => `<div class="scene-btn sc-${esc(sc.color || 'brick')} ${v.activeScene === sc.id ? 'is-active' : ''}" role="button" tabindex="0" title="${esc(sc.desc ? t(sc.desc) : t(sc.name))}" data-scene="${esc(sc.id)}"><span class="sc-ico">${ico(sc.icon)}</span><span><b>${esc(t(sc.name))}</b><small>${esc(sceneTime(sc))}</small></span><button class="sc-edit" type="button" data-scene-edit="${esc(sc.id)}" aria-label="${esc(t(['Επεξεργασία', 'Edit']))}">${I.edit}</button></div>`).join('')}</div>` : '');
   paint.guard = `<div class="guard-bar ${guardOn ? 'is-on' : ''}"><span class="guard-ico">${I.shield}</span><div><b>${esc(t(['Κλείδωσε έξω άγνωστες συσκευές', 'Lock unknown devices out']))}</b><small>${esc(t(guardOn ? ['Όποια καινούρια συσκευή μπει στο Wi-Fi μένει χωρίς ίντερνετ μέχρι να την εγκρίνεις.', 'Any new device on the Wi-Fi stays without internet until you approve it.'] : ['Μια κλειστή συσκευή μπορεί να ξαναμπεί σαν «καινούρια». Με αυτό δεν περνάει.', 'A closed device can come back pretending to be new. This stops it.']))}</small></div><button class="sw" type="button" role="switch" aria-checked="${guardOn}" data-guard aria-label="${esc(t(['Κλείδωσε έξω άγνωστες συσκευές', 'Lock unknown devices out']))}"></button></div>`;
 
   // Quick Category Switches
@@ -645,18 +657,10 @@ function paintNow() {
     ['smart', d => d.kind === 'speaker' || d.kind === 'thing' || d.kind === 'camera', 'speaker'],
   ].map(([id, f, a]) => ({ id, a, l: can.filter(d => !d.protected && f(d) && lives(d)) })).filter(g => g.l.length);
   paint.groups = G;
-  put1($('#groups'), whole && G.length ? G.map(g => {
+  put1($('#groups'), whole && G.length ? `<div class="sec-head"><h2>${esc(t(['Κατά είδος', 'By kind']))}</h2></div><div class="groups">` + G.map(g => {
     const o = g.l.filter(isOn).length, w = g.l.some(d => busy.has(d.id));
     return `<button class="group ${o ? 'is-on' : ''}" type="button" aria-pressed="${!!o}" data-group="${g.id}"><span class="${o ? 'on' : 'cut'} k-${g.a}">${art(g.l[0]?.art || g.a)}</span><b>${esc(t(T[g.id]))}</b><span>${esc(w ? '…' : t(o ? (o === g.l.length ? ['Ανοιχτά', 'Open'] : [`${o} από ${g.l.length} ανοιχτά`, `${o} of ${g.l.length} open`]) : ['Κλειστά', 'Closed']))}</span></button>`;
-  }).join('') : '');
-
-  // Mobile Bottom Thumb Dock
-  const dock = $('#dock');
-  dock.hidden = !(whole && can.length);
-  put1(dock, dock.hidden ? '' : `<button type="button" data-all role="switch" aria-checked="${!!k}"><span class="mini"></span><b>${esc(t(['Όλα', 'All']))}</b></button>` + G.slice(0, 3).map(g => {
-    const o = g.l.some(isOn);
-    return `<button type="button" data-group="${g.id}" aria-pressed="${o}"><span class="${o ? 'on' : 'cut'} k-${g.a}">${art(g.l[0]?.art || g.a)}</span><b>${esc(t(T[g.id]))}</b></button>`;
-  }).join(''));
+  }).join('') + '</div>' : '');
 
   // Device identification prompt (when unnamed phones exist)
   const dumb = near.filter(d => d.guess && usable(d)), mine = !v.local && dumb.find(d => d.id === v.mine);
@@ -666,23 +670,27 @@ function paintNow() {
       ? `<div class="ask"><div><h2>${esc(t(dumb.length === 1 ? ['1 άγνωστη συσκευή στο Wi-Fi', '1 unnamed device on Wi-Fi'] : [`${dumb.length} άγνωστες συσκευές στο Wi-Fi`, `${dumb.length} unnamed devices on Wi-Fi`]))}</h2><p>${esc(t(['Τα κινητά κρύβουν το όνομά τους. Τα βρίσκουμε μαζί σε 1 λεπτό.', 'Phones hide their name. Identify them one by one in a minute.']))}</p></div><button class="btn quiet" type="button" data-do="find">${esc(t(['Βρες ποιο είναι ποιο', 'Find which is which']))}</button></div>`
       : '');
 
-  // 3-Tab Navigation
-  const activeSchedCount = (v.schedules || []).filter(s => s.enabled).length;
+  // The four places. On the phone they sit at the bottom, under the thumb.
   put1($('#nav'), [
-    ['devices', I.devices, T.tabDevices, near.length],
-    ['schedules', I.cal, T.tabSchedules, activeSchedCount],
-    ['router', I.router, T.tabRouter, 0],
+    ['home', I.home, T.tabHome, (v.asks?.length || 0) + newDevs.length],
+    ['devices', I.devices, T.tabDevices, 0],
+    ['schedules', I.cal, T.tabSchedules, 0],
+    ['router', I.gear, T.tabRouter, v.update?.found ? 1 : 0],
   ].map(([id, ic, lbl, cnt]) => `<button type="button" data-tab="${id}" ${activeTab === id ? 'aria-current="page"' : ''}>${ic}<span>${esc(t(lbl))}</span>${cnt ? `<span class="nav-badge">${cnt}</span>` : ''}</button>`).join(''));
 
   // Active Tab Workspace
+  document.body.dataset.at = activeTab;
+  order.paint(whole && can.length > 0);
   paintWorkspace(v, dev, can, near, far, whole);
 
   // Footer
-  put1($('#foot'), `<p>${esc(v.demo ? t(['Δοκιμαστικό σπίτι με φανταστικές συσκευές — όλα τα κουμπιά, σενάρια και προγράμματα δουλεύουν κανονικά.', 'Sample house with invented devices — every switch, scene, and schedule works live.']) : t([`${v.router.name || 'Διακόπτης'} · ${v.push?.on ? 'Κωδικοί και ονόματα μένουν στο σπίτι σου. Έξω βγαίνουν μόνο τα μηνύματα για το κινητό, χωρίς ονόματα.' : 'Όλα μένουν στο σπίτι σου, τίποτα δεν φεύγει στο ίντερνετ.'}`, `${v.router.name || 'Homeswitch'} · ${v.push?.on ? 'Passwords and names stay at home. Only the phone messages go out, without names.' : 'Everything stays at home, nothing goes to the internet.'}`]))}</p><p>${esc(t(['Τα κινητά χάνουν το Wi-Fi του σπιτιού (τα δεδομένα κινητής μένουν).', 'Phones lose home Wi-Fi (cellular mobile data stays).']))}</p>`);
+  put1($('#foot'), `<p>${esc(v.demo ? t(['Δοκιμαστικό σπίτι με φανταστικές συσκευές — όλα τα κουμπιά, σενάρια και προγράμματα δουλεύουν κανονικά.', 'Sample house with invented devices — every switch, scene, and schedule works live.']) : t([`${v.router.name || 'Διακόπτης'} · ${v.push?.on ? 'Κωδικοί και ονόματα μένουν στο σπίτι σου. Έξω βγαίνουν μόνο τα μηνύματα για το κινητό, χωρίς ονόματα.' : v.update?.auto ? 'Όλα μένουν στο σπίτι σου. Μία φορά τη μέρα ρωτάει μόνο αν βγήκε νέα έκδοση.' : 'Όλα μένουν στο σπίτι σου, τίποτα δεν φεύγει στο ίντερνετ.'}`, `${v.router.name || 'Homeswitch'} · ${v.push?.on ? 'Passwords and names stay at home. Only the phone messages go out, without names.' : v.update?.auto ? 'Everything stays at home. Once a day it only asks whether a new version is out.' : 'Everything stays at home, nothing goes to the internet.'}`]))}</p><p>${esc(t(['Τα κινητά χάνουν το Wi-Fi του σπιτιού (τα δεδομένα κινητής μένουν).', 'Phones lose home Wi-Fi (cellular mobile data stays).']))}</p>`);
 
   if (openId) cardLive();
   if (!pop.hidden) renderPop();
 }
+
+const sceneTime = sc => sc.mode === 'open' ? t(['Ανοίγει', 'Opens']) : sc.untilHour != null ? t([`Ως ${String(sc.untilHour).padStart(2, '0')}:00`, `Until ${String(sc.untilHour).padStart(2, '0')}:00`]) : sc.minutes ? (sc.minutes % 60 ? t([`${sc.minutes} λεπτά`, `${sc.minutes} min`]) : t([sc.minutes === 60 ? '1 ώρα' : `${sc.minutes / 60} ώρες`, sc.minutes === 60 ? '1 hour' : `${sc.minutes / 60} hours`])) : t(['Ώσπου να ανοίξει', 'Until opened']);
 
 // Where the internet comes from and how it reaches the devices, in one look.
 function paintNet(v, count) {
@@ -715,7 +723,7 @@ function paintWorkspace(v, dev, can, near, far, whole) {
     }
     const sin = $('#searchIn');
     if (sin) {
-      sin.placeholder = t(['Αναζήτηση συσκευής, δωματίου, IP… (πάτα /)', 'Search device, room, IP… (press /)']);
+      sin.placeholder = t(matchMedia('(pointer:fine)').matches ? ['Αναζήτηση συσκευής, δωματίου, IP… (πάτα /)', 'Search device, room, IP… (press /)'] : ['Αναζήτηση', 'Search']);
       $('#searchClr').hidden = !searchTerm;
     }
 
@@ -758,8 +766,8 @@ function paintWorkspace(v, dev, can, near, far, whole) {
       const rest = visNear.filter(d => !d.owner || !people.some(p => p.id === d.owner));
       if (rest.length) g.push({ key: 'per-other', list: rest, head: `<span>${esc(t(['Κοινές συσκευές', 'Shared devices']))}</span><span class="rm-cnt">${rest.length}</span><span class="sp"></span>` });
     } else {
-      for (const r of ['living', 'bedroom', 'kids', 'office', 'kitchen', 'hall']) {
-        const l = visNear.filter(d => (ROOM_ORDER.includes(d.room) ? d.room : 'hall') === r);
+      for (const r of roomIds()) {
+        const l = visNear.filter(d => d.room === r);
         if (!l.length) continue;
         const u = l.filter(d => usable(d) && !d.protected), o = u.some(isOn);
         g.push({ key: r, list: l, head: `<span>${esc(t(ROOM[r]))}</span><span class="rm-cnt">${l.filter(isOn).length}/${l.length}</span><span class="sp"></span>${whole && u.length > 0 && l.length > 1 ? `<button type="button" data-roomcut="${r}">${esc(t(o ? T.cutRoom : T.openRoom))}</button>` : ''}` });
@@ -806,74 +814,33 @@ function paintWorkspace(v, dev, can, near, far, whole) {
 
   if (activeTab === 'router') {
     ws.__tab = 'router';
-    const r = v.router, m = v.mesh || {}, h = v.health;
-    const onlineDevs = dev.filter(d => d.online && !d.blocked);
-    const b5 = onlineDevs.filter(d => d.band === '5g' || d.band === '6g').length;
-    const b2 = onlineDevs.filter(d => d.band === '2.4g').length;
-    const bw = onlineDevs.filter(d => d.wired || d.band === 'wired').length;
-    const nodes = r.nodes || [];
-    const logs = v.log || [];
-    put1(ws, `<div class="hub-grid">
-      <div class="hub-card">
-        <h3><span>${esc(r.dualActive ? t(['Τα routers του σπιτιού', 'The routers of the house']) : (r.name || r.detected || t(['Κεντρικό router', 'Main router'])))}</span><button class="mini-btn" type="button" data-do="health">${I.activity} ${esc(t(['Έλεγχος τώρα', 'Check now']))}</button></h3>
-        <div class="dual-row">
-          <div class="dual-box ${r.primaryReady ? 'is-ok' : ''}"><b><span class="dot ${r.primaryReady ? '' : r.found ? 'warn' : 'bad'}"></span>${esc(r.name || t(['Κεντρικό router', 'Main router']))}</b><small>${esc(r.host || '—')} · ${r.primaryReady ? esc(t(['Συνδεδεμένο', 'Connected'])) + (h?.routerMs ? ` (${h.routerMs}ms)` : '') : esc(t(['Εκτός σύνδεσης', 'Not connected']))}</small></div>
-          <div class="dual-box ${m.ready ? 'is-ok' : ''}"><b><span class="dot ${m.ready ? '' : m.found || m.natDetected ? 'warn' : 'bad'}"></span>${esc(m.name || m.natDetected?.name || 'TP-Link Deco Mesh')}</b><small>${esc(m.host || m.natDetected?.ip || '—')} · ${m.ready ? esc(t(['Συνδεδεμένο', 'Connected'])) + (h?.meshMs ? ` (${h.meshMs}ms)` : '') : m.natDetected ? esc(t(['Δεν φαίνεται από εδώ', 'Not visible from here'])) : m.found ? esc(t(['Θέλει κωδικό', 'Needs password'])) : esc(t(['Δεν βρέθηκε', 'Not detected']))}</small></div>
-        </div>
-        <div class="stats-grid">
-          <div class="stat-box ${h?.routerOk === false ? 'bad' : 'ok'}"><small>Router</small><strong>${h?.routerMs != null ? `${h.routerMs} ms` : (r.ms != null ? `${r.ms} ms` : (ready() ? 'OK' : '—'))}</strong></div>
-          <div class="stat-box ${h ? (h.wanOk ? 'ok' : 'bad') : ''}"><small>Internet</small><strong>${h ? (h.wanOk ? `${h.wanMs} ms` : t(['Εκτός', 'Down'])) : '—'}</strong></div>
-          <div class="stat-box"><small>${esc(t(['Συνδεδεμένες', 'Connected']))}</small><strong>${onlineDevs.length} / ${dev.length}</strong></div>
-        </div>
-        <div class="small">${esc(t([`Ζώνες δικτύου: ${b5} σε 5 GHz · ${b2} σε 2.4 GHz · ${bw} με καλώδιο`, `Bands: ${b5} on 5 GHz · ${b2} on 2.4 GHz · ${bw} wired`]))}</div>
-        ${nodes.length ? `<div><div class="small" style="font-weight:750;margin-bottom:6px">${esc(t(['Σημεία Wi-Fi του Deco', 'Deco Wi-Fi points']))}</div>${nodes.map(n => `<div class="line" style="margin-bottom:6px"><div><b>${esc(n.name || n.model || 'Deco')} ${n.main ? esc(t(['(κύριο)', '(main)'])) : ''}</b><span>${n.online ? '' : `${esc(t(['Δεν λειτουργεί', 'Not working']))} · `}${esc(n.ip || n.mac)}${n.model ? ` · ${esc(n.model)}` : ''}</span></div><span class="dot ${n.online ? '' : 'bad'}"></span></div>`).join('')}</div>` : ''}
-        <div style="display:flex;flex-wrap:wrap;gap:8px">
-          ${r.page ? `<a class="mini-btn" href="${esc(r.page)}" target="_blank" rel="noreferrer">${I.router} ${esc(t(['Σελίδα router', 'Router admin']))}</a>` : ''}
-          ${m.page ? `<a class="mini-btn" href="${esc(m.page)}" target="_blank" rel="noreferrer">${I.wifi} ${esc(t(['Σελίδα Deco', 'Deco admin']))}</a>` : ''}
-          ${v.local && !v.demo ? `<button class="mini-btn" type="button" data-do="router-ip">${I.edit} ${esc(t(['Διεύθυνση router', 'Router address']))}</button>` : ''}
-          ${r.primaryReady && v.local && !v.demo ? `<button class="mini-btn" type="button" data-do="forget">${esc(t(['Ξέχασε κωδικό Router', 'Forget Router pw']))}</button>` : ''}
-          ${m.ready && v.local && !v.demo ? `<button class="mini-btn" type="button" data-do="forget-mesh">${esc(t(['Ξέχασε κωδικό Deco', 'Forget Deco pw']))}</button>` : ''}
-        </div>
-      </div>
-
-      <div class="hub-card">
-        <h3><span>${esc(t(['Εργαλεία & Ρυθμίσεις', 'Tools & Settings']))}</span></h3>
-        ${ready() ? paint.guard : ''}
-        ${v.local && !v.demo && typeof v.autostart === 'boolean' ? `<div class="guard-bar ${v.autostart ? 'is-on' : ''}"><span class="guard-ico">${I.power}</span><div><b>${esc(t(['Ξεκίνα μαζί με τα Windows', 'Start with Windows']))}</b><small>${esc(t(['Ό,τι έκλεισες μένει κλειστό και χωρίς αυτό. Χρειάζεται για προγράμματα και χρονοδιακόπτες.', 'What you closed stays closed without it. Schedules and timers need it.']))}</small></div><button class="sw" type="button" role="switch" aria-checked="${v.autostart}" data-autostart aria-label="${esc(t(['Ξεκίνα μαζί με τα Windows', 'Start with Windows']))}"></button></div>` : ''}
-        ${v.local && !v.demo ? `<div class="guard-bar ${v.prefs?.pcNotes !== false ? 'is-on' : ''}"><span class="guard-ico">${I.bell}</span><div><b>${esc(t(['Μηνύματα στον υπολογιστή', 'Messages on this computer']))}</b><small>${esc(t(['Όταν ένα παιδί ζητάει χρόνο, σβήνει ένα Deco ή πέφτει το ίντερνετ.', 'When a child asks for time, a Deco goes off or the internet goes down.']))}</small></div><button class="sw" type="button" role="switch" aria-checked="${v.prefs?.pcNotes !== false}" data-pcnotes aria-label="${esc(t(['Μηνύματα στον υπολογιστή', 'Messages on this computer']))}"></button></div>` : ''}
-        <div class="tools-grid">
-          <button class="tool-btn" type="button" data-guide="people">${I.check}<span>${esc(t(['Οδηγός: ποιανού είναι τι', 'Guide: whose is what']))}</span></button>
-          ${v.local && !v.demo ? `<button class="tool-btn" type="button" data-do="push">${I.bell}<span>${esc(t(v.push?.on ? ['Μηνύματα στο κινητό: ναι', 'Phone messages: on'] : ['Μηνύματα στο κινητό', 'Messages on the phone']))}</span></button>` : ''}
-          <button class="tool-btn" type="button" data-do="look">${I.refresh}<span>${esc(t(['Βαθιά σάρωση Wi-Fi', 'Deep Wi-Fi scan']))}</span></button>
-          <button class="tool-btn" type="button" data-do="find">${I.search}<span>${esc(t(['Ποιο κινητό είναι ποιο;', 'Find unknown phone']))}</span></button>
-          ${v.local && !v.demo ? `<button class="tool-btn" type="button" data-do="phone">${I.phone}<span>${esc(t(['Τηλεχειριστήριο στο κινητό', 'Phone remote QR']))}</span></button>` : ''}
-          <button class="tool-btn" type="button" data-person-manage>${I.users}<span>${esc(t(['Μέλη οικογένειας', 'Family profiles']))}</span></button>
-          ${v.local ? `<button class="tool-btn" type="button" data-do="export">${I.download}<span>${esc(t(['Εξαγωγή ρυθμίσεων', 'Export backup']))}</span></button>` : ''}
-          ${v.local ? `<button class="tool-btn" type="button" data-do="import">${I.upload}<span>${esc(t(['Εισαγωγή ρυθμίσεων', 'Import backup']))}</span></button>` : ''}
-        </div>
-      </div>
-
-      <div class="hub-card">
-        <h3><span>${esc(t(['Ιστορικό κινήσεων', 'Activity log']))}</span></h3>
-        ${logs.length ? `<ul class="log-list">${logs.map(e => `<li><time>${esc(new Date(e.at).toDateString() === new Date().toDateString() ? clock(e.at) : new Date(e.at).toLocaleDateString(L ? 'en-GB' : 'el-GR', { day: 'numeric', month: 'numeric' }) + ' ' + clock(e.at))}</time><span>${esc(t(e.text))}</span></li>`).join('')}</ul>` : `<p class="small">${esc(t(['Δεν υπάρχουν κινήσεις ακόμα.', 'No activity yet.']))}</p>`}
-      </div>
-    </div>`);
+    put1(ws, settings.html(v, dev, ready()));
   }
+  if (activeTab === 'home') { ws.__tab = 'home'; put1(ws, ''); }
 }
 
-const whyWrong = (target = 'primary') => `<h3>${esc(t(['Είσαι σίγουρος ότι είναι σωστός; Τότε φταίει ένα από αυτά:', 'Sure it is right? Check these:']))}</h3><ol class="why">${target !== 'mesh' && view.router.kind === 'speedport' ? `<li><b>${esc(t(['Είναι ο κωδικός του Wi-Fi.', 'It is the Wi-Fi password.']))}</b> ${esc(t(['Το αυτοκόλλητο έχει δύο: ένας είναι για το Wi-Fi, άλλος για τη σελίδα του router.', 'The sticker has two: one for Wi-Fi, another for the router page.']))}</li><li><b>${esc(t(['Τον έχεις αλλάξει κάποτε.', 'You changed it before.']))}</b> ${esc(t(['Τότε του αυτοκόλλητου δεν ισχύει πια.', 'Then the sticker password no longer applies.']))}</li>` : `<li><b>${esc(t(['Τον έχεις αλλάξει κάποτε.', 'You changed it before.']))}</b> ${esc(t(['Το Deco κρατάει δικό του αντίγραφο και μπορεί να έχει μείνει στον παλιό κωδικό TP-Link.', 'Deco may still hold your previous TP-Link account password.']))}</li><li><b>${esc(t(['Είναι ο κωδικός του Wi-Fi.', 'It is the Wi-Fi password.']))}</b> ${esc(t(['Το Deco ζητάει τον κωδικό του TP-Link λογαριασμού σου, όχι του Wi-Fi.', 'Deco asks for your TP-Link account password, not the Wi-Fi password.']))}</li>${view.router.kind === 'speedport' ? `<li><b>${esc(t(['Δεν τον θυμάσαι;', 'Forgot it?']))}</b> ${esc(t(['Αποσυνδέσου από την εφαρμογή Deco, πάτα «Ξέχασα τον κωδικό» και βάλε καινούριο. Το Wi-Fi και ο κωδικός του δεν αλλάζουν, κανείς στο σπίτι δεν αποσυνδέεται.', 'Sign out of the Deco app, tap “Forgot password” and set a new one. The Wi-Fi and its password stay the same, nobody at home is disconnected.']))}</li><li><b>${esc(t(['Γίνεται και χωρίς κωδικό.', 'It also works without one.']))}</b> ${esc(t(['Στην εφαρμογή Deco: More → Advanced → Operation Mode → Access Point. Τότε όλες οι συσκευές φαίνονται στο κεντρικό router. Το Wi-Fi κόβεται για λίγα λεπτά όσο αλλάζει.', 'In the Deco app: More → Advanced → Operation Mode → Access Point. Then the main router sees every device. The Wi-Fi drops for a few minutes while it changes.']))}</li>` : ''}`}</ol>${(target === 'mesh' ? view.mesh?.page : view.router.page) ? `<a class="btn quiet" href="${esc(target === 'mesh' ? view.mesh.page : view.router.page)}" target="_blank" rel="noreferrer">${esc(t(['Δοκίμασέ τον στη σελίδα του router', 'Try it on the router page']))}</a>` : ''}`;
+const whyWrong = (target = 'primary') => {
+  const deco = target === 'mesh' || view.router.kind === 'deco', two = deco && view.router.found && view.router.kind !== 'deco', page = target === 'mesh' ? view.mesh?.page : view.router.page, li = ([a, b]) => `<li><b>${esc(t(a))}</b> ${esc(t(b))}</li>`;
+  return `<h3>${esc(t(['Είσαι σίγουρος ότι είναι σωστός; Τότε φταίει ένα από αυτά:', 'Sure it is right? Check these:']))}</h3><ol class="why">${makeOf(deco ? 'deco' : view.router.kind).why.map(li).join('')}${deco ? li([['Δεν τον θυμάσαι;', 'Forgot it?'], ['Αποσυνδέσου από την εφαρμογή Deco, πάτα «Ξέχασα τον κωδικό» και βάλε καινούριο. Το Wi-Fi και ο κωδικός του δεν αλλάζουν, κανείς στο σπίτι δεν αποσυνδέεται.', 'Sign out of the Deco app, tap “Forgot password” and set a new one. The Wi-Fi and its password stay the same, nobody at home is disconnected.']]) : ''}${two ? li([['Γίνεται και χωρίς κωδικό.', 'It also works without one.'], ['Στην εφαρμογή Deco: More → Advanced → Operation Mode → Access Point. Τότε όλες οι συσκευές φαίνονται στο κεντρικό router. Το Wi-Fi κόβεται για λίγα λεπτά όσο αλλάζει.', 'In the Deco app: More → Advanced → Operation Mode → Access Point. Then the main router sees every device. The Wi-Fi drops for a few minutes while it changes.']]) : ''}</ol>${page ? `<a class="btn quiet" href="${esc(page)}" target="_blank" rel="noreferrer">${esc(t(['Δοκίμασέ τον στη σελίδα του router', 'Try it on the router page']))}</a>` : ''}`;
+};
 
 /* ---- modal sheet & editors ---- */
 const sheet = $('#sheet'), shut = () => { if (sheet.open) sheet.close(); };
 sheet.addEventListener('close', () => {
   if (sheet.__pair) { wire.act('pairStop', { id: sheet.__pair }).catch(() => {}); sheet.__pair = null; }
-  openId = null; hunt = null; house.pick(null); fam.closed(); guide.closed();
+  openId = null; hunt = null; house.pick(null); fam.closed(); guide.closed(); settings.closed();
 });
 sheet.addEventListener('click', e => { if (e.target === sheet || e.target.closest('[data-x]')) shut(); });
 const show = html => { closePop(); fam.closed(); sheet.innerHTML = `<div class="sheet">${html}</div>`; if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0; };
 const xBtn = () => `<button class="x" type="button" data-x aria-label="${esc(t(T.close))}">${I.x}</button>`;
 const tools = { t, esc, I, art, ROOM, KIND, show: h => show(h), xBtn, say, toast, wrong, toggle, put1, usable, isOn, lives, clock, status, view: () => view, wire: () => wire };
-const fam = makeFamily(tools), guide = makeGuide(tools);
+Object.assign(tools, { lang: () => L, theme: () => themeMode, put: (...a) => put(...a), scene: id => runScene(id), give: (id, m) => fam.give(id, m) });
+const fam = makeFamily(tools), guide = makeGuide(tools), order = makeOrder(tools), settings = makeSettings(tools);
+// Another place on the screen starts from its top.
+function tabTo(id) {
+  const was = activeTab; activeTab = id; paint();
+  if (innerWidth >= 1020) { if (was !== id) $('#panel').scrollTop = 0; } else if (id === 'home') scrollTo({ top: 0, behavior: 'smooth' }); else $('#panel').scrollIntoView({ block: 'start' });
+}
 
 const QUICK = [
   [['Το κινητό μου', 'My phone'], 'phone'], [['Κινητό της μαμάς', 'Mum’s phone'], 'phone'],
@@ -1157,15 +1124,15 @@ function peopleManager() {
 /* ---- Router & Mesh IP Config Modal ---- */
 function routerIpModal() {
   openId = null;
-  show(`<header class="plain"><div><h2>${esc(t(['Διευθύνσεις Router & Deco Mesh', 'Router & Deco Mesh IP addresses']))}</h2><p>${esc(t(['Άφησέ τα κενά για αυτόματο εντοπισμό.', 'Leave empty for automatic discovery.']))}</p></div>${xBtn()}</header>
+  show(`<header class="plain"><div><h2>${esc(t(['Η διεύθυνση του router', 'The address of the router']))}</h2><p>${esc(t(['Άφησέ τα κενά για να το βρίσκω μόνος μου.', 'Leave them empty and I will find it.']))}</p></div>${xBtn()}</header>
     <form id="ripForm" class="sheet" style="padding:0">
-      <div class="field"><label for="ripIn">${esc(t(['Κεντρικό Router IP (π.χ. Speedport)', 'Main Router IP (e.g. Speedport)']))}</label><input id="ripIn" value="${esc(view.prefs?.manualRouter || '')}" placeholder="192.168.1.1"></div>
-      <div class="field"><label for="mipIn">${esc(t(['Δεύτερο / Mesh Router IP (π.χ. TP-Link Deco)', 'Secondary / Mesh Router IP (e.g. TP-Link Deco)']))}</label><input id="mipIn" value="${esc(view.prefs?.manualMesh || '')}" placeholder="192.168.68.1"></div>
-      <button class="btn">${esc(t(['Αποθήκευση & Σύνδεση', 'Save & Connect']))}</button>
+      <div class="field"><label for="ripIn">${esc(t(['Κεντρικό router', 'Main router']))}</label><input id="ripIn" value="${esc(view.prefs?.manualRouter || '')}" placeholder="192.168.1.1"></div>
+      <div class="field"><label for="mipIn">${esc(t(['TP-Link Deco, αν υπάρχει', 'TP-Link Deco, if there is one']))}</label><input id="mipIn" value="${esc(view.prefs?.manualMesh || '')}" placeholder="192.168.68.1"></div>
+      <button class="btn">${esc(t(['Αποθήκευση', 'Save']))}</button>
     </form>`);
   sheet.querySelector('#ripForm').onsubmit = async e => {
     e.preventDefault();
-    try { await wire.act('prefs', { manualRouter: $('#ripIn').value.trim(), manualMesh: $('#mipIn').value.trim() }); shut(); say(t(['Έλεγχος routers…', 'Probing routers…'])); } catch (x) { say(wrong(x)); }
+    try { await wire.act('prefs', { manualRouter: $('#ripIn').value.trim(), manualMesh: $('#mipIn').value.trim() }); shut(); say(t(['Ψάχνω…', 'Looking…'])); } catch (x) { say(wrong(x)); }
   };
 }
 
@@ -1266,7 +1233,9 @@ document.addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b || b.disabled) return;
   const s = b.dataset;
 
-  if (fam.click(s) || guide.click(s)) return;
+  if (fam.click(s) || guide.click(s) || order.click(s) || settings.click(s)) return;
+  if (s.theme) return setTheme(s.theme);
+  if (s.lang) return setLang(+s.lang);
   if ('pcnotes' in s) return wire.act('prefs', { pcNotes: view.prefs?.pcNotes === false }).catch(x => say(wrong(x)));
   if ('unlock' in s) { shut(); closePop(); return gate(); }
   if ('autostart' in s) { const on = !view.autostart; try { view.autostart = await wire.act('autostart', { on }); paint(); say(t(on ? ['Θα ξεκινάει μόνο του με τα Windows.', 'It will start with Windows.'] : ['Δεν θα ξεκινάει πια μόνο του.', 'It will no longer start by itself.'])); } catch (x) { say(wrong(x)); } return; }
@@ -1274,7 +1243,7 @@ document.addEventListener('click', async e => {
   if (s.popNet) { const d = view.devices.find(x => x.id === s.popNet); closePop(); return put([s.popNet], !isOn(d), { force: true }); }
   if (s.popHour) { closePop(); return put([s.popHour], false, { minutes: 60, force: true }); }
   if (s.popExt) { closePop(); await wire.act('extendTimer', { ids: [s.popExt], minutes: 30 }).catch(x => say(wrong(x))); return say('+30' + (L ? 'm' : 'λ')); }
-  if (s.roomFocus) { closePop(); activeTab = 'devices'; by = 'room'; filterStatus = 'all'; searchTerm = ''; paint(); document.querySelector(`[data-h="${s.roomFocus}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+  if (s.roomFocus) return toRoom(s.roomFocus);
 
   if (s.net) return put([s.net], !isOn(view.devices.find(d => d.id === s.net)), { force: true });
   if (s.pw) { const d = view.devices.find(x => x.id === s.pw); return power(s.pw, d.blocked || d.power.state !== 'on'); }
@@ -1358,7 +1327,7 @@ document.addEventListener('click', async e => {
     i.value = t(n); if (o) o.value = k; else f.dataset.kind = k; i.focus(); return;
   }
 
-  if (s.tab) { activeTab = s.tab; store.set('tab', activeTab); paint(); if ('jump' in s) $('#nav').scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+  if (s.tab) return tabTo(s.tab);
   if (s.filt) { filterStatus = s.filt; return paint(); }
   if (s.by) { by = s.by; store.set('by', by); return paint(); }
   if ('sceneNew' in s) return sceneModal(null);
@@ -1403,27 +1372,31 @@ document.addEventListener('keydown', e => {
   if ((e.key === 'Enter' || e.key === ' ') && e.target?.matches?.('[data-scene]')) {
     e.preventDefault(); runScene(e.target.dataset.scene); return;
   }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !sheet.open && !$('#order').hidden) { e.preventDefault(); if (activeTab !== 'home') tabTo('home'); order.focus(); return; }
   if (e.key === '/' && !sheet.open && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) {
     e.preventDefault();
-    if (activeTab !== 'devices') { activeTab = 'devices'; paint(); }
+    if (activeTab !== 'devices') tabTo('devices');
     $('#searchIn')?.focus();
   }
 });
 
-$('#routerPill').onclick = () => { activeTab = 'router'; store.set('tab', 'router'); paint(); $('#nav').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
-$('#themeBtn').onclick = () => {
-  themeMode = themeMode === 'auto' ? 'day' : themeMode === 'day' ? 'night' : 'auto';
+$('#routerPill').onclick = () => tabTo('router');
+$('#themeBtn').onclick = () => setTheme(themeMode === 'auto' ? 'day' : themeMode === 'day' ? 'night' : 'auto');
+function setTheme(m) {
+  themeMode = m;
   store.set('theme', themeMode);
   sky();
   wire?.act('prefs', { theme: themeMode }).catch(() => {});
-};
-$('#langBtn').onclick = () => {
-  L = 1 - L; store.set('lang', L ? 'en' : 'el'); wire?.act('prefs', { lang: L ? 'en' : 'el' }).catch(() => {});
+  if (view) paint();
+}
+$('#langBtn').onclick = () => setLang(1 - L);
+function setLang(to) {
+  if (to === L) return; L = to; store.set('lang', L ? 'en' : 'el'); wire?.act('prefs', { lang: L ? 'en' : 'el' }).catch(() => {});
   $('#toast').hidden = true; $('#notice').__t = null;
   if ($('#list')) $('#list').__k = null;
   house.shown = ''; // Refresh room labels cleanly
   paint();
-};
+}
 $('#phoneBtn').onclick = phone;
 
 // Live countdown ticker for active timers strip (ticks every second without full re-render!)
@@ -1438,7 +1411,7 @@ setInterval(() => {
 const got = v => {
   // The program was updated underneath an open page: take the new page too.
   if (v.version && got.version && v.version !== got.version) return location.reload();
-  got.version = v.version; down = null; view = v;
+  got.version = v.version; down = null; view = v; takeRooms(v.rooms);
   if (v.prefs?.theme && !store.get('theme')) { themeMode = v.prefs.theme; sky(); }
   for (const d of v.devices) {
     if (d.kind === 'console' && !/nintendo|switch/i.test(d.name.join() + d.maker)) d.art = 'gamepad';

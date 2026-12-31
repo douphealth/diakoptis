@@ -1,5 +1,6 @@
 // An invented house, for trying the remote without a router. Two routers, a Speedport and a Deco, as in many real homes.
 import { dayKey, weekday } from './days.js';
+import { cleanRooms, firstRooms, placeOf, shown } from './rooms.js';
 const GB = 1e6, DAY = 864e5;
 const D = (id, kind, name, room, down, today, more = {}) => ({
   id, kind, name: Array.isArray(name) ? name : [name, name], room, base: down, today,
@@ -31,7 +32,7 @@ export class Demo {
     this.trouble = typeof location !== 'undefined' && new URLSearchParams(location.search).get('trouble');
     // After a while the child asks for a little more: the visitor sees what a parent sees.
     if (typeof document !== 'undefined') setTimeout(() => { if (!this.asks.length) { this.asks.push({ id: 'a1', pid: 'p-nikos', minutes: 30, why: 'game', at: Date.now() }); this.#show(); } }, 9000);
-    this.scenes = DEFAULT_SCENES();
+    this.scenes = DEFAULT_SCENES(); this.rooms = firstRooms();
     this.activeScene = 'open-all';
     this.schedules = [
       { id: 'sch-kids', name: 'Ύπνος παιδιών', enabled: true, days: [0, 1, 2, 3, 4], start: '22:00', end: '07:00', target: { people: ['p-nikos'] }, shutTvs: true, activeNow: false },
@@ -82,7 +83,7 @@ export class Demo {
     else {
       const s = new Set();
       if (t.kinds?.length) pool.filter(d => t.kinds.includes(d.kind)).forEach(d => s.add(d));
-      if (t.rooms?.length) pool.filter(d => t.rooms.includes(d.room)).forEach(d => s.add(d));
+      if (t.rooms?.length) pool.filter(d => t.rooms.includes(placeOf(d.room, this.rooms))).forEach(d => s.add(d));
       if (t.people?.length) pool.filter(d => d.owner && t.people.includes(d.owner)).forEach(d => s.add(d));
       if (t.ids?.length) this.d.filter(d => t.ids.includes(d.id)).forEach(d => s.add(d));
       picked = [...s];
@@ -125,7 +126,8 @@ export class Demo {
       router: { found: true, ready: true, primaryReady: true, dualActive: true, need: null, error: null, name: 'Speedport Plus 2', kind: 'speedport', flow: true, doubleNat: true, behind: false, between: 'TP-Link Deco', canBlock: true, host: '192.168.1.1', ms: this.health.routerMs, nodes: this.meshNodes },
       mesh: { found: true, ready: true, need: null, error: null, name: 'TP-Link Deco M4R', kind: 'deco', host: '192.168.68.1', ms: this.health.meshMs, nodes: this.meshNodes, natDetected: null },
       health: { ...this.health },
-      devices: this.d.map(d => ({ ...d, name: [...d.name], power: d.power && { ...d.power } })),
+      rooms: shown(this.rooms),
+      devices: this.d.map(d => ({ ...d, room: placeOf(d.room, this.rooms), name: [...d.name], power: d.power && { ...d.power } })),
       people: this.people.map(p => ({ ...p, limit: p.limit && { ...p.limit }, time: this.#time(p), week: this.#week(p) })),
       asks: this.asks.map(a => ({ ...a })), wanDown: this.trouble ? Date.now() - 24e4 : 0,
       scenes: this.scenes.map(s => ({ ...s, name: [...s.name], desc: s.desc && [...s.desc] })),
@@ -206,6 +208,8 @@ export class Demo {
     } else if (a === 'deleteScene') {
       if (b.id === '__reset__') this.scenes = DEFAULT_SCENES();
       else this.scenes = this.scenes.filter(x => x.id !== b.id);
+    } else if (a === 'saveRooms') {
+      const l = cleanRooms(b.rooms); if (!l) throw { error: 'invalid' }; this.rooms = l;
     } else if (a === 'savePerson') {
       const p = b.person || b;
       const id = p.id || 'p-' + Math.random().toString(36).slice(2, 8);
@@ -263,12 +267,13 @@ export class Demo {
           b.guardNewDevices ? 'Unknown devices are now locked out' : 'Unknown devices may join freely');
       }
     } else if (a === 'exportBackup') {
-      return { v: 2, exportedAt: Date.now(), people: this.people, scenes: this.scenes, schedules: this.schedules, prefs: this.prefs };
+      return { v: 2, exportedAt: Date.now(), rooms: this.rooms, people: this.people, scenes: this.scenes, schedules: this.schedules, prefs: this.prefs };
     } else if (a === 'importBackup') {
+      this.rooms = cleanRooms(b.data?.rooms) || this.rooms;
       if (b.data?.people) this.people = b.data.people;
       if (b.data?.scenes?.length) this.scenes = b.data.scenes;
       if (b.data?.schedules) this.schedules = b.data.schedules;
-    } else if (['login', 'forget', 'phone', 'pairStart', 'pairCode', 'cutMeshGateway'].includes(a)) {
+    } else if (['login', 'forget', 'phone', 'restartRouter', 'checkUpdate', 'applyUpdate', 'pairStart', 'pairCode', 'cutMeshGateway'].includes(a)) {
       throw { error: 'demo' };
     }
     this.#tick();

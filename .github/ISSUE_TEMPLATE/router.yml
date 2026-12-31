@@ -1,0 +1,37 @@
+name: My router · Το router μου
+description: It works, it does not, or it is missing · Δουλεύει, δεν δουλεύει ή λείπει
+title: "Router: "
+labels: [router]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not post passwords, MAC addresses or names of devices.** · **Μη γράψεις κωδικούς, διευθύνσεις MAC ή ονόματα συσκευών.**
+  - type: input
+    id: model
+    attributes:
+      label: Model · Μοντέλο
+      placeholder: FRITZ!Box 7590
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware version · Έκδοση λογισμικού
+  - type: dropdown
+    id: result
+    attributes:
+      label: What happened · Τι έγινε
+      options:
+        - Everything works · Όλα δουλεύουν
+        - It signs in, but does not close devices · Συνδέεται, αλλά δεν κλείνει συσκευές
+        - It does not sign in · Δεν συνδέεται
+        - It does not find it · Δεν το βρίσκει
+        - It is not in the list, please add it · Δεν είναι στη λίστα, βάλτε το
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else · Κάτι ακόμα
+      description: The message on the screen, word for word, helps. · Το μήνυμα της οθόνης, όπως το βλέπεις, βοηθάει.

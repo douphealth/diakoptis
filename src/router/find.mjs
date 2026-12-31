@@ -1,10 +1,19 @@
-// Discovers the complete home router topology: both the central ISP router (e.g. Speedport Plus 2)
-// AND any secondary / mesh router (e.g. TP-Link Deco in Router Mode OR Access Point Mode).
+// Finds the router of a home, whatever its make, and a second one behind or in front of it (for example a Deco behind the box of the provider).
 import http from 'node:http';
 import https from 'node:https';
 import { execFile } from 'node:child_process';
 import { Deco } from './deco.mjs';
 import { Speedport } from './speedport.mjs';
+import { Fritz } from './fritz.mjs';
+import { Keenetic } from './keenetic.mjs';
+import { Unifi } from './unifi.mjs';
+import { Asus } from './asus.mjs';
+import { Netgear } from './netgear.mjs';
+import { Mikrotik } from './mikrotik.mjs';
+import { Openwrt } from './openwrt.mjs';
+
+// Every router the program can control. A new make is one file in this folder and one word here (see docs/ROUTERS.md).
+export const DRIVERS = [Fritz, Keenetic, Unifi, Asus, Netgear, Mikrotik, Openwrt];
 
 const own = ip => /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
 
@@ -53,60 +62,40 @@ async function probeDeco(h, opt) {
   return d && { host: h, name: 'TP-Link Deco', kind: 'deco', plain: !!d.plain, box: new Deco(h, { ...opt, plain: d.plain }) };
 }
 
-// Discovers BOTH primary (central ISP) router and optional secondary/mesh router (Deco) simultaneously.
-// Returns { primary, mesh, behind, between } — backwards-compatible with single-router callers via findCentral().
-export async function findTopology(gate, { kept = '', keptMesh = '', manual = '', manualMesh = '', way = wayOut, speedport = {}, deco = {} } = {}) {
-  let primary = null, mesh = null;
+const probeWith = async (D, h, opt) => { const r = await D.probe(h, opt).catch(() => null); return r && { host: h, name: r.name || D.label, kind: D.kind, box: new D(h, { ...opt, ...r }) }; };
+// What stands at this address? The kind it was last time is asked first, so a known home costs one question.
+export async function identify(h, { keptKind = '', speedport = {}, deco = {}, others = {} } = {}) {
+  const ways = [['speedport', () => probeSpeedport(h, speedport)], ...DRIVERS.map(D => [D.kind, () => probeWith(D, h, others[D.kind])]), ['deco', () => probeDeco(h, deco)]];
+  const first = ways.find(w => w[0] === keptKind), hit = first && await first[1](); if (hit) return hit;
+  return (await Promise.all(ways.filter(w => w !== first).map(w => w[1]().catch(() => null)))).find(Boolean) || null;
+}
 
-  // 1. Check explicit manual overrides first
-  if (manual && own(manual)) {
-    primary = (await probeSpeedport(manual, speedport)) || (await probeDeco(manual, deco));
-  }
-  if (manualMesh && own(manualMesh) && manualMesh !== primary?.host) {
-    mesh = await probeDeco(manualMesh, deco);
-  }
+// Finds the router the line comes into and, if there is one, a Deco with a network of its own.
+// Returns { primary, mesh, doubleNat, behind, between }.
+export async function findTopology(gate, { kept = '', keptKind = '', keptMesh = '', manual = '', manualMesh = '', way = wayOut, speedport = {}, deco = {}, others = {} } = {}) {
+  let primary = null, mesh = null; const opt = { speedport, deco, others }, who = (h, k) => identify(h, { ...opt, keptKind: k });
 
-  // 2. Fast parallel probe of gateway, remembered central IP, and 192.168.1.1
+  if (manual && own(manual)) primary = await who(manual, keptKind);
+  if (manualMesh && own(manualMesh) && manualMesh !== primary?.host) mesh = await probeDeco(manualMesh, deco);
+
   if (!primary) {
-    const quick = [...new Set([gate, kept, '192.168.1.1'].filter(Boolean))];
-    const spFound = (await Promise.all(quick.map(h => probeSpeedport(h, speedport)))).filter(Boolean);
-    primary = spFound.find(x => x.host === gate) || spFound[0] || null;
-
-    // Also probe local gateway as Deco (for Router-Mode Deco behind Speedport, OR standalone Deco!)
-    const gateDeco = primary?.host === gate ? null : await probeDeco(gate, deco);
-
-    // If no Speedport on quick IPs, trace upstream hops to find a central Speedport behind Deco
-    if (!primary) {
-      const hops = (await way()).filter(h => h !== gate && !quick.includes(h));
-      primary = (await Promise.all(hops.map(h => probeSpeedport(h, speedport)))).find(Boolean) || null;
-    }
-
-    if (primary && gateDeco && gateDeco.host !== primary.host) {
-      // DUAL-ROUTER DOUBLE-NAT MODE: Speedport upstream + Deco at our local gateway!
-      mesh ||= gateDeco;
-    } else if (!primary && gateDeco) {
-      // Standalone Deco is our primary router
-      primary = gateDeco;
+    const here = await who(gate, kept === gate ? keptKind : '');
+    if (here && here.kind !== 'deco') primary = here;
+    else {
+      // A Deco, or a router we cannot talk to: the box of the provider may stand further out.
+      const near = [...new Set([kept, '192.168.1.1'])].filter(h => h && own(h) && h !== gate), found = (await Promise.all(near.map(h => h === kept ? who(h, keptKind) : probeSpeedport(h, speedport)))).filter(Boolean);
+      primary = found.find(x => x.kind !== 'deco') || null;
+      if (!primary) { const hops = (await way()).filter(h => h !== gate && !near.includes(h)); primary = (await Promise.all(hops.map(h => who(h, '')))).find(x => x && x.kind !== 'deco') || null; }
+      if (primary && here) mesh ||= here; else primary ||= here;
     }
   }
 
-  // 3. If primary is Speedport and we still don't have a Deco mesh router, check remembered mesh IP (e.g. Deco in Access Point mode on 192.168.1.x!)
-  if (primary && primary.kind === 'speedport' && !mesh && keptMesh && own(keptMesh) && keptMesh !== primary.host) {
-    mesh = await probeDeco(keptMesh, deco);
-  }
+  // A Deco that only spreads the Wi-Fi (access point mode) lives next to the main router; its address is remembered.
+  if (primary && primary.kind !== 'deco' && !mesh && keptMesh && own(keptMesh) && keptMesh !== primary.host) mesh = await probeDeco(keptMesh, deco);
 
-  // If primary is on another subnet (e.g. 192.168.1.1) and our local gateway is Deco (192.168.68.1):
-  // behind = true ONLY if we don't have a controllable mesh router handling our subnet!
-  // We keep `doubleNat` true so UI knows we are bridging two subnets with Dual-Router orchestration.
-  const doubleNat = !!(primary && primary.host !== gate);
-  const between = doubleNat ? (mesh ? mesh.name : '') : '';
-  return {
-    primary,
-    mesh,
-    doubleNat,
-    behind: doubleNat && !mesh,
-    between,
-  };
+  // Two networks: the main router is not the one this computer goes through. A controller on the same network is not a second network.
+  const net = ip => String(ip).split('.').slice(0, 3).join('.'), doubleNat = !!(primary && primary.host !== gate && (net(primary.host) !== net(gate) || primary.kind === 'speedport'));
+  return { primary, mesh, doubleNat, behind: doubleNat && !mesh, between: doubleNat && mesh ? mesh.name : '' };
 }
 
 // Backwards-compatible single-router helper
