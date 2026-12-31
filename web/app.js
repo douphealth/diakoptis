@@ -125,6 +125,7 @@ const WRONG = {
   code: ['Λάθος κωδικός. Κοίτα ξανά την οθόνη της τηλεόρασης.', 'Wrong code. Look at the TV screen again.'],
   expired: ['Ο κωδικός έληξε. Ζήτησε καινούριο.', 'The code expired. Ask for a new one.'],
   cannot: ['Αυτή η ενέργεια δεν επιτρέπεται για αυτή τη συσκευή.', 'This action is not allowed for this device.'],
+  wifi: ['Δεν συνδέθηκε. Διάλεξε το Wi-Fi του Deco από το εικονίδιο δίπλα στο ρολόι των Windows.', 'It did not connect. Pick the Wi-Fi of the Deco from the icon next to the Windows clock.'],
   computer: ['Αυτό γίνεται μόνο από τον υπολογιστή που τρέχει το πρόγραμμα.', 'This can only be done on the computer that runs the program.'],
   program: ['Το πρόγραμμα στον υπολογιστή δεν απαντά.', 'The program on the computer is not answering.'],
   demo: ['Στο δοκιμαστικό σπίτι αυτό δεν χρειάζεται.', 'The sample house does not need this.'],
@@ -599,7 +600,7 @@ function paintNow() {
   const alertsHtml = [
     ...fam.alerts(),
     ...newDevs.map(d => `<div class="alert-card new-dev"><div class="alert-head"><span class="alert-ico">${d.guardBlocked ? I.shield : I.alert}</span><div><b>${esc(t(d.guardBlocked ? ['Άγνωστη συσκευή, κλειδώθηκε έξω', 'Unknown device, locked out'] : ['Νέα συσκευή στο Wi-Fi!', 'New device joined Wi-Fi!']))}</b><small>${esc(t(d.name))}${d.maker ? ` · ${esc(d.maker)}` : ''}${d.ip ? ` · ${esc(d.ip)}` : ''}</small></div></div><div class="alert-btns">${d.guardBlocked ? `<button class="mini-btn mint" type="button" data-ack-allow="${d.id}">${esc(t(['Επίτρεψε & Άνοιξε', 'Allow & Unblock']))}</button>` : (whole && usable(d) ? `<button class="mini-btn brick" type="button" data-new-cut="${d.id}">${esc(t(['Κλείσε τώρα', 'Block now']))}</button>` : '')}<button class="mini-btn" type="button" data-card="${d.id}">${esc(t(['Ονόμασέ την', 'Name it']))}</button>${d.guardBlocked ? '' : `<button class="mini-btn mint" type="button" data-ack="${d.id}">${esc(t(['Εμπιστεύομαι', 'Trust']))}</button>`}</div></div>`),
-    nat && whole ? `<div class="mesh-card"><h3>${I.wifi} ${esc(t([`Δίκτυο ${nat.name}`, `${nat.name} network`]))} <span class="bdg b-behind">${esc(t(nat.hiddenCount ? [`${nat.hiddenCount} συσκευές πίσω του`, `${nat.hiddenCount} devices behind`] : ['Router Mode', 'Router Mode']))}</span></h3><p>${esc(t(['Ο υπολογιστής είναι στο Wi-Fi του κεντρικού router και από εκεί δεν φαίνονται οι συσκευές του Deco. Σύνδεσε τον υπολογιστή στο Wi-Fi του Deco και θα τις ελέγχεις μία μία.', 'This computer is on the main router’s Wi-Fi and cannot see the devices of the Deco from there. Join the Deco Wi-Fi with this computer to control them one by one.']))}</p><div class="alert-btns">${nat.mac ? (nat.blocked ? `<button class="mini-btn mint" type="button" data-mesh-gw="1">${I.wifi} ${esc(t(['Άνοιξε όλο το Deco Wi-Fi', 'Restore entire Deco Wi-Fi']))}</button>` : `<button class="mini-btn brick" type="button" data-mesh-gw="0">${I.zap} ${esc(t(['Κλείσε όλο το Deco Wi-Fi τώρα', 'Cut entire Deco Wi-Fi now']))}</button><button class="mini-btn" type="button" data-mesh-gw-m="60">${I.clock} ${esc(t(['Κλείσε το Deco 1 ώρα', 'Pause Deco 1h']))}</button>`) : ''}</div></div>` : '',
+    nat && whole ? `<div class="alert-card" id="away"><div class="alert-head"><span class="alert-ico">${I.wifi}</span><div><b>${esc(t(['Ο υπολογιστής είναι σε άλλο Wi-Fi', 'This computer is on another Wi-Fi']))}</b><small>${esc(t([`Από εδώ δεν βλέπω ούτε κλείνω τις ${nat.hiddenCount > 1 ? nat.hiddenCount + ' ' : ''}συσκευές του Deco. Χρειάζεται το Wi-Fi του Deco.`, `From here I cannot see or close the ${nat.hiddenCount > 1 ? nat.hiddenCount + ' ' : ''}devices of the Deco. It needs the Wi-Fi of the Deco.`]))}</small></div></div>${v.local && nat.back?.length ? `<div class="alert-btns">${nat.back.map(n => `<button class="btn" type="button" data-join="${esc(n)}">${esc(t([`Σύνδεση στο «${n}»`, `Join “${n}”`]))}</button>`).join('')}</div>` : ''}${nat.mac ? `<details class="away"><summary>${esc(t(nat.blocked ? ['Το Deco είναι κλειστό', 'The Deco is closed'] : ['Ή κλείσε ολόκληρο το Deco από εδώ', 'Or close the whole Deco from here']))}</summary><div class="alert-btns">${nat.blocked ? `<button class="mini-btn mint" type="button" data-mesh-gw="1">${esc(t(['Άνοιξε το Deco', 'Open the Deco']))}</button>` : `<button class="mini-btn" type="button" data-mesh-gw-m="60">${esc(t(['Για 1 ώρα', 'For 1 hour']))}</button><button class="mini-btn brick" type="button" data-mesh-gw="0">${esc(t(['Μέχρι να το ανοίξω', 'Until I open it']))}</button>`}</div></details>` : ''}</div>` : '',
     timedDevs.length ? `<div class="alert-card"><div class="alert-head"><span class="alert-ico">${I.clock}</span><div><b>${esc(t(timedDevs.length === 1 ? ['1 ενεργός χρονοδιακόπτης', '1 active timer'] : [`${timedDevs.length} ενεργοί χρονοδιακόπτες`, `${timedDevs.length} active timers`]))}</b><small>${esc(t(['Θα ανοίξουν αυτόματα στην ώρα τους', 'Will reconnect automatically']))}</small></div></div>${timedDevs.slice(0, 4).map(d => `<div class="timer-row"><div class="timer-info"><b>${esc(t(d.name))}</b><span data-cd="${d.until}">${esc(clock(d.until))} · ${esc(remText(d.until))}</span></div><div class="timer-acts"><button class="mini-btn" type="button" data-ext="${d.id}" data-add="30">+30${L ? 'm' : 'λ'}</button><button class="mini-btn mint" type="button" data-open-now="${d.id}">${esc(t(['Άνοιξε', 'Open']))}</button></div></div>`).join('')}</div>` : '',
   ].filter(Boolean).join('');
   put1($('#alerts'), alertsHtml ? `<div class="alert-stack">${alertsHtml}</div>` : '');
@@ -686,7 +687,7 @@ function paintNow() {
 // Where the internet comes from and how it reaches the devices, in one look.
 function paintNet(v, count) {
   const r = v.router, m = v.mesh || {}, h = v.health, wait = v.starting && !r.found;
-  const short = n => String(n || '').replace(/^(Cosmote|TP-Link) /i, '');
+  const short = n => String(n || '').replace(/^(Cosmote|TP-Link) /i, '').replace(/^decoMesh-?/i, 'Deco ');
   const nodes = (m.nodes || []).filter(n => n.online || !n.known), live = nodes.filter(n => n.online).length, broken = nodes.length - live;
   const spots = nodes.length || Math.max(0, v.devices.filter(d => d.kind === 'router' && !d.main && !d.twin && /deco/i.test(d.name.join())).length);
   const main = [r.name && short(r.name) || r.detected || t(wait ? ['Ψάχνω…', 'Looking…'] : ['Router', 'Router']), r.primaryReady ? (down || r.error ? ['warn', ['Δεν απαντά', 'No answer']] : ['ok', ['Συνδεδεμένο', 'Connected']]) : wait ? ['wait', ['Ένα λεπτό', 'One moment']] : r.found ? ['lock', ['Θέλει κωδικό', 'Needs password']] : ['warn', ['Μόνο βλέπω', 'View only']]];
@@ -694,7 +695,7 @@ function paintNet(v, count) {
   put1($('#net'), `<div class="chain">${[
     step(I.globe, t(['Ίντερνετ', 'Internet']), !h ? 'wait' : h.wanOk ? 'ok' : 'bad', !h ? '…' : h.wanOk ? t(['Λειτουργεί', 'Working']) : t(['Έπεσε', 'Down']), 'data-do="health"'),
     step(I.router, main[0], main[1][0], t(main[1][1]), main[1][0] === 'lock' ? 'data-unlock' : 'data-tab="router" data-jump'),
-    m.found || m.natDetected ? step(m.ready ? I.wifi : I.lock, short(m.name || m.natDetected?.name || 'Deco'), m.ready ? (m.error || broken ? 'warn' : 'ok') : 'lock', m.ready ? (m.error ? t(['Δεν απαντά', 'No answer']) : broken ? t([`${live} από ${nodes.length} σημεία`, `${live} of ${nodes.length} points`]) : spots > 1 ? t([`${spots} σημεία Wi-Fi`, `${spots} Wi-Fi points`]) : t(['Συνδεδεμένο', 'Connected'])) : t(['Θέλει κωδικό', 'Needs password']), m.ready || !m.found ? 'data-tab="router" data-jump' : 'data-unlock') : '',
+    m.found || m.natDetected ? step(m.ready || !m.found ? I.wifi : I.lock, short(m.name || m.natDetected?.name || 'Deco'), m.ready ? (m.error || broken ? 'warn' : 'ok') : m.found ? 'lock' : 'warn', m.ready ? (m.error ? t(['Δεν απαντά', 'No answer']) : broken ? t([`${live} από ${nodes.length} σημεία`, `${live} of ${nodes.length} points`]) : spots > 1 ? t([`${spots} σημεία Wi-Fi`, `${spots} Wi-Fi points`]) : t(['Συνδεδεμένο', 'Connected'])) : m.found ? t(['Θέλει κωδικό', 'Needs password']) : t(['Δεν φαίνεται από εδώ', 'Out of sight']), m.ready ? 'data-tab="router" data-jump' : m.found ? 'data-unlock' : 'data-away') : '',
     step(I.devices, String(count), count ? 'ok' : 'wait', t(count === 1 ? ['συσκευή τώρα', 'device now'] : ['συσκευές τώρα', 'devices now']), 'data-tab="devices" data-jump'),
   ].filter(Boolean).join('<i class="wire"></i>')}</div>`);
 }
@@ -1295,6 +1296,12 @@ document.addEventListener('click', async e => {
     const next = !view.prefs?.guardNewDevices;
     await wire.act('prefs', { guardNewDevices: next }).catch(x => say(wrong(x)));
     return say(t(next ? ['Οι άγνωστες συσκευές μένουν πλέον έξω.', 'Unknown devices now stay out.'] : ['Οι άγνωστες συσκευές μπαίνουν ελεύθερα.', 'Unknown devices may join freely.']));
+  }
+  if ('away' in s) return $('#away')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  if (s.join) {
+    b.disabled = true; b.textContent = t(['Συνδέομαι…', 'Connecting…']);
+    try { await wire.act('joinWifi', { name: s.join }); say(t(['Έγινε. Σε λίγα δευτερόλεπτα θα δεις όλες τις συσκευές.', 'Done. You will see every device in a few seconds.'])); } catch (x) { say(wrong(x)); b.disabled = false; b.textContent = t(['Δοκίμασε ξανά', 'Try again']); }
+    return;
   }
   if (s.meshGw !== undefined) {
     const on = s.meshGw === '1';

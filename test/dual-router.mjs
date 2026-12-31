@@ -5,6 +5,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { Keep } from '../src/keep.mjs';
 import { Home } from '../src/home.mjs';
+import { readNow, readSaved, readCard } from '../src/wifi.mjs';
 import { Deco } from '../src/router/deco.mjs';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'diakoptis-dual-'));
@@ -142,13 +143,14 @@ try {
       { mac: '84:D8:1B:AA:BB:CC', ip: '192.168.1.244', name: 'decoMeshM4R', type: '', wired: true, band: 'wired' },
     ], { flow: false });
 
+    let at = 'HOME-MAIN'; const asked = [], notes = [];
     const home = new Home(keep, {
       makers: { '84D81B': 'TP-LINK TECHNOLOGIES CO.,LTD.' },
       router: sp,
       where: async () => ({ ip: '192.168.1.97', mac: '10:E1:8E:00:00:01', router: '192.168.1.1' }),
       scan: async () => new Map(),
       table: async () => new Map(),
-      ping: async () => 4,
+      ping: async () => 4, wifi: { now: async () => at, saved: async () => ['HOME-MAIN', 'HOME-DECO'], join: async n => { asked.push(n); at = n; return true; } },
     });
     await home.start();
     await home.login('ok', false, 'admin', 'primary');
@@ -158,6 +160,20 @@ try {
     assert.equal(v.mesh.natDetected?.hiddenCount, 1);
     assert.equal(v.devices.find(d => d.id === 'BC:CE:25:00:00:01').behind, true);
     assert.equal(v.devices.find(d => d.id === '84:D8:1B:AA:BB:CC').fixed, true);
+
+    // The computer drifted to the other Wi-Fi: the way back is offered, only to a network Windows knows, and said once.
+    home.on('note', n => notes.push(n)); keep.d.meshHost = '192.168.68.1'; keep.d.gate = '192.168.1.1';
+    await home.checkWifi();
+    assert.deepEqual(home.view().mesh.natDetected.back, ['HOME-DECO']);
+    assert.equal(notes.length, 0, 'not at the first look');
+    for (let i = 0; i < 3; i++) { home.awayFrom = Date.now() - 90000; home.wifiAt = 0; await home.checkWifi(); }
+    assert.equal(notes.filter(n => n.type === 'wifi').length, 1, 'said once');
+    await assert.rejects(home.joinWifi('CAFE" & calc'), e => e.code === 'wifi'); assert.deepEqual(asked, []);
+    await home.joinWifi('HOME-DECO'); assert.deepEqual(asked, ['HOME-DECO']);
+    const en = '\nProfiles on interface Wi-Fi:\n\nGroup policy profiles (read only)\n---\n    <None>\n\nUser profiles\n-------------\n    All User Profile     : Home: 5G\n    All User Profile     : ΣΠΙΤΙ\n';
+    assert.deepEqual(readSaved(en), ['Home: 5G', 'ΣΠΙΤΙ']);
+    const el = '\nΥπάρχει 1 διασύνδεση στο σύστημα:\n\n    Όνομα                   : Wi-Fi 2\n    Περιγραφή            : Intel\n    Κατάσταση                  : συνδεδεμένο\n    SSID                   : ΣΠΙΤΙ\n    BSSID                  : 00:00:00:00:00:01\n';
+    assert.equal(readNow(el), 'ΣΠΙΤΙ'); assert.equal(readCard(el), 'Wi-Fi 2');
 
     // Explicit Emergency Mesh Gateway Cut works cleanly!
     await home.cutMeshGateway(false, 60);

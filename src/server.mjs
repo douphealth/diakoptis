@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { Home } from './home.mjs';
 import { Keep } from './keep.mjs';
 import { Notifier } from './notify.mjs';
+import { wifi } from './wifi.mjs';
 import { autostart, setAutostart, canAutostart } from './autostart.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url)), WEB = path.join(here, '..', 'web');
@@ -71,6 +72,7 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
     pushTest: async (b, local) => { requireLocal(local); return notes.post(keep.d.prefs.lang === 'en' ? 'It works. This is how messages from home will look.' : 'Λειτουργεί. Έτσι θα έρχονται τα μηνύματα από το σπίτι.'); },
     look: () => { home.look(); return true; },
     health: () => home.healthCheck(),
+    joinWifi: (b, local) => { requireLocal(local); return home.joinWifi(String(b.name || '')); },
     autostart: async (b, local) => { requireLocal(local); withWindows = await setAutostart(!!b.on); home.push(); return withWindows; },
     quit: (b, local) => { requireLocal(local); if (!onQuit) throw Object.assign(new Error(), { code: 'unsupported' }); setTimeout(onQuit, 120); return true; },
     prefs: (b, local) => {
@@ -183,7 +185,7 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
 
 export async function begin({ port = Number(process.env.PORT) || 8795, makersFile = path.join(here, 'makers.json') } = {}) {
   let makers = {}; try { makers = JSON.parse(fs.readFileSync(makersFile, 'utf8')); } catch {}
-  const keep = new Keep(), home = new Home(keep, { makers }), bye = () => { home.stop(); s.close(); process.exit(0); }, s = serve(home, keep, { port, onQuit: () => bye() });
+  const keep = new Keep(), home = new Home(keep, { makers, wifi }), bye = () => { home.stop(); s.close(); process.exit(0); }, s = serve(home, keep, { port, onQuit: () => bye() });
   const p = await s.listen();
   await home.start();
   if (keep.d.phone || process.env.PHONE === '1') await s.setPhone(true).catch(e => console.error('phone:', e.code));

@@ -13,7 +13,7 @@ export function makeGuide(x) {
 
   function card(whole) {
     const v = x.view(), todo = left().length, n = all().length;
-    if (!whole || v.prefs?.guideDone || !n || (!todo && people().length)) return '';
+    if (!whole || v.mesh?.natDetected || v.prefs?.guideDone || !n || (!todo && people().length)) return '';
     const done = n - todo, fresh = !people().length;
     return `<div class="start">${!fresh ? '' : `<div class="start-art" aria-hidden="true"><span class="k-phone on">${art('phone')}</span><span class="k-console on">${art('console')}</span><span class="k-tv on">${art('tv')}</span></div>`}<div><h2>${esc(t(fresh ? ['Στήσε το σπίτι σου σε 2 λεπτά', 'Set up your home in 2 minutes'] : ['Συνέχισε από εκεί που έμεινες', 'Carry on where you left off']))}</h2><p>${esc(t(fresh ? [`Βρήκα ${n} συσκευές. Πες μου ποιανού είναι η καθεμία, μία φορά.`, `I found ${n} devices. Tell me whose each one is, just once.`] : [`${done} από ${n} συσκευές είναι στη θέση τους.`, `${done} of ${n} devices are in their place.`]))}</p></div>${fresh ? '' : `<div class="start-bar"><i style="width:${Math.round(done / n * 100)}%"></i></div>`}<div class="start-btns"><button class="btn" type="button" data-guide="go">${esc(t(fresh ? ['Ξεκινάμε', 'Start'] : ['Συνέχεια', 'Continue']))}</button><button class="btn quiet" type="button" data-guide="later">${esc(t(['Όχι τώρα', 'Not now']))}</button></div></div>`;
   }

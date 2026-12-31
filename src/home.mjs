@@ -42,9 +42,9 @@ export function scheduleWindowKey(sch, now = new Date()) {
 }
 
 export class Home extends EventEmitter {
-  constructor(keep, { makers = {}, router = null, meshRouter = null, where = whereAmI, scan = look, table = arpTable, ports = {}, find = findTopology, ping = tcpPing, poke = nudge, clock = () => new Date() } = {}) {
+  constructor(keep, { makers = {}, router = null, meshRouter = null, where = whereAmI, scan = look, table = arpTable, ports = {}, find = findTopology, ping = tcpPing, poke = nudge, clock = () => new Date(), wifi = null } = {}) {
     super();
-    Object.assign(this, { keep, makers, given: router, givenMesh: meshRouter, where, scan, table, ports, find, ping, poke, getNow: clock });
+    Object.assign(this, { keep, makers, given: router, givenMesh: meshRouter, where, scan, table, ports, find, ping, poke, getNow: clock, wifi });
     // Primary router state (e.g. Cosmote Speedport Plus 2, or standalone Deco)
     this.box = null; this.live = new Map(); this.blocked = new Set(); this.nodes = [];
     this.router = { found: false, ready: false, need: null, error: null, name: '', kind: '', flow: true, behind: false, doubleNat: false, between: '', detected: '', host: '' };
@@ -372,6 +372,31 @@ export class Home extends EventEmitter {
   }
   spotKnown(m) { const s = this.keep.d.spots[mac(m)]; if (s) s.known = true; this.keep.saveNow(); this.push(); return true; }
 
+  // Did the computer drift to the Wi-Fi from where the Deco cannot be reached? Then nothing on the Deco can be closed or counted: say so, and know the way back.
+  async checkWifi() {
+    const now = Date.now(), away = !!this.#detectNatMesh() && !this.mesh.found; if (!away) { this.awayFrom = 0; this.awayTold = false; this.wifiBack = []; }
+    if (!this.me || now - (this.wifiAt || 0) < (away ? 20000 : 120000)) return; this.wifiAt = now;
+    if (!away) {
+      if (this.wifi && this.mesh.ready && this.router.doubleNat && subnet3(this.me.ip) === subnet3(this.mesh.host)) { const n = await this.wifi.now(); if (n && n !== this.keep.d.meshWifi) { this.keep.d.meshWifi = n; this.keep.save(); } }
+      return;
+    }
+    this.awayFrom ||= now;
+    if (this.wifi) {
+      const [cur, saved] = await Promise.all([this.wifi.now(), this.wifi.saved()]), known = this.keep.d.meshWifi, others = saved.filter(n => n !== cur);
+      const back = !cur ? [] : others.includes(known) ? [known] : others.length <= 3 ? others : []; // wired, or too many to guess from: only words
+      if (JSON.stringify(back) !== JSON.stringify(this.wifiBack || [])) { this.wifiBack = back; this.push(); }
+    }
+    if (!this.awayTold && this.keep.d.meshHost && this.keep.d.gate === this.me.router && now - this.awayFrom > 60000) {
+      this.awayTold = true; this.log('net', 'Ο υπολογιστής άλλαξε Wi-Fi και δεν βλέπει το Deco', 'The computer changed Wi-Fi and cannot see the Deco');
+      this.notify('wifi', ['Ο υπολογιστής άλλαξε Wi-Fi', 'The computer changed Wi-Fi'], ['Από εδώ δεν ελέγχω τις συσκευές του Deco. Πάτησε για να γυρίσει.', 'From here I cannot control the devices of the Deco. Press to go back.'], ['Ο υπολογιστής του σπιτιού άλλαξε Wi-Fi. Μέχρι να γυρίσει, δεν ελέγχω τις συσκευές του Deco.', 'The home computer changed Wi-Fi. Until it is back, I cannot control the devices of the Deco.']);
+    }
+  }
+  async joinWifi(name) {
+    if (!this.wifi || !(this.wifiBack || []).includes(name)) throw fault('wifi');
+    if (!await this.wifi.join(name)) throw fault('wifi');
+    this.askedWhere = 0; this.wifiAt = 0; await this.#moved(); this.push(); return true;
+  }
+
   #loop() {
     clearTimeout(this.next); if (this.stopped) return;
     this.next = setTimeout(async () => {
@@ -379,6 +404,7 @@ export class Home extends EventEmitter {
         await this.#moved();
         await this.#resume();
         await this.refresh();
+        await this.checkWifi();
         if (this.me && this.#blindHere()) await this.#quick();
         if (this.me && Date.now() - (this.health?.at || 0) > (this.wanMiss === 1 ? 9000 : this.watchers ? 60000 : 120000)) await this.healthCheck();
       } catch (e) { console.error('round:', e.message); }
@@ -550,6 +576,7 @@ export class Home extends EventEmitter {
       name: decoDev?.rn || 'TP-Link Deco',
       blocked: !!(decoMac && this.blocked.has(decoMac)),
       until: decoMac && this.blocked.has(decoMac) ? this.keep.d.until[decoMac] || 0 : 0,
+      back: this.wifiBack || [],
       hiddenCount: hidden.length,
       hiddenIds: hidden,
     };
