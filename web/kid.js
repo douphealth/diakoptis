@@ -3,7 +3,8 @@ import { Link } from './link.js';
 import { dur } from './family.js';
 
 const DEMO = new URLSearchParams(location.search).has('demo'), box = document.querySelector('#kid');
-const L = /^el/i.test(navigator.language || 'el') ? 0 : 1, t = p => p[L], esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let L = /^el/i.test(navigator.language || 'el') ? 0 : 1;
+const t = p => p[L], esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const clock = ms => new Date(ms).toLocaleTimeString(L ? 'en-GB' : 'el-GR', { hour: '2-digit', minute: '2-digit', hour12: false });
 const WHY = [['study', ['Διάβασμα', 'Homework']], ['game', ['Παιχνίδι', 'A game']], ['video', ['Βίντεο', 'A video']], ['friends', ['Φίλοι', 'Friends']]];
 let view = null, down = null, asking = false, why = 'other', mins = 30, bad = '';
@@ -39,7 +40,7 @@ box.addEventListener('click', async e => {
   if ('send' in s) { b.disabled = true; bad = ''; try { await wire.act('ask', { minutes: mins, why }); asking = false; } catch (x) { bad = t({ asked: ['Έχεις ήδη ρωτήσει. Περίμενε λίγο.', 'You have already asked. Wait a little.'], soon: ['Μόλις πήρες απάντηση. Δοκίμασε σε δέκα λεπτά.', 'You just got an answer. Try in ten minutes.'] }[x.error] || ['Δεν στάλθηκε. Δοκίμασε ξανά.', 'It was not sent. Try again.']); } }
   paint();
 });
-const got = v => { if (v.version && got.v && v.version !== got.v) return location.reload(); got.v = v.version; if (v.ask?.answer === 'yes' && view?.ask && !view.ask.answer && navigator.vibrate) navigator.vibrate([30, 60, 30]); view = v; down = null; paint(); };
+const got = v => { if (v.version && got.v && v.version !== got.v) return location.reload(); got.v = v.version; if (v.lang === 'el' || v.lang === 'en') { const nextL = v.lang === 'en' ? 1 : 0; if (nextL !== L) { L = nextL; document.documentElement.lang = v.lang; document.title = t(['Ο χρόνος μου', 'My time']); } } if (v.ask?.answer === 'yes' && view?.ask && !view.ask.answer && navigator.vibrate) navigator.vibrate([30, 60, 30]); view = v; down = null; paint(); };
 let wire; paint();
 if (DEMO) {
   const d = { name: t(['Νίκος', 'Nick']), color: 'gold', time: { used: 104, limit: 120, bonus: 0, left: 16, out: false, free: false, active: true }, bed: '22:00', closed: false, ask: null }, tell = () => got(structuredClone(d));

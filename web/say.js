@@ -69,7 +69,7 @@ export function whenOf(s, now = new Date()) {
   const take = (before, body, after = END) => { m = new RegExp(`(?<![\\p{L}\\p{N}])${before}${body}${after}`, 'u').exec(text); if (m) text = text.slice(0, m.index) + ' ' + text.slice(m.index + m[0].length); return m; };
   const span = before => { for (const [re, f] of LONG) if (take(before, re.source)) return Math.round(f(m)); return 0; };
 
-  if (take('', '(?:καθε\\s+(μερα|βραδυ|πρωι|νυχτα|καθημερινη)|every\\s+(day|night|evening|morning|weekday)|(καθημερινα|daily|nightly)|(?:τισ\\s+)?(καθημερινεσ|weekdays)|(?:τα\\s+)?(σαββατοκυριακα|weekends))')) { const w = m.slice(1).find(Boolean); days = { days: /καθημερινη|καθημερινεσ|weekday/.test(w) ? [1, 2, 3, 4, 5] : /σαββατο|weekend/.test(w) ? [0, 6] : [0, 1, 2, 3, 4, 5, 6], night: /βραδυ|νυχτα|night|evening/.test(w) }; }
+  if (take('', '(?:καθε\\s+(μερα|βραδυ|πρωι|νυχτα|καθημερινη|σαββατοκυριακο)|every\\s+(day|night|evening|morning|weekday|weekend)|(καθημερινα|daily|nightly)|(?:τισ\\s+)?(καθημερινεσ|weekdays)|(?:τα\\s+)?(σαββατοκυριακα|weekends))')) { const w = m.slice(1).find(Boolean); days = { days: /καθημερινη|καθημερινεσ|weekday/.test(w) ? [1, 2, 3, 4, 5] : /σαββατο|weekend/.test(w) ? [0, 6] : [0, 1, 2, 3, 4, 5, 6], night: /βραδυ|νυχτα|night|evening/.test(w) }; }
   const TILL = '(?:μεχρι|εωσ|ωσ|until|till|til)\\s+(?:και\\s+)?';
   if (take(TILL, CLOCK, '')) { to = clock(m, 1); if (!to) return bad(); }
   else for (const [re, min, tomorrow] of BY) if (take(TILL, re.source + (tomorrow ? '(?:\\s+(?:το\\s+)?(?:πρωι|morning))?' : ''))) { to = { min, both: false, tomorrow, part: 'set' }; break; }

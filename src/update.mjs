@@ -13,23 +13,27 @@ export const newer = (a, b) => { const x = String(a).split('.').map(Number), y =
 
 // Reads our own zip. A name that would land outside the folder stops everything.
 export function unzip(b) {
-  const out = new Map(); let e = b.length - 22; while (e >= 0 && b.readUInt32LE(e) !== 0x06054b50) e--;
-  if (e < 0) throw bad('update', 'not a zip');
-  let at = b.readUInt32LE(e + 16);
-  for (let n = b.readUInt16LE(e + 10); n > 0; n--) {
-    if (b.readUInt32LE(at) !== 0x02014b50) throw bad('update', 'broken zip');
-    const way = b.readUInt16LE(at + 10), packed = b.readUInt32LE(at + 20), size = b.readUInt32LE(at + 24), nl = b.readUInt16LE(at + 28), name = b.toString('utf8', at + 46, at + 46 + nl), local = b.readUInt32LE(at + 42);
-    if (size > 2e7) throw bad('update', 'too big');
-    const from = local + 30 + b.readUInt16LE(local + 26) + b.readUInt16LE(local + 28), raw = b.subarray(from, from + packed);
-    at += 46 + nl + b.readUInt16LE(at + 30) + b.readUInt16LE(at + 32);
-    if (name.endsWith('/')) continue;
-    const rel = name.replace(/^Diakoptis\//, '');
-    if (rel === name || !/^[\w.-]+(\/[\w.-]+)*$/.test(rel) || rel.split('/').some(p => /^\.+$/.test(p))) throw bad('update', 'odd name ' + name.slice(0, 40));
-    const body = way === 8 ? zlib.inflateRawSync(raw, { maxOutputLength: 2e7 }) : way === 0 ? Buffer.from(raw) : null;
-    if (!body || body.length !== size) throw bad('update', 'broken file ' + rel);
-    out.set(rel, body);
-  }
-  return out;
+  try {
+    const out = new Map(); let e = b.length - 22; while (e >= 0 && b.readUInt32LE(e) !== 0x06054b50) e--;
+    if (e < 0) throw bad('update', 'not a zip');
+    let at = b.readUInt32LE(e + 16);
+    for (let n = b.readUInt16LE(e + 10); n > 0; n--) {
+      if (at + 46 > b.length || b.readUInt32LE(at) !== 0x02014b50) throw bad('update', 'broken zip');
+      const way = b.readUInt16LE(at + 10), packed = b.readUInt32LE(at + 20), size = b.readUInt32LE(at + 24), nl = b.readUInt16LE(at + 28), name = b.toString('utf8', at + 46, at + 46 + nl), local = b.readUInt32LE(at + 42);
+      if (size > 2e7 || local + 30 > b.length) throw bad('update', 'too big');
+      const from = local + 30 + b.readUInt16LE(local + 26) + b.readUInt16LE(local + 28), raw = b.subarray(from, from + packed);
+      if (from + packed > b.length) throw bad('update', 'broken zip');
+      at += 46 + nl + b.readUInt16LE(at + 30) + b.readUInt16LE(at + 32);
+      if (name.endsWith('/')) continue;
+      const rel = name.replace(/^Diakoptis\//, '');
+      if (rel === name || !/^[\w.-]+(\/[\w.-]+)*$/.test(rel) || rel.split('/').some(p => /^\.+$/.test(p))) throw bad('update', 'odd name ' + name.slice(0, 40));
+      const body = way === 8 ? zlib.inflateRawSync(raw, { maxOutputLength: 2e7 }) : way === 0 ? Buffer.from(raw) : null;
+      if (!body || body.length !== size) throw bad('update', 'broken file ' + rel);
+      out.set(rel, body);
+    }
+    if (!out.size) throw bad('update', 'empty zip');
+    return out;
+  } catch (e) { throw e?.code === 'update' ? e : bad('update', 'broken zip'); }
 }
 
 export class Updater {

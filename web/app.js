@@ -481,7 +481,7 @@ function row(d, max) {
     own ? `<span class="bdg b-own">${esc(own.name)}</span>` : '',
     netBadge,
     band && d.online ? `<span class="bdg b-band">${esc(band)}</span>` : '',
-    d.blocked && d.until ? `<span class="bdg b-tm">${I.clock} ${esc(remText(d.until))}</span>` : d.end?.at > Date.now() ? `<span class="bdg b-tm">${I.clock} ${esc(remText(d.end.at))}</span>` : '',
+    d.blocked && d.until ? `<span class="bdg b-tm">${I.clock} <span data-rem="${d.until}">${esc(remText(d.until))}</span></span>` : d.end?.at > Date.now() ? `<span class="bdg b-tm">${I.clock} <span data-rem="${d.end.at}">${esc(remText(d.end.at))}</span></span>` : '',
   ].filter(Boolean).join('');
   const stText = use() && !d.blocked && !busy.has(d.id)
     ? [d.down + d.up >= 1 ? t(['Τώρα', 'Now']) + ' ' + speed(d.down + d.up) : '', t(['σήμερα', 'today']) + ' ' + amount(d.today)].filter(Boolean).join(', ').replace(/^σ/, 'Σ').replace(/^t/, 'T')
@@ -551,7 +551,7 @@ function paintNow() {
   if (document.documentElement.lang !== (L ? 'en' : 'el') || !paint.named) { paint.named = true; document.documentElement.lang = L ? 'en' : 'el'; for (const [q, n] of [['.stage', ['Το σπίτι', 'The house']], ['#nav', ['Ενότητες', 'Sections']], ['#net', ['Το δίκτυο', 'The network']], ['#family', ['Οικογένεια', 'Family']], ['#themeBtn', ['Θέμα', 'Theme']]]) $(q)?.setAttribute('aria-label', t(n)); }
   $('#mark').textContent = t(T.mark); document.title = (v.asks?.length ? `(${v.asks.length}) ` : '') + t(T.mark);
   $('#langBtn').textContent = t(T.lang); $('#langBtn').lang = L ? 'el' : 'en';
-  $('#phoneBtn').innerHTML = `${I.phone}<span>${esc(t(T.phone))}</span>`;
+  put1($('#phoneBtn'), `${I.phone}<span>${esc(t(T.phone))}</span>`);
   $('#phoneBtn').hidden = v.local === false || !!v.demo;
 
   // Top Router Status Pill
@@ -561,7 +561,7 @@ function paintNow() {
   const rName = v.router.dualActive ? `${(v.router.name || 'Router').replace(/^Cosmote /i, '')} + Deco`
     : (v.mesh?.ready && !v.router.primaryReady ? (v.mesh.name || 'TP-Link Deco') : (v.router.name || v.router.detected || t(['Κεντρικό router', 'Main router'])));
   const rMs = v.health?.routerMs ?? v.router.ms ?? v.mesh?.ms;
-  pill.innerHTML = `<span class="dot ${down || (v.router.error && !v.mesh?.ready) ? 'bad' : rOk ? '' : 'warn'}"></span><span>${esc(rName)}${rOk && rMs ? ` · ${rMs}ms` : ''}</span>`;
+  put1(pill, `<span class="dot ${down || (v.router.error && !v.mesh?.ready) ? 'bad' : rOk ? '' : 'warn'}"></span><span>${esc(rName)}${rOk && rMs ? ` · ${rMs}ms` : ''}</span>`);
 
   paintNet(v, near.filter(d => d.online).length);
 
@@ -690,9 +690,7 @@ function paintNow() {
 
   // One-tap scenes
   const scenes = v.scenes || [];
-  const guardOn = !!v.prefs?.guardNewDevices;
   put1($('#scenes'), whole && scenes.length ? `<div class="sec-head"><h2>${esc(t(['Με ένα πάτημα', 'One-tap scenes']))}</h2><button class="sec-add" type="button" data-scene-new>${I.plus} ${esc(t(['Νέο κουμπί', 'New button']))}</button></div><div class="scenes-grid">${scenes.map(sc => `<div class="scene-btn sc-${esc(sc.color || 'brick')} ${v.activeScene === sc.id ? 'is-active' : ''}" role="button" tabindex="0" title="${esc(sc.desc ? t(sc.desc) : t(sc.name))}" data-scene="${esc(sc.id)}"><span class="sc-ico">${ico(sc.icon)}</span><span><b>${esc(t(sc.name))}</b><small>${esc(sceneTime(sc))}</small></span><button class="sc-edit" type="button" data-scene-edit="${esc(sc.id)}" aria-label="${esc(t(['Επεξεργασία', 'Edit']))}">${I.edit}</button></div>`).join('')}</div>` : '');
-  paint.guard = `<div class="guard-bar ${guardOn ? 'is-on' : ''}"><span class="guard-ico">${I.shield}</span><div><b>${esc(t(['Κλείδωσε έξω άγνωστες συσκευές', 'Lock unknown devices out']))}</b><small>${esc(t(guardOn ? ['Όποια καινούρια συσκευή μπει στο Wi-Fi μένει χωρίς ίντερνετ μέχρι να την εγκρίνεις.', 'Any new device on the Wi-Fi stays without internet until you approve it.'] : ['Μια κλειστή συσκευή μπορεί να ξαναμπεί σαν «καινούρια». Με αυτό δεν περνάει.', 'A closed device can come back pretending to be new. This stops it.']))}</small></div><button class="sw" type="button" role="switch" aria-checked="${guardOn}" data-guard aria-label="${esc(t(['Κλείδωσε έξω άγνωστες συσκευές', 'Lock unknown devices out']))}"></button></div>`;
 
   // Quick Category Switches
   const G = [
@@ -898,13 +896,25 @@ sheet.addEventListener('close', () => {
   if ($('#toast').parentNode === sheet) document.body.append($('#toast')); openId = null; hunt = null; house.pick(null); fam.closed(); guide.closed(); settings.closed();
 });
 sheet.addEventListener('click', e => { if (e.target === sheet || e.target.closest('[data-x]')) shut(); });
-const show = html => { closePop(); fam.closed(); const el = $('#toast'), on = el.parentNode === sheet; if (on) el.remove(); sheet.innerHTML = `<div class="sheet">${html}</div>`; if (!sheet.open) sheet.showModal(); if (on || !el.hidden) sheet.append(el); sheet.scrollTop = 0; };
+const show = html => {
+  closePop(); tip.hidden = true; fam.closed();
+  const el = $('#toast'), on = el.parentNode === sheet;
+  // A way back stays within reach, in one line. A plain message has been read by now.
+  if (on) el.remove(); else if (!sheet.open) { if (el.querySelector('.undo')) el.querySelector('.later')?.remove(); else el.hidden = true; }
+  sheet.innerHTML = `<div class="sheet">${html}</div>`;
+  if (!sheet.open) sheet.showModal();
+  if (on || !el.hidden) sheet.append(el);
+  sheet.scrollTop = 0;
+};
+$('#toast').addEventListener('click', e => { if (!e.target.closest('button')) $('#toast').hidden = true; });
+addEventListener('scroll', () => { tip.hidden = true; }, { passive: true });
 const xBtn = () => `<button class="x" type="button" data-x aria-label="${esc(t(T.close))}">${I.x}</button>`;
 const tools = { t, esc, I, art, ROOM, KIND, show: h => show(h), xBtn, say, toast, wrong, toggle, put1, usable, isOn, lives, clock, status, view: () => view, wire: () => wire };
 Object.assign(tools, { lang: () => L, theme: () => themeMode, put: (...a) => put(...a), openFor: (...a) => openFor(...a), closeIn: (...a) => closeIn(...a), plan: s => plan(s), remText, scene: id => runScene(id), give: (id, m) => fam.give(id, m) });
 const fam = makeFamily(tools), guide = makeGuide(tools), order = makeOrder(tools), settings = makeSettings(tools);
 // Another place on the screen starts from its top.
 function tabTo(id) {
+  tip.hidden = true;
   const was = activeTab; activeTab = id; paint();
   if (innerWidth >= 1020) { if (was !== id) $('#panel').scrollTop = 0; } else if (id === 'home') scrollTo({ top: 0, behavior: 'smooth' }); else $('#panel').scrollIntoView({ block: 'start' });
 }
@@ -1028,7 +1038,7 @@ function cardLive() {
   const pts = h.map((v, i) => [i / Math.max(1, h.length - 1) * 300, 55 - v / top * 50]);
   const line = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('');
   s('cFlow').hidden = !flow() || d.kind === 'router';
-  s('cFlow').innerHTML = `<dl><div><dt>${esc(t(['Τώρα', 'Right now']))}</dt><dd>${esc(speed(d.down + d.up) || '0 KB/s')}</dd></div><div><dt>${esc(t(['Σήμερα', 'Today']))}</dt><dd>${esc(amount(d.today))}</dd></div></dl>${pts.length > 2 ? `<svg viewBox="0 0 300 58" preserveAspectRatio="none"><path class="a" d="${line}L300 58L0 58z"/><path class="l" d="${line}"/></svg>` : ''}`;
+  put1(s('cFlow'), `<dl><div><dt>${esc(t(['Τώρα', 'Right now']))}</dt><dd>${esc(speed(d.down + d.up) || '0 KB/s')}</dd></div><div><dt>${esc(t(['Σήμερα', 'Today']))}</dt><dd>${esc(amount(d.today))}</dd></div></dl>${pts.length > 2 ? `<svg viewBox="0 0 300 58" preserveAspectRatio="none"><path class="a" d="${line}L300 58L0 58z"/><path class="l" d="${line}"/></svg>` : ''}`);
 
   s('cMore').textContent = [
     d.dropMode === 'dual' && t(['Κλειστή και στα δύο routers', 'Closed on both routers']),
@@ -1087,10 +1097,11 @@ function sceneModal(id) {
   sheet.querySelector('#scForm').onsubmit = async e => {
     e.preventDefault();
     const tgt = target(); if (!tgt) return say(t(['Διάλεξε τουλάχιστον ένα.', 'Pick at least one.']));
-    const dur = $('#scDur').value;
+    const dur = $('#scDur').value, typed = $('#scName').value.trim();
     const scene = {
       id: ex?.id, builtin: ex?.builtin,
-      name: $('#scName').value.trim(),
+      name: ex && typed === t(ex.name) ? ex.name : typed,
+      desc: ex?.desc && typed === t(ex.name) ? ex.desc : undefined,
       icon: $('#scIcon').value, color: $('#scColor').value,
       mode: $('#scMode').value, target: tgt,
       minutes: dur === 'morning' ? 0 : Number(dur) || 0,
@@ -1157,9 +1168,10 @@ function personModal(id) {
       ${ex ? `<button class="btn danger" type="button" id="pDel">${I.trash} ${esc(t(['Διαγραφή μέλους', 'Delete member']))}</button>` : ''}
     </form>`);
   sheet.querySelector('#pDel')?.addEventListener('click', async () => {
-    const deviceIds = view.devices.filter(d => d.owner === ex.id).map(d => d.id), p = { id: ex.id, name: ex.name, color: ex.color, kid: ex.kid, limit: ex.limit, deviceIds };
+    const deviceIds = view.devices.filter(d => d.owner === ex.id).map(d => d.id), p = { id: ex.id, name: ex.name, color: ex.color, kid: ex.kid, limit: ex.limit, deviceIds }, with1 = l => (l || []).filter(s => s.target?.people?.includes(ex.id)), plans = with1(view.schedules).map(({ next, activeNow, ...s }) => s), scenes = with1(view.scenes);
     try { await wire.act('deletePerson', { id: ex.id }); } catch (x) { return say(wrong(x)); }
-    shut(); gone(ex.name, () => wire.act('savePerson', { person: p }));
+    // Their schedules and buttons come back with them.
+    shut(); gone(ex.name, async () => { await wire.act('savePerson', { person: p }); for (const schedule of plans) await wire.act('saveSchedule', { schedule }); for (const scene of scenes) await wire.act('saveScene', { scene }); });
   });
   sheet.querySelector('#pForm').onsubmit = async e => {
     e.preventDefault();
@@ -1278,7 +1290,8 @@ function importBackup() {
 
 /* ---- Global event delegation ---- */
 document.addEventListener('click', async e => {
-  // Close house popover if clicking outside it and outside house devices/rooms
+  // Close house popover & tooltip if clicking outside house
+  if (!tip.hidden && !e.target.closest('#house')) tip.hidden = true;
   if (!pop.hidden && !e.target.closest('#pop') && !e.target.closest('#house [data-id]') && !e.target.closest('#house [data-room-btn]')) {
     closePop();
   }
@@ -1468,12 +1481,10 @@ function setLang(to) {
 }
 $('#phoneBtn').onclick = phone;
 
-// Live countdown ticker for active timers strip (ticks every second without full re-render!)
+// Live countdown ticker (ticks every second when visible, zero work in background tabs)
 setInterval(() => {
-  for (const el of document.querySelectorAll('[data-cd]')) {
-    const until = Number(el.dataset.cd);
-    if (until) el.textContent = `${clock(until)} · ${remText(until)}`;
-  }
+  if (document.hidden) return;
+  for (const el of document.querySelectorAll('[data-rem]')) { const w = remText(+el.dataset.rem); if (el.textContent !== w) el.textContent = w; }
   for (const el of document.querySelectorAll('[data-in]')) { const w = inText(+el.dataset.in); if (el.textContent !== w) el.textContent = w; }
 }, 1000);
 
@@ -1483,6 +1494,7 @@ const got = v => {
   if (v.version && got.version && v.version !== got.version) return location.reload();
   got.version = v.version; down = null; view = v; takeRooms(v.rooms);
   if (v.prefs?.theme && !store.get('theme')) { themeMode = v.prefs.theme; sky(); }
+  if (v.prefs?.lang && !store.get('lang') && !DEMO) L = v.prefs.lang === 'en' ? 1 : 0;
   for (const d of v.devices) {
     if (d.kind === 'console' && !/nintendo|switch/i.test(d.name.join() + d.maker)) d.art = 'gamepad';
     const h = past.get(d.id) || past.set(d.id, []).get(d.id);

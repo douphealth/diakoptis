@@ -20,7 +20,7 @@ export function makeOrder(x) {
   const clear = () => { if (input()) input().value = ''; box.classList.remove('open'); draw(true); };
   const count = n => t([n === 1 ? '1 συσκευή' : `${n} συσκευές`, n === 1 ? '1 device' : `${n} devices`]);
   // Devices that would really change: protected ones stay on unless one is called by its own name, and nobody closes the phone in their own hand.
-  const real = (r, on) => { const l = r.ids.map(dev).filter(Boolean); return l.filter(d => (on ? !r.wait || d.blocked : d.id !== x.view().mine && (l.length === 1 || !d.protected))); };
+  const real = (r, on) => { const l = r.ids.map(dev).filter(Boolean); return l.filter(d => (on ? (r.on === null || (r.minutes && !r.wait) || d.blocked) : d.id !== x.view().mine && (l.length === 1 || !d.protected))); };
   const long = m => m % 60 ? (m < 60 ? t([m === 1 ? '1 λεπτό' : `${m} λεπτά`, m === 1 ? '1 minute' : `${m} minutes`]) : t([`${Math.floor(m / 60)} ώρ. ${m % 60} λεπτά`, `${Math.floor(m / 60)} h ${m % 60} min`])) : t([m === 60 ? '1 ώρα' : `${m / 60} ώρες`, m === 60 ? '1 hour' : `${m / 60} hours`]);
   const day = at => { const d = new Date(at), n = new Date(), days = Math.round((new Date(d).setHours(0, 0, 0, 0) - n.setHours(0, 0, 0, 0)) / 864e5); return days > 0 && d.getHours() >= 5 ? t([days === 1 ? 'αύριο ' : 'μεθαύριο ', days === 1 ? 'tomorrow ' : 'in two days ']) : ''; }, when = at => day(+at) + t(['στις ', 'at ']) + clock(+at);
 
@@ -30,7 +30,7 @@ export function makeOrder(x) {
     const b = (k, p, c = '') => `<button class="mini-btn ${c}" type="button" data-order="${k}">${esc(t(p))}</button>`, pick = l => `<div class="order-ideas">${l.map(([s, n]) => `<button type="button" data-order-idea="${esc(s)}">${esc(n)}</button>`).join('')}</div>`;
     const shown = l => l.length && l.length < 4 ? l.map(d => t(d.name)).join(', ') : count(l.length);
     if (r.kind === 'net') {
-      const l = real(r, r.on !== false), kept = r.on === false ? r.ids.length - l.length : 0, name = r.ids.length === 1 ? t(dev(r.ids[0]).name) : t(r.label);
+      const l = real(r, r.on !== false), kept = r.on === false ? r.ids.length - l.length : 0, name = r.ids.length === 1 ? t(dev(r.ids[0])?.name || r.label) : t(r.label);
       if (r.on === null) return act(I.devices, name, [r.ids.length > 1 ? shown(l) : '', r.minutes ? long(r.minutes) : ''].filter(Boolean).join(' · '), (r.minutes && r.person?.limit?.on ? b('give', ['Δώσε', 'Give'], 'mint') : '') + b('open', r.minutes ? ['Άνοιξε για τόσο', 'Open for that long'] : ['Άνοιξε', 'Open'], r.minutes && r.person?.limit?.on ? '' : 'mint') + b('close', r.minutes ? ['Κλείσε για τόσο', 'Close for that long'] : ['Κλείσε', 'Close'], 'brick'));
       if (!l.length) return note(r.on ? ['Είναι ήδη ανοιχτά.', 'Already open.'] : r.ids.length === 1 && r.ids[0] === x.view().mine ? ['Αυτή είναι η συσκευή που κρατάς. Αν κλείσει, δεν θα μπορείς να την ανοίξεις από εδώ.', 'This is the device in your hand. If it closes, you could not open it again from here.'] : ['Αυτές είναι προστατευμένες και μένουν ανοιχτές. Γράψε το όνομα της μίας που θέλεις.', 'These are protected and stay on. Write the name of the one you mean.']);
       const who = [r.ids.length > 1 ? shown(l) : '', kept ? t([kept === 1 ? '1 μένει ανοιχτή' : `${kept} μένουν ανοιχτές`, kept === 1 ? '1 stays on' : `${kept} stay on`]) : ''];

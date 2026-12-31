@@ -5,7 +5,11 @@ const run = a => new Promise(r => execFile('cmd.exe', ['/d', '/c', `chcp 65001>n
 const netsh = a => new Promise(r => execFile('netsh.exe', ['wlan', ...a], { windowsHide: true, timeout: 10000 }, e => r(!e)));
 // The words of netsh follow the language of Windows, so only the shape of a line is trusted.
 export const readNow = o => /^\s*SSID\s*:\s*(.+?)\s*$/m.exec(o)?.[1] || '';
-export const readCard = o => /^\s*[^:\r\n]+:\s*(.+?)\s*$/m.exec(o.slice(Math.max(0, o.search(/^\s{4}\S/m))))?.[1] || '';
+export const readCard = o => {
+  const blocks = String(o || '').split(/\r?\n\r?\n/);
+  const b = blocks.find(x => /^\s*SSID\s*:/m.test(x)) || blocks.find(x => /^ {4}\S/m.test(x)) || String(o || '');
+  return /^ {4}[^:\r\n]+:\s*(.+?)\s*$/m.exec(b)?.[1] || '';
+};
 export const readSaved = o => [...o.matchAll(/^ {4}\S[^:\r\n]*:[ \t]*(\S.*?)\s*$/gm)].map(m => m[1]);
 
 export const wifi = process.platform !== 'win32' ? null : {

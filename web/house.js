@@ -79,7 +79,7 @@ export class House {
     const { x, y, bw, roof, cols } = p, m = x + bw / 2, top = y - roof, l = x - 26, R = x + bw + 26, slope = roof / (bw / 2 + 26); let tiles = '';
     for (let i = 1; i < 8; i++) { const yy = top + roof * i / 8, half = (yy - top) / slope; let s = `M${(m - half).toFixed(1)} ${yy}`; const n = Math.round(half / 13); for (let k = 0; k < n * 2; k++) s += `q${(half / n / 2).toFixed(2)} 9 ${(half / n).toFixed(2)} 0`; tiles += `<path d="${s}" fill="none" stroke="#7c2f1f" stroke-width="2.3" opacity=".5"/>`; }
     const aw = cols === 3 ? 136 : 114, ah = cols === 3 ? 98 : 90, ay = y - 8;
-    return `<g class="chimney"><path d="M${m + bw * .24} ${top + roof * .16}h34v${roof * .5}h-34z" fill="#a9604d"/><path d="M${m + bw * .24 - 5} ${top + roof * .1}h44v11h-44z" fill="#c98a6d"/>${[0, 1, 2].map(i => `<circle class="smoke" style="animation-delay:${i * 1.7}s" cx="${m + bw * .24 + 17}" cy="${top + roof * .06}" r="9"/>`).join('')}</g>
+    return `<g class="chimney"><path d="M${m + bw * .24} ${top + roof * .16}h34v${roof * .5}h-34z" fill="#a9604d"/><path d="M${m + bw * .24 - 5} ${top + roof * .1}h44v11h-44z" fill="#c98a6d"/></g>
     <path d="M${l} ${y}L${m} ${top}L${R} ${y}z" fill="#b8553b"/><path d="M${m} ${top}L${R} ${y}H${m}z" fill="#000" opacity=".09"/>${tiles}
     <path d="M${l - 8} ${y + 4}L${m} ${top - 3}L${R + 8} ${y + 4}" fill="none" stroke="#8f3d29" stroke-width="13" stroke-linejoin="round" stroke-linecap="round"/>
     <path d="M${l - 8} ${y + 1}L${m} ${top - 6}" fill="none" stroke="#e08a63" stroke-width="3" stroke-linecap="round" opacity=".8"/>
@@ -91,6 +91,7 @@ export class House {
   }
   #html(list) {
     const p = this.p = this.#plan(), { x, y, bw, bh, cols, rows, W } = p;
+    this.el.style.setProperty('--house-ar', `${W}/${p.H + 98}`);
     // The six rooms everyone starts with keep their well-known places; a house with rooms of its own follows the order of the owner.
     const first = this.rooms.length === 6 && SIX.every(r => this.rooms.some(x => x.id === r.id && x.look === r.look)), order = first ? (cols === 3 ? ROOM_ORDER : ['bedroom', 'kids', 'kitchen', 'office', 'living', 'hall']) : this.rooms.map(r => r.id), look = Object.fromEntries(this.rooms.map(r => [r.id, r.look]));
     const cell = i => [x + T + (i % cols) * (RW + T), y + T + Math.floor(i / cols) * (RH + T)], at = id => { const i = order.indexOf(id); return [x + T + (i % cols) * (RW + T), y + T + Math.floor(i / cols) * (RH + T)]; };
@@ -189,7 +190,7 @@ export class House {
   #fit() { const b = this.el.getBoundingClientRect(), q = Math.min(2, devicePixelRatio || 1); this.canvas.width = b.width * q; this.canvas.height = b.height * q; const k = Math.min(b.width / this.p.W, b.height / this.p.H); this.t = { k: k * q, x: (b.width - this.p.W * k) / 2 * q, y: (b.height - this.p.H * k) * q }; }
   static flow(kb) { return kb <= 0 ? { every: 2400, time: 2600, size: 2.0 } : { every: Math.max(65, 1400 / (1 + kb / 45)), time: Math.max(850, 2400 - Math.log10(1 + kb) * 480), size: 2.2 + Math.min(2.0, Math.log10(1 + kb) * .52) }; }
   #run() {
-    cancelAnimationFrame(this.raf);
+    cancelAnimationFrame(this.raf); this.el.classList.toggle('is-away', !this.seen);
     if (calm.matches) { this.g.setTransform(1, 0, 0, 1, 0, 0); this.g.clearRect(0, 0, 1e4, 1e4); return; }
     if (document.hidden || !this.seen || document.querySelector('#sheet')?.open) return;
     let prev = performance.now();
@@ -207,7 +208,13 @@ export class House {
         if (this.beads.length < 210) this.beads.push({ id, a: 0, time: f.time, size: f.size * (.75 + Math.random() * .5), sway: (Math.random() - .5) * 46, hot: kb > 450 });
       }
       g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, this.canvas.width, this.canvas.height);
-      g.setTransform(t.k, 0, 0, t.k, t.x, t.y); g.globalCompositeOperation = 'lighter';
+      g.setTransform(t.k, 0, 0, t.k, t.x, t.y);
+      // The smoke of the chimney. Drawn here, so that the picture of the house itself does not have to be painted again for it.
+      if (this.p) for (let i = 0; i < 3; i++) {
+        const u = ((now - i * 1700) / 6000 % 1 + 1) % 1, x = this.p.x + this.p.bw * .74 + 17 + 34 * u, y = this.p.y - this.p.roof * .94 - 90 * u;
+        g.globalAlpha = u < .2 ? u * 1.3 : .26 * (1 - (u - .2) / .8); g.fillStyle = '#fff'; g.beginPath(); g.arc(x, y, 9 * (1 + 1.3 * u), 0, 7); g.fill();
+      }
+      g.globalCompositeOperation = 'lighter';
 
       this.beads = this.beads.filter(b => {
         b.a += dt / b.time;

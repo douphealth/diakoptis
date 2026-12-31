@@ -25,7 +25,7 @@ export function tcpPing(host, port, ms = 2000) {
 export async function whereAmI() {
   const own = Object.entries(os.networkInterfaces()).flatMap(([n, l]) => (l || []).filter(a => a.family === 'IPv4' && !a.internal && isHome(a.address)).map(a => ({ ...a, card: n })));
   let ways = [];
-  if (process.platform === 'win32') ways = [...(await run('route', ['print', '-4', '0.0.0.0'])).matchAll(/^\s*0\.0\.0\.0\s+0\.0\.0\.0\s+(\d+\.\d+\.\d+\.\d+)\s+(\d+\.\d+\.\d+\.\d+)/gm)].map(m => [m[1], m[2]]);
+  if (process.platform === 'win32') ways = [...(await run('route', ['print', '-4', '0.0.0.0'])).matchAll(/^\s*0\.0\.0\.0\s+0\.0\.0\.0\s+(\d+\.\d+\.\d+\.\d+)\s+(\d+\.\d+\.\d+\.\d+)(?:\s+(\d+))?/gm)].sort((a, b) => (Number(a[3]) || 9999) - (Number(b[3]) || 9999)).map(m => [m[1], m[2]]);
   else { const t = await run(process.platform === 'darwin' ? 'route' : 'ip', process.platform === 'darwin' ? ['-n', 'get', 'default'] : ['-4', 'route', 'show', 'default']), g = /(?:gateway:|via)\s*(\d+\.\d+\.\d+\.\d+)/.exec(t); if (g) ways = [[g[1], '']]; }
   for (const [gate, via] of ways) { const a = own.find(x => x.address === via) || own.find(x => x.address.split('.').slice(0, 3).join('.') === gate.split('.').slice(0, 3).join('.')); if (a && isHome(gate)) return { ip: a.address, mac: cleanMac(a.mac), router: gate }; }
   return own[0] ? { ip: own[0].address, mac: cleanMac(own[0].mac), router: own[0].address.replace(/\d+$/, '1') } : null;

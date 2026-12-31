@@ -37,12 +37,15 @@ export class Openwrt extends Box {
   }
   async #ours() { const r = await this.#call('uci', 'get', { config: 'firewall', type: 'rule' }); return Object.entries(r.values || {}).filter(([, v]) => String(v.name || '').startsWith(TAG)).map(([id, v]) => ({ id, mac: mac([].concat(v.src_mac || [])[0]), on: v.enabled !== '0' })); }
   async rules() { return (await this.#ours()).filter(r => r.on).map(r => ({ mac: r.mac, name: '', type: '' })); }
+  async before() { this.snap = await this.#ours(); }
   async change(d, on) {
-    for (const r of (await this.#ours()).filter(r => r.mac === d.mac)) await this.#call('uci', 'delete', { config: 'firewall', section: r.id });
+    const list = this.snap || await this.#ours();
+    for (const r of list.filter(r => r.mac === d.mac)) await this.#call('uci', 'delete', { config: 'firewall', section: r.id });
     if (on) await this.#call('uci', 'add', { config: 'firewall', type: 'rule', values: { name: TAG + d.mac, src: '*', dest: 'wan', proto: 'all', src_mac: [d.mac], target: 'REJECT' } });
   }
   // The firewall lets go on what had already begun. On the Wi-Fi the device is dropped once; for the rest the router is asked to end its open connections, if it can.
   async after(todo, on) {
+    this.snap = null;
     await this.#call('uci', 'apply', { rollback: false, timeout: 10 });
     for (let i = 0; i < 6; i++) { await new Promise(r => setTimeout(r, 400)); const o = new Set((await this.#ours().catch(() => [])).map(r => r.mac)); if (todo.every(d => o.has(d.mac) === on)) break; }
     // A video that is already playing would play on: the Wi-Fi drops the device once, and it comes back without internet.

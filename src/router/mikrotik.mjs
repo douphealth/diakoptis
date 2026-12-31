@@ -30,17 +30,23 @@ export class Mikrotik extends Box {
   }
   async #ours(six) { return (await (six ? this.#maybe('ipv6/firewall/filter') : this.#rest('ip/firewall/filter')) || []); }
   async rules() { return (await this.#ours()).filter(r => String(r.comment || '').startsWith(TAG) && r.disabled !== 'true').map(r => ({ mac: mac(r['src-mac-address']), name: '', type: '' })); }
+  async before() { this.rules4 = await this.#ours(false); this.rules6 = await this.#ours(true); }
   async change(d, on) {
-    for (const six of [false, true]) {
-      const base = six ? 'ipv6/firewall/filter' : 'ip/firewall/filter', all = await this.#ours(six), mine = all.filter(r => String(r.comment || '').startsWith(TAG) && mac(r['src-mac-address']) === d.mac);
+    for (const [six, key] of [[false, 'rules4'], [true, 'rules6']]) {
+      const base = six ? 'ipv6/firewall/filter' : 'ip/firewall/filter', all = this[key] || await this.#ours(six), mine = all.filter(r => String(r.comment || '').startsWith(TAG) && mac(r['src-mac-address']) === d.mac);
       try {
         for (const r of mine) await this.#rest(`${base}/${encodeURIComponent(r['.id'])}`, 'DELETE');
-        if (on) { const first = all.find(r => r.dynamic !== 'true' && !mine.includes(r)); await this.#rest(base, 'PUT', { chain: 'forward', action: 'drop', 'src-mac-address': d.mac, comment: TAG + d.mac, ...(first ? { 'place-before': first['.id'] } : {}) }); }
+        if (this[key] && mine.length) this[key] = all.filter(r => !mine.includes(r));
+        if (on) { const first = (this[key] || all).find(r => r.dynamic !== 'true' && !mine.includes(r)); await this.#rest(base, 'PUT', { chain: 'forward', action: 'drop', 'src-mac-address': d.mac, comment: TAG + d.mac, ...(first ? { 'place-before': first['.id'] } : {}) }); }
       } catch (e) { if (!six) throw e; }
     }
+  }
+  async after(todo, on) {
+    this.rules4 = this.rules6 = null;
     // What is already flowing goes around the rules: those connections end now.
-    const ip = this.known.get(d.mac)?.ip; if (!on || !ip) return;
-    for (const c of (await this.#maybe('ip/firewall/connection')).filter(c => String(c['src-address'] || '').split(':')[0] === ip).slice(0, 150)) await this.#rest(`ip/firewall/connection/${encodeURIComponent(c['.id'])}`, 'DELETE').catch(() => {});
+    if (!on) return;
+    const ips = new Set(todo.map(d => this.known.get(d.mac)?.ip).filter(Boolean)); if (!ips.size) return;
+    for (const c of (await this.#maybe('ip/firewall/connection')).filter(c => ips.has(String(c['src-address'] || '').split(':')[0])).slice(0, 200)) await this.#rest(`ip/firewall/connection/${encodeURIComponent(c['.id'])}`, 'DELETE').catch(() => {});
   }
   async restart() { await this.#rest('system/reboot', 'POST', {}); return true; }
 }

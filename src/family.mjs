@@ -132,18 +132,19 @@ export class Family {
   kidOf(same, key) { return Object.entries(this.d.kidKeys).find(([pid, k]) => same(key, k) && this.d.people.some(p => p.id === pid))?.[0] || null; }
   kidView(pid) {
     const p = this.person(pid), a = this.lastAsk(pid), shut = this.devicesOf(pid);
-    return { v: 2, kid: true, name: p.name, color: p.color, time: this.today(p), closed: !!shut.length && shut.every(m => this.home.isCut(m)), bed: this.home.bedtime(pid), soon: shut.map(m => this.d.ends[m] ? this.home.later.at(m) : 0).filter(t => t > Date.now()).sort((a, b) => a - b)[0] || 0,
+    return { v: 2, kid: true, lang: this.d.prefs?.lang || '', name: p.name, color: p.color, time: this.today(p), closed: !!shut.length && shut.every(m => this.home.isCut(m)), bed: this.home.bedtime(pid), soon: shut.map(m => this.d.ends[m] ? this.home.later.at(m) : 0).filter(t => t > Date.now()).sort((a, b) => a - b)[0] || 0,
       ask: a && { minutes: a.minutes, answer: a.answer || '', given: a.given || 0, at: a.at, answered: a.answered || 0 }, week: this.week(p).days, at: Date.now() };
   }
 
   /* ---- the week, in plain numbers ---- */
   week(p) {
     const days = [], base = this.now; let prev = 0, prevDays = 0; const top = {};
+    const owned = Object.entries(this.d.devices).filter(([, k]) => k.owner === p.id).map(([m]) => m);
     for (let i = 13; i >= 0; i--) {
       const t = base - i * 864e5, r = this.d.time[dayKey(t)], min = Math.round((r?.p?.[p.id] || 0) / 60);
       if (i > 6) { if (r) { prev += min; prevDays++; } continue; }
       days.push({ day: dayKey(t), w: weekday(t), min, limit: r?.lim?.[p.id] ?? null, known: !!r });
-      for (const [m, s] of Object.entries(r?.d || {})) if (this.d.devices[m]?.owner === p.id) top[m] = (top[m] || 0) + s;
+      if (r?.d) for (const m of owned) { const s = r.d[m]; if (s) top[m] = (top[m] || 0) + s; }
     }
     return { days, prev: prevDays >= 5 ? prev : null, top: Object.entries(top).map(([id, s]) => ({ id, min: Math.round(s / 60) })).filter(x => x.min > 0).sort((a, b) => b.min - a.min).slice(0, 3) };
   }

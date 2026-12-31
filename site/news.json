@@ -1,4 +1,8 @@
 {
+  "2.1.1": [
+    "Πιο γρήγορο, και πιο σταθερό: τα πατήματα φτάνουν νωρίτερα στο router, ο χρόνος που τελειώνει δίνει ομαλά τη θέση του στο πρόγραμμα, και ένα μέλος που σβήστηκε κατά λάθος γυρίζει με όλα του.",
+    "Faster and steadier: presses reach the router sooner, a timer that ends hands over smoothly to the schedule, and a person deleted by mistake comes back with everything that was theirs."
+  ],
   "2.1.0": [
     "Βλέπεις τι ακολουθεί και το αλλάζεις με ένα πάτημα, ανοίγεις ή κλείνεις κάτι για λίγο, γράφεις ολόκληρο πρόγραμμα με μια φράση, και το πρόγραμμα προτείνει να κάνει μόνο του ό,τι κάνεις κάθε βράδυ.",
     "See what comes next and change it with one press, open or close something for a while, write a whole schedule in one sentence, and let it offer to do by itself what you do every evening."

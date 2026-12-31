@@ -35,12 +35,13 @@ export class Keenetic extends Box {
     });
   }
   async rules() { return (await this.#hosts()).filter(h => h.access === 'deny').map(h => ({ mac: mac(h.mac), name: h.name || h.hostname || '', type: '' })); }
+  async before(on) { this.snap = on ? await this.#hosts() : null; }
   async change(d, on) {
     const m = d.mac.toLowerCase();
     // A rule holds only for a device the router has written down.
-    if (on && !this.noted?.has(m)) { const h = (await this.#hosts()).find(x => mac(x.mac) === d.mac); if (!h || !h.registered) await this.#rci('known/host', { name: (h?.name || h?.hostname || d.name || d.mac).slice(0, 60), mac: m }).catch(e => { if (e.code === 'session') throw e; }); (this.noted ||= new Set()).add(m); }
+    if (on && !this.noted?.has(m)) { const h = (this.snap || await this.#hosts()).find(x => mac(x.mac) === d.mac); if (!h || !h.registered) await this.#rci('known/host', { name: (h?.name || h?.hostname || d.name || d.mac).slice(0, 60), mac: m }).catch(e => { if (e.code === 'session') throw e; }); (this.noted ||= new Set()).add(m); }
     await this.#rci('ip/hotspot/host', { mac: m, [on ? 'deny' : 'permit']: true });
   }
-  async after() { await this.#rci('system/configuration/save', {}); }
+  async after() { this.snap = null; await this.#rci('system/configuration/save', {}); }
   async restart() { await this.#rci('system/reboot', {}); return true; }
 }

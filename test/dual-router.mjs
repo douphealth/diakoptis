@@ -174,6 +174,8 @@ try {
     assert.deepEqual(readSaved(en), ['Home: 5G', 'ΣΠΙΤΙ']);
     const el = '\nΥπάρχει 1 διασύνδεση στο σύστημα:\n\n    Όνομα                   : Wi-Fi 2\n    Περιγραφή            : Intel\n    Κατάσταση                  : συνδεδεμένο\n    SSID                   : ΣΠΙΤΙ\n    BSSID                  : 00:00:00:00:00:01\n';
     assert.equal(readNow(el), 'ΣΠΙΤΙ'); assert.equal(readCard(el), 'Wi-Fi 2');
+    const multi = '\nThere are 2 interfaces on the system:\n\n    Name                   : Wi-Fi 3\n    State                  : disconnected\n\n    Name                   : Wi-Fi\n    State                  : connected\n    SSID                   : HOME-DECO\n';
+    assert.equal(readNow(multi), 'HOME-DECO'); assert.equal(readCard(multi), 'Wi-Fi');
 
     // Explicit Emergency Mesh Gateway Cut works cleanly!
     await home.cutMeshGateway(false, 60);

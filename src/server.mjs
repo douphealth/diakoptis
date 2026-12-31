@@ -31,10 +31,17 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
   const phoneLink = () => lan() && phone ? `http://${lan()}:${phone.address().port}/#${keep.d.phoneKey}` : null;
   const at = (ip, p, page = '', key = keep.d.phoneKey) => `http://${ip}:${p}/${page}#${key}`;
   const farLink = () => away ? at(away.ip, away.srv.address().port) : null;
-  const see = s => JSON.stringify(s.kid ? { ...home.family.kidView(s.kid), version: VERSION } : { ...home.view(s.ip), version: VERSION, update: s.local ? updates.view : undefined, push: s.local ? notes.phone : undefined, far: s.local ? { found: !!(away || far()), link: farLink() } : undefined, local: s.local, autostart: s.local ? withWindows : undefined, phone: s.local ? { on: !!phone, link: phoneLink() } : undefined });
+  const drop = s => { clearInterval(s.beat); if (streams.delete(s) && !s.kid) home.watch(-1); try { s.res.end(); } catch {} };
+  const see = (s, base = null) => {
+    if (s.kid) return JSON.stringify({ ...home.family.kidView(s.kid), version: VERSION });
+    const v = base || home.view(s.ip), mine = base ? (v.devices.find(d => d.ip && d.ip === s.ip)?.id || null) : v.mine;
+    return JSON.stringify({ ...v, mine, version: VERSION, update: s.local ? updates.view : undefined, push: s.local ? notes.phone : undefined, far: s.local ? { found: !!(away || far()), link: farLink() } : undefined, local: s.local, autostart: s.local ? withWindows : undefined, phone: s.local ? { on: !!phone, link: phoneLink() } : undefined });
+  };
   home.on('change', () => {
-    for (const s of [...streams]) {
-      try { s.res.write(`data: ${see(s)}\n\n`); } catch { streams.delete(s); s.res.end(); }
+    const live = [...streams]; if (!live.length) return;
+    const base = live.some(s => !s.kid) ? home.view() : null;
+    for (const s of live) {
+      try { s.res.write(`data: ${see(s, base)}\n\n`); } catch { drop(s); }
     }
   });
 
@@ -129,15 +136,18 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
       if (url.pathname === '/api/version' && q.method === 'GET') return send(200, { version: VERSION });
       if (url.pathname === '/api/live' && q.method === 'GET') {
         s.writeHead(200, { ...SAFE, 'Content-Type': 'text/event-stream' });
-        const me = { res: s, ip, local, kid }; streams.add(me); if (!kid) home.watch(1);
-        try { s.write(`data: ${see(me)}\n\n`); } catch {}
-        const beat = setInterval(() => { try { s.write(': \n\n'); } catch {} }, 15000);
-        s.on('close', () => { clearInterval(beat); if (streams.delete(me) && !kid) home.watch(-1); });
+        const me = { res: s, ip, local, kid, beat: null }; streams.add(me); if (!kid) home.watch(1);
+        me.beat = setInterval(() => { try { s.write(': \n\n'); } catch { drop(me); } }, 15000);
+        me.beat.unref?.();
+        s.on('close', () => drop(me));
+        try { s.write(`data: ${see(me)}\n\n`); } catch { drop(me); }
         return;
       }
       if (url.pathname === '/api/do' && q.method === 'POST') {
-        let t = ''; q.setEncoding('utf8'); q.on('data', c => { t += c; if (t.length > 131072) q.destroy(); });
+        let t = '', big = false; q.setEncoding('utf8'); q.on('error', () => {});
+        q.on('data', c => { if (big) return; t += c; if (t.length > 131072) { big = true; send(413, { error: 'invalid' }); q.destroy(); } });
         q.on('end', async () => {
+          if (big) return;
           try {
             const b = JSON.parse(t), list = kid ? kidActs : acts, f = Object.hasOwn(list, b.act) && list[b.act];
             if (!f) return send(400, { error: 'act' });
@@ -174,8 +184,9 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
       for (const s of [...streams]) if (!s.local) s.res.end();
       p.close(); p.closeAllConnections?.(); setFar(false);
     } else {
+      const ip = lan(); if (!ip) throw Object.assign(new Error('nonet'), { code: 'nonet' });
       const p = http.createServer(handler(false));
-      await new Promise((ok, no) => { p.once('error', no); p.listen(phonePort, lan(), ok); });
+      await new Promise((ok, no) => { p.once('error', no); p.listen(phonePort, ip, ok); });
       phone = p; await setFar(true);
     }
     keep.d.phone = on; keep.saveNow(); home.push();
@@ -194,7 +205,7 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
     listen: () => new Promise((ok, no) => { main.once('error', no); main.listen(port, '127.0.0.1', () => ok(main.address().port)); }),
     setPhone, phoneLink,
     farLink,
-    close: () => { clearInterval(lookFar); clearInterval(lookNew); away?.srv.close(); away?.srv.closeAllConnections?.(); for (const s of streams) s.res.end(); main.close(); main.closeAllConnections?.(); phone?.close(); phone?.closeAllConnections?.(); },
+    close: () => { clearInterval(lookFar); clearInterval(lookNew); away?.srv.close(); away?.srv.closeAllConnections?.(); for (const s of [...streams]) drop(s); main.close(); main.closeAllConnections?.(); phone?.close(); phone?.closeAllConnections?.(); },
   };
 }
 

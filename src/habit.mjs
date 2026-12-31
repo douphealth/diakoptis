@@ -13,13 +13,13 @@ export class Habit {
     this.seen = null;
   }
   no(ids) { const now = +this.home.getNow(); for (const m of ids) this.home.keep.d.habitNo[m] = now; this.seen = null; this.home.keep.saveNow(); this.home.push(); return true; }
-  #covered() {
-    const all = new Set(); for (const s of this.home.keep.d.schedules) for (const m of this.home.resolveTarget(s.target, { includeOffline: true, includeProtected: true })) all.add(m);
+  #covered(from = null) {
+    const all = new Set(); for (const s of this.home.keep.d.schedules) for (const m of this.home.resolveTarget(s.target, { includeOffline: true, includeProtected: true, from })) all.add(m);
     return all;
   }
-  view() {
+  view(from = null) {
     const now = +this.home.getNow(), d = this.home.keep.d, sig = Math.floor(now / 6e5) + '|' + d.schedules.length; if (this.seen?.sig === sig) return this.seen.hint;
-    const found = [], covered = Object.keys(d.habits).length ? this.#covered() : null;
+    const found = [], covered = Object.keys(d.habits).length ? this.#covered(from) : null;
     for (const [m, list] of Object.entries(d.habits)) {
       const l = list.filter(t => now - t < SPAN); if (!l.length || !d.devices[m]) { delete d.habits[m]; continue; }
       if (l.length < DAYS || covered.has(m) || now - (d.habitNo[m] || 0) < QUIET) continue;

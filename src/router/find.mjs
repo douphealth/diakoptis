@@ -35,17 +35,20 @@ export const wayOut = () => new Promise(r => {
 });
 
 // Quick title sniff for unknown routers so the UI can show what router is there and link to it.
-export async function probeTitle(host) {
-  for (const [lib, port] of [[https, 443], [http, 80]]) {
+export async function probeTitle(host, doors = [[https, 443], [http, 80]]) {
+  for (const [lib, port] of doors) {
     const title = await new Promise(res => {
+      let done = false, b = '';
+      const finish = () => {
+        if (done) return; done = true;
+        const t = (/<title[^>]*>([\s\S]*?)<\/title>/i.exec(b) || [])[1]?.replace(/\s+/g, ' ').trim() || '';
+        res(t.slice(0, 60));
+      };
       const q = lib.request({ host, port, path: '/', method: 'GET', rejectUnauthorized: false, timeout: 2000 }, s => {
-        let b = ''; s.on('data', c => { b += c; if (b.length > 8192) q.destroy(); });
-        s.on('end', () => {
-          const t = (/<title[^>]*>([\s\S]*?)<\/title>/i.exec(b) || [])[1]?.replace(/\s+/g, ' ').trim() || '';
-          res(t.slice(0, 60));
-        });
+        s.on('data', c => { b += c; if (/<\/title>/i.test(b) || b.length > 16384) { finish(); q.destroy(); } });
+        s.on('end', finish);
       });
-      q.on('timeout', () => { q.destroy(); res(''); }); q.on('error', () => res('')); q.end();
+      q.on('timeout', () => { finish(); q.destroy(); }); q.on('error', finish); q.end();
     });
     if (title) return title;
   }

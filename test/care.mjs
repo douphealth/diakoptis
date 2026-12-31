@@ -13,6 +13,7 @@ import { Home, scheduleNext, scheduleWindowKey } from '../src/home.mjs';
 import { serve } from '../src/server.mjs';
 import { standGuard } from '../src/guard.mjs';
 import { Netgear } from '../src/router/netgear.mjs';
+import { probeTitle } from '../src/router/find.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'diakoptis-care-')), wait = ms => new Promise(r => setTimeout(r, ms));
 const until = async (f, ms = 5000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await f()) return true; await wait(25); } return false; };
@@ -42,7 +43,40 @@ const got = (port, p, raw) => new Promise(r => { const s = net.connect(port, '12
 try {
   await Promise.all([
     // An odd address asked by anyone on the computer does not take the program down.
-    (async () => { const { home, keep } = await make('odd'), s = serve(home, keep, { port: 0, notes: { tell: async () => {} } }), p = await s.listen(); assert.equal(await got(p, '//'), 400); assert.equal(await got(p, '/%'), 400); assert.equal(await got(p, '/'), 200); s.close(); home.stop(); })(),
+    (async () => { const { home, keep } = await make('odd'), s = serve(home, keep, { port: 0, lan: () => '', notes: { tell: async () => {} } }), p = await s.listen(); assert.equal(await got(p, '//'), 400); assert.equal(await got(p, '/%'), 400); assert.equal(await got(p, '/'), 200); await assert.rejects(s.setPhone(true), { code: 'nonet' }); s.close(); home.stop(); })(),
+
+    // SSE stream cleanup never leaks watchers, and broadcast shares one view across multiple streams.
+    (async () => {
+      const { home, keep } = await make('sse'), s = serve(home, keep, { port: 0, notes: { tell: async () => {} } }), p = await s.listen();
+      const open = () => new Promise((ok, no) => { const q = http.get({ host: '127.0.0.1', port: p, path: '/api/live', headers: { 'X-Home': '1' } }, r => { r.once('data', () => ok(q)); }); q.on('error', no); });
+      const c1 = await open(), c2 = await open(); assert.equal(home.watchers, 2);
+      c1.destroy(); c2.destroy(); assert.ok(await until(() => home.watchers === 0), 'watchers return to 0');
+      s.close(); home.stop();
+    })(),
+
+    // Timer ending at the exact start of a schedule hands over silently without opening and re-closing on the router; protecting or deleting a person opens what their schedule/limit cut.
+    (async () => {
+      const { home, box, keep, t } = await make('handover', '2026-12-29T21:00:00');
+      await home.net([TAB], false, 60); keep.d.until[TAB] = Date.now() - 1000;
+      const sch = home.saveSchedule({ name: 'Νύχτα', start: '22:00', end: '07:00', target: { kinds: ['tablet'] } });
+      t.now = new Date('2026-12-29T22:00:00').getTime();
+      const calls = box.calls; await home.tick(); assert.equal(box.calls, calls, 'stays closed without a flicker'); assert.ok(box.bl.has(TAB)); assert.deepEqual([keep.d.until[TAB], keep.d.schedCut[TAB]], [undefined, sch.id], 'now it belongs to the schedule');
+      home.edit(TAB, { protected: true }); assert.ok(await until(() => !box.bl.has(TAB)), 'protecting opens what a schedule had closed');
+      home.deleteSchedule(sch.id);
+      const p = home.savePerson({ name: 'Παιδί', kid: true, deviceIds: [PHONE], limit: { on: true, week: 10, weekend: 10 } });
+      const sc2 = home.saveSchedule({ name: 'Ώρα', start: '21:00', end: '23:00', target: { people: [p.id] } });
+      assert.ok(await until(() => box.bl.has(PHONE)));
+      home.deletePerson(p.id);
+      assert.ok(await until(() => !box.bl.has(PHONE)), 'deleting person opens their scheduled devices');
+      assert.deepEqual(keep.d.schedules.find(x => x.id === sc2.id).target.people, [], 'stale person id cleaned from schedule');
+      home.stop();
+    })(),
+
+    // The name of an unknown router is read from a long page too, and from one that never ends.
+    (async () => {
+      const srv = http.createServer((q, r) => { r.writeHead(200, { 'Content-Type': 'text/html' }); r.write('<html><head><title>Big\n Router 9000</title></head><body>' + 'x'.repeat(30000)); }); await new Promise(ok => srv.listen(0, '127.0.0.1', ok));
+      const from = Date.now(); assert.equal(await probeTitle('127.0.0.1', [[http, srv.address().port]]), 'Big Router 9000'); assert.ok(Date.now() - from < 1500, 'without waiting for the end'); srv.close(); srv.closeAllConnections();
+    })(),
 
     // Opened while the computer sits on the Wi-Fi that does not see the Deco: it opens as soon as the Deco is back.
     (async () => {
