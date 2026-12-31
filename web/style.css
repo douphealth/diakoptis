@@ -287,7 +287,7 @@ html.night .hop.is-warn .hop-ico,html.dusk .hop.is-warn .hop-ico{color:var(--gol
 .rm-card.is-cut{background:var(--card2);border-color:var(--line)}
 .rm-open{align-self:stretch;display:grid;align-content:center;gap:3px;text-align:left;padding:12px 0 12px 14px;min-width:0;border-radius:18px}
 .rm-open b{font-size:17px;font-weight:800;line-height:1.15;overflow-wrap:anywhere}
-.rm-open span{font-size:13.5px;color:var(--soft);line-height:1.25}
+.rm-open span{font-size:13.5px;color:var(--soft);line-height:1.25;overflow-wrap:anywhere}
 .rm-card.is-cut .rm-open span{color:var(--shut);font-weight:650}
 .lock{width:46px;height:46px;border-radius:50%;display:grid;place-items:center;background:var(--gold-soft);color:#9a5d04;flex:none}
 html.night .lock,html.dusk .lock{color:var(--gold)}

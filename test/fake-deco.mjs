@@ -18,6 +18,7 @@ export async function fakeDeco({ password = 'let-me-in', clients = [], nodes = [
       if (stok !== st.stok || !(q.headers.cookie || '').includes(st.stok) || f.h !== hash || +f.s !== st.seq + data.length) { s.writeHead(403); return s.end('no'); }
       if (st.expired) { const how = st.expired; st.expired = ''; st.stok = null; return out(how === 'plain' ? { error_code: -5002 } : seal({ error_code: -5002, result: {} })); }
       if (!/json/.test(q.headers['content-type'])) return out(seal({ error_code: 1, msg: 'no such callback' })); const b = unseal(data); st.log.push(form + ' ' + b.operation);
+      if (form === 'client_list' && st.slow && !q.waited) { q.waited = true; st.lists = (st.lists || 0) + 1; return setTimeout(() => out(seal({ error_code: 0, result: { client_list: st.clients.map(c => ({ ...c, name: '', online: true })) } })), st.slow); }
       if (form === 'client_list') return out(seal({ error_code: 0, result: { client_list: st.clients.filter(c => !st.blocked.has(c.mac)).map(c => ({ ...c, name: Buffer.from(c.name).toString('base64'), online: true })) } }));
       if (form === 'device_list') return out(seal({ error_code: 0, result: { device_list: nodes } }));
       if (form === 'black_list') { if (noBlockList) return out(seal({ error_code: -1 })); if (b.operation === 'list') return out(seal({ error_code: 0, result: { client_list: st.blocked.size ? [...st.blocked.values()] : {} } }));

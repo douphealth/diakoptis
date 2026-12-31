@@ -49,11 +49,28 @@ try {
       f.state.expired = 'sealed'; const r = await d.setBlocked([{ mac: HOUSE[2].mac, name: 'Switch' }], true); assert.deepEqual(r.missed, []); assert.equal(f.state.blocked.size, 1); assert.equal(f.state.logins, 4);
       await assert.rejects(new Deco('127.0.0.1', { port: f.port }).login('wrong'), e => e.code === 'password'); f.close();
     })(),
+    // A real Deco needs seconds for its list of devices. A press does not wait behind it, nobody asks for the same list twice, and one lost sign-in is renewed once.
+    (async () => {
+      const f = await fakeDeco({ clients: HOUSE }), d = new Deco('127.0.0.1', { port: f.port }), keep = new Keep(path.join(dir, 'slow')), id = HOUSE[2].mac.replace(/-/g, ':');
+      const home = new Home(keep, { where: async () => ({ ip: '192.168.50.2', mac: PC, router: '192.168.50.1' }), scan: async () => new Map(), table: async () => new Map(), ping: async () => 3, poke: async () => {}, router: d });
+      await home.start(); await home.login('let-me-in', false, 'admin', 'primary'); f.state.slow = 1500;
+      const t = Date.now(), all = Promise.all([1, 2, 3, 4].map(() => home.refresh())); await wait(100); await home.net([id], false); const took = Date.now() - t;
+      assert.ok(took < 1200, 'the press waited for the list: ' + took + ' ms'); assert.equal(f.state.blocked.size, 1); await all; assert.equal(f.state.lists, 1, 'one list for everyone who asked'); assert.equal(home.isCut(id), true);
+      f.state.slow = 0; const before = f.state.logins; f.state.stok = null; const [l, r] = await Promise.all([d.clients(), d.setBlocked([{ mac: id }], false)]);
+      assert.equal(l.length >= HOUSE.length - 1, true); assert.deepEqual(r.missed, []); assert.equal(f.state.logins, before + 1, 'one new sign-in for both'); home.stop(); f.close();
+    })(),
+    // A timer ends when it says, not at the next round of the clock.
+    (async () => {
+      const { dc, home, keep } = make('sharp'); await home.start(); const t = Date.now(); await both(home); await home.net([SW], false, 1, { force: true }); keep.d.until[SW] = t + 5800;
+      assert.ok(await until(() => !dc.bl.has(SW), 9000)); const late = Date.now() - t - 5800; assert.ok(late >= 0 && late < 1500, 'opened ' + late + ' ms late'); home.stop();
+    })(),
     // Two orders at once, from two phones: the last one counts.
     (async () => {
       const { dc, home, keep } = make('order'); await home.start(); await both(home); const real = dc.setBlocked.bind(dc); dc.setBlocked = async (w, on) => { await wait(120); return real(w, on); };
-      await Promise.all([home.net([SW], false), wait(20).then(() => home.net([SW], true))]); assert.equal(dc.bl.size, 0, 'the later opening wins'); assert.deepEqual(keep.d.held, {});
-      await Promise.all([home.net([SW], false), wait(10).then(() => home.net([SW], true)), wait(20).then(() => home.net([SW], false))]); assert.ok(dc.bl.has(SW), 'the later closing wins'); assert.ok(keep.d.held[SW]); home.stop();
+      // One after the other on purpose: two timers of 10 and 20 ms may ring in the other order on a busy computer.
+      const press = async (...l) => { const all = []; for (const on of l) { all.push(home.net([SW], on)); await wait(10); } await Promise.all(all); };
+      await press(false, true); assert.equal(dc.bl.size, 0, 'the later opening wins'); assert.deepEqual(keep.d.held, {});
+      await press(false, true, false); assert.ok(dc.bl.has(SW), 'the later closing wins'); assert.ok(keep.d.held[SW]); home.stop();
     })(),
     // The list of the router was read just before a press and arrives after it: the press is not forgotten.
     (async () => {

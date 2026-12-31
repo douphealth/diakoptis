@@ -66,11 +66,15 @@ export class Home extends EventEmitter {
     if (this.me) await this.#connect(); else this.router.error = 'nonet';
     this.settled = true;
     this.look(); this.#openTvs(); this.#loop();
-    this.clock = setInterval(async () => {
-      if (this.ticking) return; this.ticking = true;
+    const beat = async () => {
+      if (this.ticking || this.stopped) return; this.ticking = true;
       try { await this.tick(); } catch (e) { console.error('clock:', e.message); }
       this.ticking = false;
-    }, 5000);
+      // A timer that ends before the next beat gets a beat of its own, so that one minute is one minute.
+      const now = Date.now(), next = Math.min(...Object.values(this.keep.d.until).filter(t => t > now)); clearTimeout(this.sharp);
+      if (next - now < 5000) { this.sharp = setTimeout(beat, next - now + 20); this.sharp.unref?.(); }
+    };
+    this.clock = setInterval(beat, 5000);
     this.clock.unref?.();
     this.push();
   }
@@ -185,7 +189,7 @@ export class Home extends EventEmitter {
     else if (topo.mesh && !this.meshBox) { this.router.doubleNat = !!topo.doubleNat; this.router.behind = !!topo.behind; this.router.between = topo.between || ''; this.#attachMesh(topo.mesh); this.push(); const pm = await this.#saved('deco'); if (pm) await this.login(pm, null, 'admin', 'mesh').catch(() => {}); }
   }
 
-  stop() { clearInterval(this.clock); clearTimeout(this.next); this.tvs.forEach(t => t.stop()); this.keep.saveNow(); this.stopped = true; }
+  stop() { clearInterval(this.clock); clearTimeout(this.next); clearTimeout(this.sharp); this.tvs.forEach(t => t.stop()); this.keep.saveNow(); this.stopped = true; }
 
   /* ---- login & forget (supports target = 'primary' | 'mesh') ---- */
   async login(password, remember, user, target = 'primary') {
@@ -204,8 +208,9 @@ export class Home extends EventEmitter {
     if (box.kind !== 'deco') { this.keep.d.forRouter = box.kind; this.keep.d.user = name; }
     if (remember === true) this.router.kept = await this.#store(box.kind, password).catch(() => false);
     if (remember === false) await this.#store(box.kind, null);
+    this.spotsAt = Date.now(); await this.refresh(); // who is at home comes first, the names of the Wi-Fi points after
     try { this.nodes = await box.nodes(); const m = this.nodes.find(n => n.main); if (m?.model && box.kind === 'deco') this.router.name = 'TP-Link Deco ' + m.model; } catch {}
-    await this.refresh();
+    this.push();
     this.healthCheck().catch(() => {});
     return true;
   }
@@ -224,9 +229,9 @@ export class Home extends EventEmitter {
     this.mesh.found = true; this.mesh.ready = true; this.mesh.need = null; this.mesh.error = null; this.mesh.why = ''; this.mesh.name ||= 'TP-Link Deco';
     if (remember === true) await this.keep.setMeshPassword(password).catch(() => false);
     if (remember === false) await this.keep.setMeshPassword(null);
+    this.spotsAt = Date.now(); await this.refresh();
     try { this.meshNodes = await box.nodes(); const m = this.meshNodes.find(n => n.main); if (m?.model) this.mesh.name = 'TP-Link Deco ' + m.model; } catch {}
-    this.log('mesh', `Συνδέθηκε το ${this.mesh.name}`, `Connected ${this.mesh.name}`);
-    await this.refresh();
+    this.log('mesh', `Συνδέθηκε το ${this.mesh.name}`, `Connected ${this.mesh.name}`); this.push();
     this.healthCheck().catch(() => {});
     return true;
   }
@@ -288,9 +293,10 @@ export class Home extends EventEmitter {
       }
     };
 
-    const jobs = [];
+    // One reading of a router at a time. Whoever asks meanwhile waits for the one that is running: the list of a real Deco takes seconds, and asking again only made a queue.
+    const reading = this.reading ||= {}, jobs = [], once = (tag, box, job) => { if (reading[tag]?.box !== box) { const mine = reading[tag] = { box, done: job().finally(() => { if (reading[tag] === mine) delete reading[tag]; }) }; } jobs.push(reading[tag].done); };
     if (this.router.ready && this.box) {
-      jobs.push((async () => {
+      once('main', this.box, async () => {
         try {
           const box = this.box, list = await box.clients();
           if (box !== this.box) return;
@@ -308,11 +314,11 @@ export class Home extends EventEmitter {
         } catch (e) {
           late(this.router, e, 'clients');
         }
-      })());
+      });
     }
 
     if (this.mesh.ready && this.meshBox) {
-      jobs.push((async () => {
+      once('mesh', this.meshBox, async () => {
         try {
           const box = this.meshBox, list = await box.clients();
           if (box !== this.meshBox) return;
@@ -330,10 +336,10 @@ export class Home extends EventEmitter {
         } catch (e) {
           late(this.mesh, e, 'mesh clients');
         }
-      })());
+      });
     }
 
-    await Promise.all(jobs);
+    await Promise.all(jobs); this.readMs = Date.now() - now;
     if (fresh.size) this.family.count(fresh);
     const days = Object.keys(this.keep.d.usage).sort();
     while (days.length > 31) delete this.keep.d.usage[days.shift()];
@@ -436,7 +442,8 @@ export class Home extends EventEmitter {
         if (this.me && Date.now() - (this.health?.at || 0) > (this.wanMiss === 1 ? 9000 : this.watchers ? 60000 : 120000)) await this.healthCheck();
       } catch (e) { console.error('round:', e.message); }
       this.#loop();
-    }, this.watchers ? 3500 : Object.keys(this.keep.d.held).length ? 15000 : this.family.counts || this.wanMiss === 1 ? 20000 : 45000);
+    }, this.watchers ? Math.max(3500, Math.min(10000, (this.readMs || 0) * 1.5)) : // a slow router gets time to breathe: it also carries the internet of the house
+       Object.keys(this.keep.d.held).length ? 15000 : this.family.counts || this.wanMiss === 1 ? 20000 : 45000);
   }
   // The router of the network this computer sits on has not let us in yet: then who is home is found by asking around.
   #blindHere() { return this.router.doubleNat ? !this.mesh.ready : !this.router.ready; }
@@ -737,7 +744,7 @@ export class Home extends EventEmitter {
       } catch (e) {
         // The answer was lost, not always the change: ask once what is closed now.
         if (!SLOW.has(e.code)) throw e;
-        const now = await box.blocked().then(b => new Set(b.map(x => x.mac)), () => null);
+        const now = await box.blocked(true).then(b => new Set(b.map(x => x.mac)), () => null);
         if (!now) { if (!on) for (const m of macs) (this.unsure ||= new Map()).set(m, { at: Date.now(), until: minutes > 0 ? Date.now() + minutes * 60000 : 0 }); throw e; }
         r = { blocked: now, missed: macs.filter(m => now.has(m) === on) }; if (r.missed.length === macs.length) throw e;
       }

@@ -1,4 +1,8 @@
 {
+  "2.1.2": [
+    "Δοκιμάστηκε σε αληθινό Deco: το κλείσιμο δεν περιμένει πια τη λίστα των συσκευών, ο χρόνος ανοίγει ακριβώς όταν τελειώνει, και το router δουλεύει πιο ξεκούραστα.",
+    "Tried on a real Deco: closing no longer waits for the list of devices, a timer opens right when it ends, and the router has less to do."
+  ],
   "2.1.1": [
     "Πιο γρήγορο, και πιο σταθερό: τα πατήματα φτάνουν νωρίτερα στο router, ο χρόνος που τελειώνει δίνει ομαλά τη θέση του στο πρόγραμμα, και ένα μέλος που σβήστηκε κατά λάθος γυρίζει με όλα του.",
     "Faster and steadier: presses reach the router sooner, a timer that ends hands over smoothly to the schedule, and a person deleted by mistake comes back with everything that was theirs."

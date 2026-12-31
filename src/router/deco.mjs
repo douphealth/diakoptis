@@ -30,29 +30,10 @@ function normBand(raw, wired) {
 
 export class RouterError extends Error { constructor(code, message, more = {}) { super(message); this.code = code; Object.assign(this, more); } }
 
-class PriorityQueue {
-  constructor() { this.hi = []; this.lo = []; this.busy = false; }
-  run(job, high = false) {
-    return new Promise((resolve, reject) => {
-      (high ? this.hi : this.lo).push({ job, resolve, reject });
-      this.#pump();
-    });
-  }
-  async #pump() {
-    if (this.busy) return;
-    const item = this.hi.shift() || this.lo.shift();
-    if (!item) return;
-    this.busy = true;
-    try { item.resolve(await item.job()); }
-    catch (e) { item.reject(e); }
-    finally { this.busy = false; this.#pump(); }
-  }
-}
-
 export class Deco {
   constructor(host, { port, plain = false } = {}) {
     this.host = host; this.port = port || (plain ? 80 : 443); this.plain = plain;
-    this.stok = null; this.cookie = ''; this.q = new PriorityQueue(); this.kind = 'deco';
+    this.stok = null; this.cookie = ''; this.turn = 0; this.lines = {}; this.entering = null; this.kind = 'deco';
     this.lastMs = null;
   }
   static flow = true;
@@ -72,10 +53,10 @@ export class Deco {
 
   #raw(path, body, type, ms = 9000) {
     return new Promise((ok, no) => {
-      const t0 = Date.now(), data = Buffer.from(body), lib = this.plain ? http : https;
+      const t0 = Date.now(), turn = this.turn, data = Buffer.from(body), lib = this.plain ? http : https;
       const q = lib.request({ host: this.host, port: this.port, method: 'POST', path: `/cgi-bin/luci/;stok=${this.stok || ''}${path}`, rejectUnauthorized: false, timeout: ms,
         headers: { 'Content-Type': type, 'Content-Length': data.length, ...(this.cookie ? { Cookie: this.cookie } : {}) } }, s => {
-        const set = s.headers['set-cookie']; if (set) this.cookie = set.map(c => c.split(';')[0]).join('; ');
+        const set = s.headers['set-cookie']; if (set && turn === this.turn) this.cookie = set.map(c => c.split(';')[0]).join('; ');
         const parts = []; s.on('data', c => parts.push(c)); s.on('end', () => {
           this.lastMs = Date.now() - t0;
           const text = Buffer.concat(parts).toString('utf8');
@@ -89,25 +70,26 @@ export class Deco {
   }
   #open(path, obj, ms) { return this.#raw(path, JSON.stringify(obj), 'application/json', ms); }
 
-  async #sealed(path, obj, login) {
-    const c = crypto.createCipheriv('aes-128-cbc', this.aes.key, this.aes.iv);
+  async #sealed(path, obj, login, ms) {
+    const aes = this.aes, c = crypto.createCipheriv('aes-128-cbc', aes.key, aes.iv);
     const data = Buffer.concat([c.update(JSON.stringify(obj), 'utf8'), c.final()]).toString('base64');
-    const s = this.seq + data.length, sign = rsa(this.signKey, (login ? `k=${this.aes.key}&i=${this.aes.iv}&` : '') + `h=${this.hash}&s=${s}`);
+    const s = this.seq + data.length, sign = rsa(this.signKey, (login ? `k=${aes.key}&i=${aes.iv}&` : '') + `h=${this.hash}&s=${s}`);
     // Announced as JSON, as the router's own page does. As a form the router answers "no such callback".
-    const r = await this.#raw(path, `sign=${sign}&data=${encodeURIComponent(data)}`, 'application/json');
+    const r = await this.#raw(path, `sign=${sign}&data=${encodeURIComponent(data)}`, 'application/json', ms);
     if (!r.data) {
       const ec = r.error_code ?? r.errorcode;
       if (isErr(ec)) throw new RouterError(gone(ec) ? 'session' : 'router', String(ec));
       throw new RouterError('session', 'empty');
     }
-    const d = crypto.createDecipheriv('aes-128-cbc', this.aes.key, this.aes.iv);
+    const d = crypto.createDecipheriv('aes-128-cbc', aes.key, aes.iv);
     let out; try { out = JSON.parse(Buffer.concat([d.update(Buffer.from(r.data, 'base64')), d.final()]).toString('utf8')); } catch { throw new RouterError('session', 'cannot read answer'); }
     if (!login && gone(out.error_code ?? out.errorcode)) throw new RouterError('session', 'signed out');
     return out;
   }
 
-  async login(password) {
-    this.stok = null; this.cookie = '';
+  login(password) { const mine = this.#signIn(password).finally(() => { if (this.entering === mine) this.entering = null; }); return this.entering = mine; }
+  async #signIn(password) {
+    this.stok = null; this.cookie = ''; this.turn++;
     const keys = await this.#open('/login?form=keys', { operation: 'read' }), auth = await this.#open('/login?form=auth', { operation: 'read' });
     const pw = rsaKey(keys.result.password); this.signKey = rsaKey(auth.result.key); this.seq = Number(auth.result.seq);
     this.aes = { key: digits(), iv: digits() }; this.hash = crypto.createHash('md5').update('admin' + password).digest('hex');
@@ -123,24 +105,32 @@ export class Deco {
     this.stok = r.result.stok; this.password = password; return true;
   }
 
-  // One question at a time; signs in again once if the router forgot us (it keeps a single sign-in).
-  ask(path, obj, high = false) {
-    const run = async () => {
-      if (!this.stok) { if (!this.password) throw new RouterError('password', 'not signed in'); await this.login(this.password); }
-      try { return await this.#sealed(path, obj); }
-      catch (e) { if (e.code !== 'session') throw e; await this.login(this.password); return this.#sealed(path, obj); }
-    };
-    return this.q.run(run, high);
+  // Two lines, one for reading and one for orders, each with one question at a time. On a real Deco the list of devices takes 3 to 6 seconds,
+  // and a short question is answered meanwhile: a press never waits behind a list.
+  #line(name, job) { const mine = (this.lines[name] || Promise.resolve()).then(job); this.lines[name] = mine.catch(() => {}); return mine; }
+  // The router keeps a single sign-in, so both lines share it: whoever finds it lost renews it, and the other one uses the new one.
+  async #enter(old) {
+    if (this.entering) await this.entering.catch(() => {});
+    if (this.stok && this.stok !== old) return;
+    if (this.entering) return this.entering;
+    if (!this.password) throw new RouterError('password', 'not signed in');
+    await this.login(this.password);
   }
-  async #ok(path, obj, high = false) {
-    const r = await this.ask(path, obj, high);
+  async #go(path, obj, ms) {
+    if (!this.stok || this.entering) await this.#enter(null);
+    const stok = this.stok;
+    try { return await this.#sealed(path, obj, false, ms); }
+    catch (e) { if (e.code !== 'session') throw e; await this.#enter(stok); return this.#sealed(path, obj, false, ms); }
+  }
+  async #ok(path, obj, ms) {
+    const r = await this.#go(path, obj, ms);
     const ec = r.error_code ?? r.errorcode;
     if (isErr(ec)) throw new RouterError('router', String(ec));
     return r.result;
   }
 
   async clients() {
-    const r = await this.#ok('/admin/client?form=client_list', { operation: 'read', params: { device_mac: 'default' } }, false);
+    const r = await this.#line('read', () => this.#ok('/admin/client?form=client_list', { operation: 'read', params: { device_mac: 'default' } }));
     return (Array.isArray(r?.client_list) ? r.client_list : []).map(c => {
       const rawBand = [].concat(c.connection_type || '').join(',');
       const wired = c.wire_type === 'wired' || /wired/i.test(rawBand);
@@ -151,33 +141,35 @@ export class Deco {
       };
     });
   }
-  async blocked(high = false) {
-    const r = await this.#ok('/admin/client?form=black_list', { operation: 'list' }, high), l = r?.client_list;
+  blocked(now = false) { return this.#line(now ? 'order' : 'read', () => this.#closed()); }
+  async #closed() {
+    const r = await this.#ok('/admin/client?form=black_list', { operation: 'list' }), l = r?.client_list;
     if (!Array.isArray(l)) { if (l && typeof l === 'object' && !Object.keys(l).length) return []; throw new RouterError('unsupported', 'no block list'); }
     return l.map(c => ({ mac: mac(c.mac), name: name64(c.name), type: c.client_type || '' }));
   }
   // Changes one or more devices, with firmware operation fallback and read-back verification.
-  async setBlocked(list, on, { onProgress } = {}) {
-    const now = new Set((await this.blocked(true)).map(b => b.mac)), todo = list.filter(d => now.has(mac(d.mac)) !== on);
+  setBlocked(list, on, more) { return this.#line('order', () => this.#change(list, on, more)); }
+  async #change(list, on, { onProgress } = {}) {
+    const now = new Set((await this.#closed()).map(b => b.mac)), todo = list.filter(d => now.has(mac(d.mac)) !== on);
     if (todo.length) {
       const payload = on
         ? todo.map(d => ({ mac: wire(d.mac), name: Buffer.from(d.name || 'device', 'utf8').toString('base64'), client_type: d.type || 'other' }))
         : todo.map(d => wire(d.mac));
       try {
-        await this.#ok('/admin/client?form=black_list', { operation: on ? 'block' : 'unblock', params: { client_list: payload } }, true);
+        await this.#ok('/admin/client?form=black_list', { operation: on ? 'block' : 'unblock', params: { client_list: payload } }, 15000);
       } catch (e) {
         // Fallback for Deco firmwares that expect 'add'/'remove' instead of 'block'/'unblock'.
         if (e.code === 'router') {
-          await this.#ok('/admin/client?form=black_list', { operation: on ? 'add' : 'remove', params: { client_list: payload } }, true);
+          await this.#ok('/admin/client?form=black_list', { operation: on ? 'add' : 'remove', params: { client_list: payload } }, 15000);
         } else throw e;
       }
       onProgress?.(todo.length, todo.length, mac(todo[todo.length - 1].mac));
     }
-    const after = new Set((await this.blocked(true)).map(b => b.mac));
+    const after = !todo.length ? now : new Set((await this.#closed()).map(b => b.mac));
     return { blocked: after, missed: list.filter(d => after.has(mac(d.mac)) !== on).map(d => mac(d.mac)) };
   }
   async nodes() {
-    const r = await this.#ok('/admin/device?form=device_list', { operation: 'read' }, false);
+    const r = await this.#line('read', () => this.#ok('/admin/device?form=device_list', { operation: 'read' }));
     return (r?.device_list || []).map(n => ({
       mac: mac(n.mac), ip: n.device_ip || '',
       name: n.custom_nickname ? name64(n.custom_nickname) : (n.nickname || '').replace(/_/g, ' '),
