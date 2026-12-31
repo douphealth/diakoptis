@@ -79,7 +79,7 @@ Passwords, names and devices stay on your computer. On Windows the passwords are
 
 | Option, off at first | What goes out |
 |---|---|
-| Speed test | Only when initiated, up to 63 MB of test payload exchanged with [Cloudflare](https://speed.cloudflare.com/), which sees your public IP. The demo uses a simulation. |
+| Speed test | Only when initiated, up to 60 MB of test payload exchanged with [Cloudflare](https://speed.cloudflare.com/), which sees your public IP. The demo uses a simulation. |
 | Messages on the phone | Short messages through [ntfy.sh](https://ntfy.sh), without names of people or devices |
 | Look for a new version by itself | Once a day, one request for `version.json` on the website |
 | Control from outside | Through your own [Tailscale](https://tailscale.com). No port is opened on the router |

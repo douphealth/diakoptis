@@ -170,8 +170,9 @@ export class Demo {
       } else {
         if (this.speedTimer) return false;
         this.speedTest = { stage: 'ping', history };
-        const steps = [{ stage: 'down', ping: 18 }, { stage: 'down', ping: 18, sample: 91 },
-          { stage: 'up', ping: 18, down: 96.4 }, { stage: 'up', ping: 18, down: 96.4, sample: 11.2 }];
+        const ping = 18, down = 96.4, run = (o, ...l) => l.map((sample, i) => ({ ...o, ping, sample, part: (i + 1) / l.length }));
+        const steps = [{ stage: 'down', ping }, ...run({ stage: 'down' }, 48, 83, 94, 97, 96),
+          { stage: 'up', ping, down }, ...run({ stage: 'up', down }, 6.1, 10.4, 12, 11.8)];
         this.speedTimer = setInterval(() => {
           if (steps.length) this.speedTest = { ...steps.shift(), history };
           else {
@@ -181,7 +182,7 @@ export class Demo {
             this.speedTest = { ...entry, stage: 'done', history: [entry, ...history].slice(0, 5) };
           }
           this.#show();
-        }, 600);
+        }, 350);
       }
       this.#show();
       return true;

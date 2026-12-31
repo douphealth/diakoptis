@@ -130,7 +130,10 @@ html:is(.night,.dusk) :is(.mini-btn.mint,.pop-btn.open-act) {color:#0a2b24}
 /* Speed test sheet. The arc follows the three test phases, not a fictional line limit. */
 .speed-face {position:relative;width:min(78%,270px);margin:0 auto}
 .speed-face>svg {width:100%;display:block;fill:none;stroke:var(--line);stroke-width:11;stroke-linecap:round}
-.speed-face .meter-arc {stroke:var(--down)}
+.speed-face .meter-arc {stroke:var(--down);transition:stroke-dasharray .4s linear,stroke .3s}
+.speed-face .meter-arc.sending {stroke:var(--up)}
+.speed-face .meter-arc[stroke-dasharray="0 100"] {visibility:hidden}
+@media (prefers-reduced-motion:reduce) {.speed-face .meter-arc {transition:none}}
 .speed-face>div {position:absolute;inset:26% 0 0;display:grid;align-content:center;justify-items:center;gap:4px}
 .speed-face div svg {width:54px;height:54px;color:var(--sea)}
 .speed-face strong {font-size:clamp(31px,9vw,54px);line-height:1.1;letter-spacing:-.035em;font-weight:700}

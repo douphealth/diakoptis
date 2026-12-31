@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { setTimeout as wait } from 'node:timers/promises';
-import { measure, SpeedTest } from '../src/speed.mjs';
+import { measure, steady, SpeedTest } from '../src/speed.mjs';
 import { serve } from '../src/server.mjs';
 import { available, mbps } from '../web/traffic.js';
 import { affected, overlaps } from '../web/planner.js';
@@ -29,16 +29,42 @@ assert.deepEqual(affected({ all: true }, clients), [clients[0]]);
 assert.deepEqual(affected({ ids: ['b'] }, clients), [clients[1]]);
 assert.deepEqual(affected({ rooms: ['hall'] }, clients), [clients[0]]);
 
-let ms = 0, data = 0;
-const stages = [];
-const sample = await measure(new AbortController().signal, s => stages.push(s.stage),
-  async (dir, bytes) => { data += bytes; ms += bytes ? bytes / (dir === 'down' ? 10000 : 1000) : 14; }, () => ms);
-assert.deepEqual(sample, { ping: 14, down: 80, up: 8 });
-assert.deepEqual([...new Set(stages)], ['down', 'up']);
-assert.ok(data > 0 && data <= 63000000);
-let max = 0;
-await measure(new AbortController().signal, () => {}, async (dir, n) => { max += n; }, () => 0);
-assert.equal(max, 62375000);
+// A line of known speed (MB/s for each request), played in real time. hold: how long the server keeps request n waiting.
+const line = (down, up, { hold = () => 0, stuck = () => false, seen = {} } = {}) => async (dir, bytes, signal, take) => {
+  if (!bytes) return 14;
+  const n = seen[dir] = (seen[dir] || 0) + 1, rate = (dir === 'down' ? down : up) * 1000;
+  seen.bytes = (seen.bytes || 0) + bytes; seen.most = Math.max(seen.most || 0, dir === 'down' ? bytes : 0);
+  await wait(hold(dir, n), null, { signal });
+  if (stuck(dir, n)) await wait(60000, null, { signal });
+  const start = performance.now(); let last = start, left = bytes;
+  while (left > 0) {
+    await wait(10, null, { signal });
+    const now = performance.now(), part = Math.min(left, (now - last) * rate);
+    if (dir === 'down') take(last, now, part);
+    left -= part; last = now;
+  }
+  if (dir === 'up') take(start, last, bytes);
+};
+const near = (got, want, off = .15) => assert.ok(Math.abs(got / want - 1) < off, `${got} is not near ${want}`);
+const go = (...a) => { const stages = [], parts = []; return measure(new AbortController().signal, s => { stages.push(s.stage); if (s.part) parts.push(s.part); }, line(...a), 1).then(r => ({ ...r, stages: [...new Set(stages)], parts })); };
+const seen = {}, [plain, held, one, slow] = await Promise.all([
+  go(2.5, .625, { seen }),                                                                  // 4 requests: 80 down, 20 up
+  go(2.5, .625, { hold: (dir, n) => dir === 'down' ? n * 120 : 0 }),                        // the server answers late
+  go(2.5, .625, { stuck: (dir, n) => n === 2 }),                                            // one request never ends
+  go(.05, .03),                                                                             // 1.6 down, about 1 up
+]);
+near(plain.down, 80); near(plain.up, 20); assert.equal(plain.ping, 14);
+assert.deepEqual(plain.stages, ['down', 'up']);
+assert.ok(plain.parts.length && plain.parts.every(x => x > 0 && x <= 1));
+near(held.down, 80, .2);
+near(one.down, 60, .2); assert.ok(one.up > 10, 'one stuck request does not become the result');
+near(slow.down, 1.6); near(slow.up, .96, .35);
+assert.ok(seen.most <= 10e6, 'the server refuses bigger downloads');
+const fast = {}; await measure(new AbortController().signal, () => {}, line(400, 200, { seen: fast }), 1);
+assert.ok(fast.bytes <= 60e6, `${fast.bytes} is more than what is promised on the screen`);
+assert.ok(Math.abs(steady([{ from: 0, to: 1000, bytes: 1e6 }], 0, 1000) - 8) < .01);
+await assert.rejects(() => measure(new AbortController().signal, () => {}, async (dir, n) => { if (n) throw Error('lost'); return 9; }, 1), /lost/);
+const sample = { ping: 14, down: 80, up: 8 };
 
 const originalFetch = globalThis.fetch;
 try {
@@ -51,7 +77,12 @@ try {
     return new Response(new Uint8Array(0), { headers: { 'Content-Type': 'application/octet-stream' } });
   };
   await assert.rejects(() => measure(new AbortController().signal, () => {}), /incomplete/);
-  assert.equal(calls, 8, 'an incomplete download is rejected before upload');
+  assert.ok(calls <= 15, 'an incomplete download is rejected before upload');
+  globalThis.fetch = async () => new Response('sign in', { headers: { 'Content-Type': 'text/html' } });
+  await assert.rejects(() => measure(new AbortController().signal, () => {}), /response/, 'a hotel sign-in page is not a line');
+  globalThis.fetch = async () => new Response(new Uint8Array(0), { headers: { 'Content-Type': 'application/octet-stream', 'Server-Timing': 'cfSpeedEdge;dur=3, cfSpeedWorker;dur=5000' } });
+  let ping; await assert.rejects(() => measure(new AbortController().signal, s => { ping = s.ping; }), /incomplete/);
+  assert.equal(ping, 1, 'the wait of the server is not the latency of the line');
 } finally { globalThis.fetch = originalFetch; }
 
 const pause = signal => wait(1000, null, { signal });

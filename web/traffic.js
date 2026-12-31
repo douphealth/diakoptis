@@ -72,10 +72,12 @@ export function makeTraffic({ t, esc, lang, put1, show, xBtn, wire, view, wrong,
 
   function open() {
     show(`<header class="plain"><div><h2>${esc(t(full))}</h2><p>${esc(t(['Από τον υπολογιστή του σπιτιού', 'From the home computer']))}</p></div>${xBtn()}</header>
-      <div id="testStats" role="status" aria-live="polite"></div>
+      <div id="testStats"><div class="speed-face">
+        <svg viewBox="0 0 260 142" aria-hidden="true"><path d="M14 130a116 116 0 0 1 232 0" pathLength="100"/><path d="M14 130a116 116 0 0 1 232 0" pathLength="100" stroke-dasharray="0 100" class="meter-arc"/></svg>
+        <div id="testNow"></div></div><b class="test-stage" id="testStage" role="status"></b><dl class="test-metrics" id="testMetrics"></dl><div id="testWrong" role="alert"></div></div>
       <p class="speed-about">${esc(t(view().demo
         ? ['Προσομοίωση με ενδεικτικές τιμές. Δεν μεταφέρονται δεδομένα.', 'Demo with simulated results. No test data is transferred.']
-        : ['Το Wi-Fi και η κίνηση στο σπίτι επηρεάζουν το αποτέλεσμα. Με την έναρξη ανταλλάσσονται έως 63 MB δοκιμαστικών δεδομένων με το Cloudflare, που βλέπει τη δημόσια IP σου.', 'Wi-Fi and other traffic affect the result. Starting a test exchanges up to 63 MB of test data with Cloudflare, which sees your public IP.']))}</p>
+        : ['Το Wi-Fi και η κίνηση στο σπίτι επηρεάζουν το αποτέλεσμα. Με την έναρξη ανταλλάσσονται έως 60 MB δοκιμαστικών δεδομένων με το Cloudflare, που βλέπει τη δημόσια IP σου.', 'Wi-Fi and other traffic affect the result. Starting a test exchanges up to 60 MB of test data with Cloudflare, which sees your public IP.']))}</p>
       <button class="btn" type="button" id="testAction"></button><div id="testHistory"></div>`);
     paintTest();
   }
@@ -85,14 +87,18 @@ export function makeTraffic({ t, esc, lang, put1, show, xBtn, wire, view, wrong,
     const s = view().speedTest || { stage: 'idle', history: [] };
     const active = running(s), done = s.stage === 'done';
     const value = active ? s.sample : done ? s.down : null;
-    const progress = ({ ping: 8, down: s.sample ? 50 : 25, up: s.sample ? 89 : 68, done: 100 })[s.stage] || 0;
+    const progress = ({ ping: 8, down: 10 + 45 * (s.part || 0), up: 56 + 42 * (s.part || 0), done: 100 })[s.stage] || 0;
     const stage = disconnected ? t(['Χάθηκε η σύνδεση', 'Connection lost']) : t(labels[s.stage]) + (active ? '…' : done ? ' · ' + clock(s.at) : '');
     const metrics = ['down', 'up', 'ping'].map(k => `<div><dt>${esc(t(labels[k]))}</dt><dd>${val(s[k], k)} <em>${k === 'ping' ? 'ms' : 'Mbps'}</em></dd></div>`).join('');
     const error = s.stage === 'error' ? `<p class="err">${esc(t(s.failed === 'up' ? ['Δεν ολοκληρώθηκε η αποστολή. Δοκίμασε ξανά.', 'Upload did not complete. Try again.'] : ['Έλεγξε τη σύνδεση και δοκίμασε ξανά.', 'Check the connection and try again.']))}</p>` : '';
-    put1(stats, `<div class="speed-face">
-      <svg viewBox="0 0 260 142" aria-hidden="true"><path d="M14 130a116 116 0 0 1 232 0" pathLength="100"/><path d="M14 130a116 116 0 0 1 232 0" pathLength="100" stroke-dasharray="${progress} 100" class="meter-arc"/></svg>
-      <div>${value != null ? `<strong>${esc(format(value))}</strong><small>${done ? esc(t(labels.down)) + ' · ' : ''}Mbps</small>` : dial}</div></div>
-      <b class="test-stage">${esc(stage)}</b><dl class="test-metrics">${metrics}</dl>${error}`);
+    // The arc stays the same element, so it can glide from one reading to the next.
+    const arc = stats.querySelector('.meter-arc');
+    arc.setAttribute('stroke-dasharray', `${progress} 100`);
+    arc.classList.toggle('sending', s.stage === 'up');
+    put1(document.getElementById('testNow'), value != null ? `<strong>${esc(format(value, value < 100 ? 1 : 0))}</strong><small>${done ? esc(t(labels.down)) + ' · ' : ''}Mbps</small>` : dial);
+    put1(document.getElementById('testStage'), esc(stage));
+    put1(document.getElementById('testMetrics'), metrics);
+    put1(document.getElementById('testWrong'), error);
     const btn = document.getElementById('testAction');
     btn.disabled = disconnected;
     btn.classList.toggle('quiet', active);

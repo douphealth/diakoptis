@@ -1,4 +1,8 @@
 {
+  "2.2.1": [
+    "Το speed test μετράει σωστά. Μια καθυστέρηση του διακομιστή ή ένα μικρό κόλλημα δεν χαλάει πια το αποτέλεσμα, και η μέτρηση ολοκληρώνεται και στις γρήγορες γραμμές.",
+    "The speed test now measures correctly. A slow answer from the test server or a brief hiccup no longer spoils the result, and the test also completes on fast lines."
+  ],
   "2.2.0": [
     "Μέτρησε την ταχύτητα του ίντερνετ και δες τη χρήση ανά συσκευή όπου την αναφέρει το router. Διάλεξε ποιες συσκευές θα κάνουν παύση μαζί και δες πότε ξεκινά και τελειώνει κάθε ωράριο πριν το αποθηκεύσεις.",
     "Test your home internet speed and see live traffic for devices your router can measure. Pause selected devices together and preview each schedule before you save it."
