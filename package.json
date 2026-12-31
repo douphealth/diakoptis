@@ -1,6 +1,6 @@
 {
   "name": "diakoptis",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "license": "UNLICENSED",
   "type": "module",
@@ -10,6 +10,6 @@
   "scripts": {
     "start": "node start.mjs",
     "build": "node build.mjs",
-    "test": "node test/speedport.mjs && node test/home.mjs && node test/dual-router.mjs && node test/tv.mjs && node test/demo.mjs && node test/pack.mjs"
+    "test": "node test/speedport.mjs && node test/home.mjs && node test/dual-router.mjs && node test/hold.mjs && node test/tv.mjs && node test/demo.mjs && node test/pack.mjs"
   }
 }

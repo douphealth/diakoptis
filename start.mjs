@@ -1,10 +1,29 @@
-// What the desktop icon runs: starts the program if it is not running yet, then opens it in the browser.
+// What the desktop icon runs: starts the program if it is not running yet (or replaces an older one), then opens it in the browser.
+import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const here = path.dirname(fileURLToPath(import.meta.url)), url = `http://127.0.0.1:${Number(process.env.PORT) || 8795}/`;
-const up = () => new Promise(r => { const q = http.get(url, { timeout: 1200 }, s => { let t = ''; s.on('data', c => t += c); s.on('end', () => r(/Διακόπτης/.test(t))); }); q.on('error', () => r(false)); q.on('timeout', () => { q.destroy(); r(false); }); });
-if (!await up()) { spawn(process.execPath, [path.join(here, 'src', 'server.mjs')], { cwd: here, detached: true, stdio: 'ignore', windowsHide: true }).unref(); for (let i = 0; i < 40 && !await up(); i++) await new Promise(r => setTimeout(r, 250)); }
+const here = path.dirname(fileURLToPath(import.meta.url)), port = Number(process.env.PORT) || 8795, url = `http://127.0.0.1:${port}/`;
+const mine = JSON.parse(fs.readFileSync(path.join(here, 'package.json'), 'utf8')).version;
+const ask = (p, method = 'GET', body) => new Promise(r => { const q = http.request(url + p, { method, timeout: 1500, headers: { 'X-Home': '1', 'Content-Type': 'application/json' } }, s => { let t = ''; s.on('data', c => t += c); s.on('end', () => r({ code: s.statusCode, t })); }); q.on('error', () => r(null)); q.on('timeout', () => { q.destroy(); r(null); }); q.end(body); });
+const wait = ms => new Promise(r => setTimeout(r, ms)), up = async () => /Διακόπτης/.test((await ask(''))?.t || '');
+const older = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); return false; };
+const run = (f, a) => new Promise(r => execFile(f, a, { windowsHide: true, timeout: 8000 }, (e, o) => r(String(o || ''))));
+
+let on = await up();
+if (on) {
+  const v = await ask('api/version'); let theirs = '0.0.0'; try { if (v.code === 200) theirs = JSON.parse(v.t).version; } catch {}
+  if (older(theirs, mine)) {
+    if (theirs !== '0.0.0') await ask('api/do', 'POST', JSON.stringify({ act: 'quit' }));
+    else if (process.platform === 'win32') {
+      // Older programs cannot be asked to leave. Only a Node program that is this one and holds this door is stopped.
+      const pid = new RegExp(`127\\.0\\.0\\.1:${port}\\s+\\S+\\s+LISTENING\\s+(\\d+)`).exec(await run('netstat', ['-ano', '-p', 'tcp']))?.[1];
+      if (pid) await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$p=Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}'; if ($p.Name -eq 'node.exe' -and $p.CommandLine -match 'server\\.mjs') { Stop-Process -Id ${pid} }`]);
+    }
+    for (let i = 0; i < 20 && (on = await up()); i++) await wait(150);
+  }
+}
+if (!on) { spawn(process.execPath, [path.join(here, 'src', 'server.mjs')], { cwd: here, detached: true, stdio: 'ignore', windowsHide: true }).unref(); for (let i = 0; i < 80 && !await up(); i++) await wait(120); }
 if (!process.argv.includes('--quiet') && process.env.NO_OPEN !== '1') { const [c, a] = process.platform === 'win32' ? ['rundll32.exe', ['url.dll,FileProtocolHandler', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]]; spawn(c, a, { detached: true, stdio: 'ignore' }).unref(); }

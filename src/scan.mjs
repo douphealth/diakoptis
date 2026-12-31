@@ -86,5 +86,14 @@ export async function look(me) {
   return out;
 }
 
+// Knocks on a few known addresses, so the computer's own table says who is still there.
+export async function nudge(me, ips) {
+  if (!ips.length) return;
+  const s = dgram.createSocket('udp4'); s.on('error', () => {});
+  await Promise.race([new Promise(r => s.bind(0, me, r)), wait(500)]);
+  for (let i = 0; i < 2; i++) { for (const ip of ips) try { s.send(Buffer.alloc(1), 9, ip, () => {}); } catch {} await wait(500); }
+  try { s.close(); } catch {}
+}
+
 // Wakes a sleeping device, when it allows it.
 export function wake(m, me) { const b = Buffer.concat([Buffer.alloc(6, 255), ...Array(16).fill(Buffer.from(m.replace(/:/g, ''), 'hex'))]), s = dgram.createSocket('udp4'); return new Promise(r => { s.on('error', () => r()); s.bind(0, me, () => { s.setBroadcast(true); let n = 3; const go = () => { s.send(b, 9, me.replace(/\d+$/, '255'), () => { if (--n) setTimeout(go, 200); else { s.close(); r(); } }); }; go(); }); }); }

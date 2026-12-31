@@ -10,8 +10,8 @@ const ps = (script, input) => new Promise((ok, no) => { const c = execFile('powe
 
 export const DEFAULT_SCENES = () => ([
   { id: 'open-all', builtin: true, name: ['Όλα ανοιχτά', 'All online'], desc: ['Ανοίγει ξανά όλες τις συσκευές', 'Restore internet to all devices'], icon: 'sun', color: 'sea', mode: 'open', target: { all: true }, minutes: 0, shutTvs: false },
-  { id: 'study', builtin: true, name: ['Διάβασμα', 'Study time'], desc: ['Κόβει TV, παιχνίδια & τάμπλετ για 2 ώρες', 'Pause TVs, games & tablets for 2h'], icon: 'book', color: 'gold', mode: 'cut', target: { kinds: ['tv', 'box', 'console', 'tablet'] }, minutes: 120, shutTvs: true },
-  { id: 'dinner', builtin: true, name: ['Τραπέζι', 'Dinner'], desc: ['Κόβει κινητά, TV & παιχνίδια για 1 ώρα', 'Pause phones, TVs & games for 1h'], icon: 'utensils', color: 'brick', mode: 'cut', target: { kinds: ['phone', 'tablet', 'tv', 'box', 'console'] }, minutes: 60, shutTvs: true },
+  { id: 'study', builtin: true, name: ['Διάβασμα', 'Study time'], desc: ['Κλείνει TV, παιχνίδια & τάμπλετ για 2 ώρες', 'Pause TVs, games & tablets for 2h'], icon: 'book', color: 'gold', mode: 'cut', target: { kinds: ['tv', 'box', 'console', 'tablet'] }, minutes: 120, shutTvs: true },
+  { id: 'dinner', builtin: true, name: ['Τραπέζι', 'Dinner'], desc: ['Κλείνει κινητά, TV & παιχνίδια για 1 ώρα', 'Pause phones, TVs & games for 1h'], icon: 'utensils', color: 'brick', mode: 'cut', target: { kinds: ['phone', 'tablet', 'tv', 'box', 'console'] }, minutes: 60, shutTvs: true },
   { id: 'bedtime', builtin: true, name: ['Καληνύχτα', 'Goodnight'], desc: ['Κλείνει όλα εκτός προστατευμένων ως 07:00', 'Quiet house until 07:00 (keeps protected)'], icon: 'moon', color: 'indigo', mode: 'cut', target: { all: true }, untilHour: 7, minutes: 0, shutTvs: true },
 ]);
 
@@ -30,6 +30,7 @@ export class Keep {
     if (!Array.isArray(this.d.schedules)) this.d.schedules = [];
     if (!this.d.schedCut || typeof this.d.schedCut !== 'object') this.d.schedCut = {};
     if (!Array.isArray(this.d.log)) this.d.log = [];
+    for (const k of ['held', 'release', 'knows']) if (!this.d[k] || typeof this.d[k] !== 'object') this.d[k] = {}; // closed until opened from here · still to be opened · routers whose people we know
     this.d.prefs = Object.assign({ theme: 'auto', manualRouter: '', manualMesh: '', alertNewDevices: true, guardNewDevices: false }, this.d.prefs || {});
     if (!this.d.remote) { this.d.remote = { ...makeCert('Home Remote'), device: crypto.randomUUID() }; this.save(); }
   }

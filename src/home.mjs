@@ -1,17 +1,18 @@
 // The house: orchestrates BOTH the central router AND any secondary/mesh router (e.g. TP-Link Deco),
-// merging every device into one house with Dual-Layer Ultra Smart Drop & Anti-Bypass Guard.
+// and merges every device into one house. A device is closed on whichever router can keep it closed.
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { Deco, RouterError, mac } from './router/deco.mjs';
 import { findTopology, probeTitle } from './router/find.mjs';
-import { whereAmI, look, wake, arpTable, tcpPing } from './scan.mjs';
+import { whereAmI, look, wake, arpTable, tcpPing, nudge } from './scan.mjs';
 import { describe, powerWay } from './label.mjs';
 import { AndroidTv, Pairing, TvError } from './tv/androidtv.mjs';
 import { SamsungPairing, press, reachable } from './tv/samsung-h.mjs';
 import { DEFAULT_SCENES } from './keep.mjs';
 
 const day = (t = new Date()) => `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
-const MONTH = 30 * 864e5;
+const MONTH = 30 * 864e5, RECENT = 14 * 864e5;
+const SHORT_MISS = new Set(['password', 'locked', 'newpassword']); // answers that trying again by ourselves would not change
 const empty = v => v === undefined || v === null || v === '' || v === false || (typeof v === 'object' && !Object.values(v).some(x => !empty(x)));
 export const learn = (old = {}, now = {}) => { const r = { ...old }; for (const [k, v] of Object.entries(now)) { if (empty(v)) { r[k] ??= v; continue; } r[k] = v && typeof v === 'object' && !Array.isArray(v) && r[k] && typeof r[k] === 'object' ? learn(r[k], v) : v; } return r; };
 const fault = (code, message) => Object.assign(new Error(message || code), { code });
@@ -39,9 +40,9 @@ export function scheduleWindowKey(sch, now = new Date()) {
 }
 
 export class Home extends EventEmitter {
-  constructor(keep, { makers = {}, router = null, meshRouter = null, where = whereAmI, scan = look, table = arpTable, ports = {}, find = findTopology, ping = tcpPing, clock = () => new Date() } = {}) {
+  constructor(keep, { makers = {}, router = null, meshRouter = null, where = whereAmI, scan = look, table = arpTable, ports = {}, find = findTopology, ping = tcpPing, poke = nudge, clock = () => new Date() } = {}) {
     super();
-    Object.assign(this, { keep, makers, given: router, givenMesh: meshRouter, where, scan, table, ports, find, ping, getNow: clock });
+    Object.assign(this, { keep, makers, given: router, givenMesh: meshRouter, where, scan, table, ports, find, ping, poke, getNow: clock });
     // Primary router state (e.g. Cosmote Speedport Plus 2, or standalone Deco)
     this.box = null; this.live = new Map(); this.blocked = new Set(); this.nodes = [];
     this.router = { found: false, ready: false, need: null, error: null, name: '', kind: '', flow: true, behind: false, doubleNat: false, between: '', detected: '', host: '' };
@@ -55,6 +56,7 @@ export class Home extends EventEmitter {
     this.overrides = new Map();
     this.bootAt = Date.now();
     this.inFlightNet = 0;
+    this.holdTries = new Map(); this.confirmed = new Set(); this.holding = null; this.line = Promise.resolve();
   }
   maker(m) { return (this.makers[m.replace(/:/g, '').slice(0, 6)] || '').split('\n')[0]; }
   get anyReady() { return !!(this.router.ready || this.mesh.ready); }
@@ -70,13 +72,21 @@ export class Home extends EventEmitter {
     for (const k of Object.values(this.keep.d.devices)) if (/^Unnamed /.test(k.rn || '')) k.rn = '';
     this.me = await this.where();
     if (this.me) await this.#connect(); else this.router.error = 'nonet';
+    this.settled = true;
     this.look(); this.#openTvs(); this.#loop();
     this.clock = setInterval(() => { this.#timers(); this.runSchedules(); }, 5000);
     this.clock.unref?.();
     this.push();
   }
 
-  async #connect() {
+  // The Deco password has its own place, whatever role the Deco plays today, so the two passwords never overwrite each other.
+  async #saved(kind) {
+    if (kind === 'deco') return process.env.MESH_PASSWORD || process.env.DECO_PASSWORD || await this.keep.meshPassword() || (this.keep.d.forRouter === 'deco' ? await this.keep.password() : null);
+    return this.keep.d.forRouter === kind ? this.keep.password() : null;
+  }
+  #store(kind, p) { return kind === 'deco' ? this.keep.setMeshPassword(p) : this.keep.setPassword(p); }
+
+  async #connect(known = null) {
     const manual = this.keep.d.prefs?.manualRouter || '';
     const manualMesh = this.keep.d.prefs?.manualMesh || '';
     let topo;
@@ -92,7 +102,7 @@ export class Home extends EventEmitter {
         between: this.given?.between || (doubleNat && this.givenMesh ? 'TP-Link Deco' : ''),
       };
     } else {
-      topo = await this.find(this.me.router, { kept: this.keep.d.central, keptMesh: this.keep.d.meshHost, manual, manualMesh });
+      topo = known || await this.find(this.me.router, { kept: this.keep.d.central, keptMesh: this.keep.d.meshHost, manual, manualMesh });
     }
 
     // Setup Primary
@@ -105,7 +115,7 @@ export class Home extends EventEmitter {
       doubleNat: !!topo.doubleNat, behind: !!topo.behind, between: topo.between || '',
       host: c?.host || manual || this.me?.router || '', detected,
     });
-    if (c && !this.given) this.keep.d.central = c.host;
+    if (c && !this.given && c.kind === 'speedport') { this.keep.d.central = c.host; this.keep.d.gate = this.me?.router || ''; }
 
     // Setup Secondary / Mesh Router (if found!)
     this.#attachMesh(topo.mesh);
@@ -114,11 +124,11 @@ export class Home extends EventEmitter {
     // Auto sign-in to primary and mesh in parallel if passwords are saved
     const tasks = [];
     if (c) {
-      const env = process.env.ROUTER_PASSWORD, p = env || (this.keep.d.forRouter === c.kind && await this.keep.password());
+      const env = process.env.ROUTER_PASSWORD, p = env || await this.#saved(c.kind);
       if (p) tasks.push(this.login(p, env ? undefined : null, (env && process.env.ROUTER_USER) || this.keep.d.user, 'primary').catch(e => { if (env) console.error('router sign-in:', e.code); }));
     }
     if (topo.mesh) {
-      const envM = process.env.MESH_PASSWORD || process.env.DECO_PASSWORD, pm = envM || await this.keep.meshPassword();
+      const envM = process.env.MESH_PASSWORD || process.env.DECO_PASSWORD, pm = await this.#saved('deco');
       if (pm) tasks.push(this.login(pm, envM ? undefined : null, 'admin', 'mesh').catch(() => {}));
     }
     if (tasks.length) await Promise.all(tasks);
@@ -142,6 +152,27 @@ export class Home extends EventEmitter {
     this.lastTry = Date.now(); this.me = now; await this.#connect();
     if (!same) { this.emit('moved'); this.look(); }
   }
+  // A router that was busy or restarting when we first asked gets asked again, and one that went missing is looked for again.
+  async #resume() {
+    if (!this.me || this.given || this.givenMesh) return;
+    const now = Date.now(), again = (st, key) => {
+      if (st.ready || !st.found) return false;
+      const wait = st.error === 'locked' ? 600000 : SHORT_MISS.has(st.error) ? Infinity : 30000;
+      if (now - (this[key] || 0) < wait) return false;
+      this[key] = now; return true;
+    };
+    if (this.box && again(this.router, 'triedMain')) { const p = this.box.password || await this.#saved(this.box.kind); if (p) await this.login(p, null, this.keep.d.user, 'primary').catch(() => {}); }
+    if (this.meshBox && again(this.mesh, 'triedMesh')) { const p = this.meshBox.password || await this.#saved('deco'); if (p) await this.login(p, null, 'admin', 'mesh').catch(() => {}); }
+    const lost = this.keep.d.gate === this.me.router && ((this.keep.d.central && this.box?.kind !== 'speedport') || (this.keep.d.meshHost && !this.meshBox && this.box?.kind === 'speedport'));
+    if (!lost) { this.searches = 0; return; }
+    if (now - (this.searched || 0) < Math.min(900000, 45000 * 2 ** (this.searches || 0))) return;
+    this.searched = now; this.searches = (this.searches || 0) + 1;
+    const p = this.keep.d.prefs || {}, topo = await this.find(this.me.router, { kept: this.keep.d.central, keptMesh: this.keep.d.meshHost, manual: p.manualRouter || '', manualMesh: p.manualMesh || '' }).catch(() => null);
+    if (!topo) return;
+    if (topo.primary?.kind === 'speedport' && this.box?.kind !== 'speedport') await this.#connect(topo);
+    else if (topo.mesh && !this.meshBox) { this.router.doubleNat = !!topo.doubleNat; this.router.behind = !!topo.behind; this.router.between = topo.between || ''; this.#attachMesh(topo.mesh); this.push(); const pm = await this.#saved('deco'); if (pm) await this.login(pm, null, 'admin', 'mesh').catch(() => {}); }
+  }
+
   stop() { clearInterval(this.clock); clearTimeout(this.next); this.tvs.forEach(t => t.stop()); this.keep.saveNow(); this.stopped = true; }
 
   /* ---- login & forget (supports target = 'primary' | 'mesh') ---- */
@@ -151,14 +182,14 @@ export class Home extends EventEmitter {
     const box = this.box, name = String(user || 'admin').trim().slice(0, 40);
     try { await box.login(password, name); } catch (e) {
       this.router.ready = false; this.router.need = 'password'; this.router.error = e.code; this.router.why = `${e.code}: ${e.message}`; this.router.left = e.left ?? null; this.push();
-      if (e.code === 'password' && remember === null) await this.keep.setPassword(null);
+      if (e.code === 'password' && remember === null) await this.#store(box.kind, null);
       throw e;
     }
     if (box !== this.box) return true;
     this.router.found = true; this.router.ready = true; this.router.need = null; this.router.error = null; this.router.why = ''; this.router.name ||= 'TP-Link Deco';
-    this.keep.d.forRouter = box.kind; this.keep.d.user = name;
-    if (remember === true) this.router.kept = await this.keep.setPassword(password).catch(() => false);
-    if (remember === false) await this.keep.setPassword(null);
+    if (box.kind !== 'deco') { this.keep.d.forRouter = box.kind; this.keep.d.user = name; }
+    if (remember === true) this.router.kept = await this.#store(box.kind, password).catch(() => false);
+    if (remember === false) await this.#store(box.kind, null);
     try { this.nodes = await box.nodes(); const m = this.nodes.find(n => n.main); if (m?.model) this.router.name = 'TP-Link Deco ' + m.model; } catch {}
     await this.refresh();
     this.healthCheck().catch(() => {});
@@ -178,7 +209,7 @@ export class Home extends EventEmitter {
     if (remember === true) await this.keep.setMeshPassword(password).catch(() => false);
     if (remember === false) await this.keep.setMeshPassword(null);
     try { this.meshNodes = await box.nodes(); const m = this.meshNodes.find(n => n.main); if (m?.model) this.mesh.name = 'TP-Link Deco ' + m.model; } catch {}
-    this.log('mesh', `Συνδέθηκε το ${this.mesh.name} — ενεργός έλεγχος Dual-Router`, `Connected ${this.mesh.name} — Dual-Router control active`);
+    this.log('mesh', `Συνδέθηκε το ${this.mesh.name}`, `Connected ${this.mesh.name}`);
     await this.refresh();
     this.healthCheck().catch(() => {});
     return true;
@@ -190,6 +221,7 @@ export class Home extends EventEmitter {
       if (this.meshBox) { this.meshBox.stok = null; this.meshBox.in = false; this.meshBox.password = null; }
       this.mesh.ready = false; this.mesh.need = this.meshBox ? 'password' : null; this.push(); return;
     }
+    if (this.box?.kind === 'deco') await this.keep.setMeshPassword(null);
     await this.keep.setPassword(null);
     if (this.box) { this.box.stok = null; this.box.in = false; this.box.password = null; }
     this.router.ready = false; this.router.need = this.box ? 'password' : null; this.push();
@@ -200,11 +232,12 @@ export class Home extends EventEmitter {
     if (!this.anyReady || this.inFlightNet > 0) return;
     const now = Date.now();
     const today = this.keep.d.usage[day()] ||= {};
-    const postBoot = now - this.bootAt > 15000;
-    const guardNew = [];
+    const guardNew = [], knows = this.keep.d.knows ||= {};
 
     const ingest = (list, targetMap, viaTag, dt, countUsage) => {
       targetMap.clear();
+      // The first list a router ever gives is who lives here, not a crowd of strangers.
+      const first = !knows[viaTag]; if (list.length) knows[viaTag] = true;
       for (const c of list) {
         if (!c.mac || !c.online) continue;
         targetMap.set(c.mac, c);
@@ -219,7 +252,7 @@ export class Home extends EventEmitter {
         else k.via ||= viaTag;
         if (viaTag === 'mesh' && c.nodeMac) k.nodeMac = c.nodeMac;
 
-        if (!existed && postBoot && !this.#fixed(c.mac)) {
+        if (!existed && !first && !this.#fixed(c.mac)) {
           k.newFlag = true;
           if (this.keep.d.prefs?.guardNewDevices) {
             k.guardBlocked = true;
@@ -291,10 +324,11 @@ export class Home extends EventEmitter {
     if (guardNew.length && this.keep.d.prefs?.guardNewDevices) {
       const uniq = [...new Set(guardNew)].filter(m => !this.#isBlockedAnywhere(m));
       if (uniq.length) {
-        this.log('guard', `Anti-Bypass: μπλοκαρίστηκε αυτόματα νέα συσκευή (${uniq.length})`, `Anti-Bypass: auto-blocked new device (${uniq.length})`, { ids: uniq });
+        this.log('guard', uniq.length === 1 ? 'Κλείδωσε έξω μια άγνωστη συσκευή' : `Κλείδωσαν έξω ${uniq.length} άγνωστες συσκευές`, uniq.length === 1 ? 'Locked out an unknown device' : `Locked out ${uniq.length} unknown devices`, { ids: uniq });
         this.net(uniq, false, 0, { force: true, source: 'guard', skipLog: true }).catch(() => {});
       }
     }
+    this.hold().catch(e => console.error('hold:', e.message));
   }
 
   #loop() {
@@ -302,13 +336,26 @@ export class Home extends EventEmitter {
     this.next = setTimeout(async () => {
       try {
         await this.#moved();
+        await this.#resume();
         await this.refresh();
-        if ((!this.anyReady || this.router.behind) && this.me) await this.#quick();
+        if (this.me && this.#blindHere()) await this.#quick();
+        if (this.watchers && this.me && Date.now() - (this.health?.at || 0) > 60000) await this.healthCheck();
       } catch (e) { console.error('round:', e.message); }
       this.#loop();
-    }, this.watchers ? 3500 : 45000);
+    }, this.watchers ? 3500 : Object.keys(this.keep.d.held).length ? 15000 : 45000);
   }
-  async #quick() { try { const t = await this.table(this.me.ip), now = Date.now(); for (const [ip, m] of t) if (this.hints.has(m)) { const k = this.keep.dev(m); k.ip = ip; k.seen = now; } } catch {} }
+  // The router of the network this computer sits on has not let us in yet: then who is home is found by asking around.
+  #blindHere() { return this.router.doubleNat ? !this.mesh.ready : !this.router.ready; }
+  async #quick() {
+    if (Date.now() - (this.asked || 0) < 12000) return; this.asked = Date.now();
+    try {
+      const sub = subnet3(this.me.ip), near = Object.entries(this.keep.d.devices).filter(([, k]) => subnet3(k.ip) === sub && Date.now() - (k.seen || 0) < RECENT);
+      await this.poke(this.me.ip, near.map(([, k]) => k.ip));
+      const t = await this.table(this.me.ip), now = Date.now(); let news = false;
+      for (const [ip, m] of t) if (this.hints.has(m) || this.keep.d.devices[m]) { const k = this.keep.dev(m); k.ip = ip; k.seen = now; news = true; }
+      if (news) this.push();
+    } catch {}
+  }
   watch(n) { this.watchers += n; if (n > 0) { this.refresh(); this.#loop(); if (Date.now() - (this.looked || 0) > 300000) this.look(); } }
 
   /* ---- looking around + live AP-mode Deco discovery ---- */
@@ -332,12 +379,12 @@ export class Home extends EventEmitter {
         this.hints.set(m, learn(this.hints.get(m), hints));
         const k = this.keep.dev(m);
         if (k.ip !== ip) for (const o of Object.values(this.keep.d.devices)) if (o !== k && o.ip === ip) o.ip = '';
-        k.ip = ip; k.seen = now; k.first ||= now; if (rich) k.hints = learn(k.hints, hints);
+        k.ip = ip; k.seen = now; if (!this.anyReady) k.first ||= now; if (rich) k.hints = learn(k.hints, hints);
       }
       // If we found a reachable Deco on the LAN (e.g. Access Point mode!) and weren't connected to a mesh router yet, attach it!
       if (discoveredDeco && !this.meshBox && this.box?.kind === 'speedport') {
         this.#attachMesh(discoveredDeco);
-        const pm = await this.keep.meshPassword();
+        const pm = await this.#saved('deco');
         if (pm) this.login(pm, null, 'admin', 'mesh').catch(() => {});
       }
       const s = this.keep.dev(this.me.mac); s.ip = this.me.ip; s.seen = now; s.first ||= now;
@@ -377,7 +424,7 @@ export class Home extends EventEmitter {
   pairStop(m) { this.pairing.get(m)?.close(); this.pairing.delete(m); }
   async power(m, on) {
     const c = this.keep.d.tv[m]; if (!c) throw fault('pair'); const ip = this.keep.d.devices[m]?.ip;
-    if (on && this.#isBlockedAnywhere(m)) await this.net([m], true);
+    if (on && (this.#isBlockedAnywhere(m) || this.keep.d.held[m])) await this.net([m], true);
     if (c.way === 'androidtv') {
       const t = this.tvs.get(m); if (!t) throw fault('away'); if (on && !t.linked) { await wake(m, this.me.ip); t.retry(); for (let i = 0; i < 60 && !t.linked; i++) { await new Promise(r => setTimeout(r, 250)); if (i % 12 === 11) t.retry(); } }
       if (!t.linked) { if (!on) return true; throw fault('away'); } if (!await t.power(on)) throw fault('noanswer');
@@ -402,6 +449,18 @@ export class Home extends EventEmitter {
 
   /* ---- topology awareness & ULTRA SMART DROP ---- */
   #isBlockedAnywhere(m) { return this.blocked.has(m) || this.meshBlocked.has(m); }
+  // Is it really without internet? With two networks, a rule on one router does nothing for a device that sits on the other.
+  #isCut(m) {
+    const p = this.blocked.has(m), s = this.meshBlocked.has(m);
+    if (this.router.doubleNat && p !== s) {
+      if (p && this.meshLive.has(m)) return false;
+      if (s && this.live.has(m)) return false;
+      if (p && !this.mesh.ready && !this.live.has(m) && this.#onMeshSide(m)) return false;
+    }
+    if (p || s) return true;
+    return !!this.keep.d.held[m] && !this.live.has(m) && !this.meshLive.has(m) && !this.#isBehindUnreachableMesh(m);
+  }
+  #onMeshSide(m) { const s = subnet3(this.keep.d.devices[m]?.ip), main = subnet3(this.router.host); return !!s && !!main && s !== main; }
   #deco(m) {
     const k = this.keep.d.devices[m];
     const tp = /tp-?link/i.test(this.maker(m));
@@ -411,7 +470,7 @@ export class Home extends EventEmitter {
   }
   #unit(m) { const k = this.keep.d.devices; return !!k[m]?.unit || Object.entries(k).some(([o, d]) => d.unit && o.slice(0, 14) === m.slice(0, 14) && this.maker(o) === this.maker(m)); }
   #fixed(m) {
-    return m === this.me?.mac || this.#deco(m) || this.#unit(m)
+    return m === this.me?.mac || (this.router.found && !!this.router.host && this.keep.d.devices[m]?.ip === this.router.host) || this.#deco(m) || this.#unit(m)
       || this.nodes.some(n => n.mac === m) || this.meshNodes.some(n => n.mac === m)
       || this.keep.d.devices[m]?.ip === this.me?.router || (this.mesh.host && this.keep.d.devices[m]?.ip === this.mesh.host);
   }
@@ -446,7 +505,11 @@ export class Home extends EventEmitter {
 
   #isBehindUnreachableMesh(m) {
     if (this.mesh.ready) return false;
-    if ((this.router.behind || this.router.doubleNat) && !this.live.has(m) && !this.blocked.has(m)) return true;
+    if (this.router.behind || this.router.doubleNat) {
+      if (this.live.has(m)) return false;
+      const k = this.keep.d.devices[m] || {};
+      return k.ip ? this.#onMeshSide(m) : k.via !== 'main' && !this.blocked.has(m);
+    }
     const nat = this.#detectNatMesh();
     return !!(nat && nat.hiddenIds.includes(m));
   }
@@ -503,7 +566,7 @@ export class Home extends EventEmitter {
         else delete this.keep.d.until[m];
       }
       this.log(on ? 'open' : 'cut',
-        on ? `Άνοιξε όλο το δίκτυο Deco (${nat.name})` : `Κόπηκε όλο το δίκτυο Deco (${nat.name})${minutes ? ` (${minutes}λ)` : ''}`,
+        on ? `Άνοιξε όλο το δίκτυο Deco (${nat.name})` : `Έκλεισε όλο το δίκτυο Deco (${nat.name})${minutes ? ` (${minutes}λ)` : ''}`,
         on ? `Restored entire Deco mesh (${nat.name})` : `Paused entire Deco mesh (${nat.name})${minutes ? ` (${minutes}m)` : ''}`, { ids: [m] });
       this.keep.saveNow(); this.push();
       if (r.missed.length) throw Object.assign(fault('notall'), { missed: r.missed });
@@ -513,8 +576,11 @@ export class Home extends EventEmitter {
     }
   }
 
-  async net(ids, on, minutes = 0, { force = false, source = 'manual', label = null, skipLog = false } = {}) {
+  // One order at a time, in the order they were given: whoever pressed last has the last word.
+  net(...order) { const mine = this.line.then(() => this.#net(...order)); this.line = mine.catch(() => {}); return mine; }
+  async #net(ids, on, minutes = 0, { force = false, source = 'manual', label = null, skipLog = false } = {}) {
     if (!this.anyReady) throw fault('password');
+    if (this.holding) await this.holding;
     let list = [...new Set(ids.map(mac))].filter(m => on || !this.#fixed(m));
     if (!on && !force && list.length > 1) list = list.filter(m => !this.keep.d.devices[m]?.protected);
     if (!list.length) throw fault('self');
@@ -522,23 +588,28 @@ export class Home extends EventEmitter {
     if (!on) list = list.filter(m => !this.#isBehindUnreachableMesh(m));
 
     const v = new Map(this.#all().map(d => [d.id, d]));
-    const toPrimary = [], toMesh = [];
+    const toPrimary = [], toMesh = [], later = new Set();
     for (const m of list) {
       const tg = this.#targetsFor(m, on);
-      if (tg.primary && this.blocked.has(m) !== !on) toPrimary.push(m);
+      if (tg.primary && this.blocked.has(m) !== !on) {
+        // The Speedport takes devices one by one. Those that are out of the house do not keep the others waiting.
+        if (!on && list.length > 1 && this.box.kind === 'speedport' && !this.live.has(m)) later.add(m); else toPrimary.push(m);
+      }
       if (tg.mesh && this.meshBlocked.has(m) !== !on) toMesh.push(m);
     }
 
     const totalWork = toPrimary.length + toMesh.length;
-    const missedSet = new Set();
+    let failed = null;
 
+    const steps = new Map();
     const applyRouter = async (box, macs, isMesh) => {
       if (!macs.length) return;
       const items = macs.map(m => ({ mac: m, name: v.get(m)?.name?.[1] || 'device', type: this.keep.d.devices[m]?.rt }));
       let r = await box.setBlocked(items, !on, {
         onProgress: (done) => {
           if (totalWork > 1) {
-            this.progress = { done: Math.min(totalWork, done), total: totalWork, on, label };
+            steps.set(isMesh, done);
+            this.progress = { done: Math.min(totalWork, [...steps.values()].reduce((a, b) => a + b, 0)), total: totalWork, on, label };
             this.push();
           }
         },
@@ -551,30 +622,37 @@ export class Home extends EventEmitter {
       }
       if (isMesh) { this.meshBlocked = r.blocked; this.meshCanBlock = true; this.meshAskedBlocked = Date.now(); }
       else { this.blocked = r.blocked; this.canBlock = true; this.askedBlocked = Date.now(); }
-      for (const m of r.missed) missedSet.add(m);
     };
 
     if (totalWork) {
       this.inFlightNet++;
       if (totalWork > 1) { this.progress = { done: 0, total: totalWork, on, label }; this.push(); }
       try {
-        await Promise.all([
-          applyRouter(this.box, toPrimary, false),
-          applyRouter(this.meshBox, toMesh, true),
-        ]);
+        // One router that does not answer must not undo what the other one did.
+        for (const x of await Promise.allSettled([applyRouter(this.box, toPrimary, false), applyRouter(this.meshBox, toMesh, true)])) if (x.status === 'rejected') failed ||= x.reason;
       } finally {
         this.inFlightNet--;
         this.progress = null;
       }
     }
 
+    const missedSet = new Set(on ? list.filter(m => this.#isBlockedAnywhere(m)) : list.filter(m => !later.has(m) && !this.#isCut(m)));
     const missed = [...missedSet];
-    const now = this.getNow();
+    if (failed && missed.length === list.length) { this.push(); throw failed; }
+    const now = this.getNow(), waiting = (this.router.found && !this.router.ready) || (this.mesh.found && !this.mesh.ready);
     for (const m of list) {
       if (missedSet.has(m)) continue;
       if (!on && minutes > 0) this.keep.d.until[m] = Date.now() + minutes * 60000;
       else delete this.keep.d.until[m];
-      if (on) delete this.keep.d.devices[m]?.guardBlocked;
+      if (on) {
+        delete this.keep.d.devices[m]?.guardBlocked;
+        if (this.keep.d.held[m] && waiting) this.keep.d.release[m] = 1;
+        delete this.keep.d.held[m];
+      } else {
+        this.keep.d.held[m] ||= Date.now(); delete this.keep.d.release[m];
+        if (source === 'manual') delete this.keep.d.schedCut[m];
+      }
+      this.holdTries.delete(m); this.confirmed.delete('main' + m); this.confirmed.delete('mesh' + m);
 
       if (on && source === 'manual') {
         delete this.keep.d.schedCut[m];
@@ -591,23 +669,66 @@ export class Home extends EventEmitter {
     if (source === 'manual') this.activeScene = null;
     if (!skipLog) {
       const changed = list.filter(m => !missedSet.has(m));
-      const dualTag = !on && toPrimary.length && toMesh.length ? ' (Dual-Drop)' : '';
       if (changed.length === 1) {
         const n = v.get(changed[0])?.name || [changed[0], changed[0]];
         this.log(on ? 'open' : 'cut',
-          on ? `${n[0]}: άνοιξε το ίντερνετ` : `${n[0]}: κόπηκε${dualTag}${minutes ? ` (${minutes}λ)` : ''}`,
-          on ? `${n[1]}: internet opened` : `${n[1]}: cut off${dualTag}${minutes ? ` (${minutes}m)` : ''}`, { ids: changed });
+          on ? `${n[0]}: άνοιξε το ίντερνετ` : `${n[0]}: έκλεισε${minutes ? ` (${minutes}λ)` : ''}`,
+          on ? `${n[1]}: internet opened` : `${n[1]}: closed${minutes ? ` (${minutes}m)` : ''}`, { ids: changed });
       } else if (changed.length > 1) {
         this.log(on ? 'open' : 'cut',
-          on ? `Άνοιξαν ${changed.length} συσκευές` : `Κόπηκαν ${changed.length} συσκευές${dualTag}${minutes ? ` (${minutes}λ)` : ''}`,
-          on ? `Opened ${changed.length} devices` : `Cut off ${changed.length} devices${dualTag}${minutes ? ` (${minutes}m)` : ''}`, { ids: changed });
+          on ? `Άνοιξαν ${changed.length} συσκευές` : `Έκλεισαν ${changed.length} συσκευές${minutes ? ` (${minutes}λ)` : ''}`,
+          on ? `Opened ${changed.length} devices` : `Closed ${changed.length} devices${minutes ? ` (${minutes}m)` : ''}`, { ids: changed });
       }
     }
 
     this.keep.saveNow(); this.push();
+    if (later.size) this.hold().catch(() => {});
     if (on && totalWork) setTimeout(() => { this.#openTvs(); }, 9000).unref?.();
     if (missed.length) throw Object.assign(fault('notall'), { missed });
     return true;
+  }
+
+  // Keeps closed what was closed: follows a device to the other network, survives a router reset, and finishes what could not be done at once.
+  hold() {
+    if (this.holding || this.inFlightNet || !this.anyReady) return this.holding || Promise.resolve();
+    return this.holding = this.#holdNow().finally(() => { this.holding = null; });
+  }
+  async #holdNow() {
+    const { held, release } = this.keep.d, now = Date.now(), mainSub = subnet3(this.router.host);
+    const sides = [
+      { tag: 'main', box: this.box, ready: this.router.ready && this.canBlock !== false && this.askedBlocked, live: this.live, get: () => this.blocked, set: s => { this.blocked = s; this.askedBlocked = Date.now(); }, most: this.box?.kind === 'speedport' ? 3 : 99 },
+      { tag: 'mesh', box: this.meshBox, ready: this.mesh.ready && this.meshCanBlock !== false && this.meshAskedBlocked, live: this.meshLive, get: () => this.meshBlocked, set: s => { this.meshBlocked = s; this.meshAskedBlocked = Date.now(); }, most: 99 },
+    ].filter(x => x.box && x.ready);
+    let more = false;
+    for (const side of sides) {
+      const name = m => this.#labelOf(m)[1] || 'device', item = m => ({ mac: m, name: name(m), type: this.keep.d.devices[m]?.rt });
+      const free = Object.keys(release).filter(m => !held[m] && side.get().has(m));
+      const want = Object.keys(held).filter(m => {
+        if (this.#fixed(m)) { delete held[m]; return false; }
+        if (side.get().has(m)) { this.confirmed.add(side.tag + m); this.holdTries.delete(side.tag + m); return false; }
+        const t = this.holdTries.get(side.tag + m); if (t && t.next > now) return false;
+        const tg = this.#targetsFor(m, false);
+        return side.live.has(m) || (side.tag === 'main' ? tg.primary && !(this.router.doubleNat && this.#onMeshSide(m) && mainSub && this.keep.d.devices[m]?.via !== 'both') : tg.mesh);
+      }).sort((a, b) => side.live.has(b) - side.live.has(a));
+      if (want.length > side.most) more = true;
+      try {
+        if (free.length) { const r = await side.box.setBlocked(free.slice(0, side.most).map(item), false); side.set(r.blocked); }
+        const batch = want.slice(0, side.most).filter(m => held[m]);
+        if (!batch.length) continue;
+        const r = await side.box.setBlocked(batch.map(item), true); side.set(r.blocked);
+        for (const m of batch) {
+          const key = side.tag + m;
+          if (r.missed.includes(m)) { const n = (this.holdTries.get(key)?.n || 0) + 1; this.holdTries.set(key, { n, next: Date.now() + Math.min(3600000, 20000 * 3 ** n) }); continue; }
+          if (this.confirmed.has(key)) { const l = this.#labelOf(m); this.log('cut', `${l[0]}: είχε ανοίξει από αλλού και ξανάκλεισε`, `${l[1]}: had been opened elsewhere and was closed again`, { ids: [m] }); }
+          this.confirmed.add(key);
+        }
+        this.keep.save(); this.push();
+      } catch (e) {
+        for (const m of want.slice(0, side.most)) { const key = side.tag + m, n = (this.holdTries.get(key)?.n || 0) + 1; this.holdTries.set(key, { n, next: Date.now() + Math.min(3600000, 20000 * 3 ** n) }); }
+      }
+    }
+    if (!(this.router.found && !this.router.ready) && !(this.mesh.found && !this.mesh.ready)) for (const m of Object.keys(release)) if (!this.#isBlockedAnywhere(m)) delete release[m];
+    if (more && !this.stopped) setTimeout(() => this.hold().catch(() => {}), 400).unref?.();
   }
 
   async close(ids, minutes = 0, opts = {}) {
@@ -620,7 +741,7 @@ export class Home extends EventEmitter {
     const list = [...new Set(ids.map(mac))];
     const delta = Number(addMinutes) || 0;
     for (const m of list) {
-      if (!this.#isBlockedAnywhere(m)) continue;
+      if (!this.#isBlockedAnywhere(m) && !this.keep.d.held[m]) continue;
       if (delta === 0) delete this.keep.d.until[m];
       else {
         const base = Math.max(Date.now(), this.keep.d.until[m] || Date.now());
@@ -632,9 +753,9 @@ export class Home extends EventEmitter {
   }
 
   /* ---- target resolution (for scenes, schedules, people) ---- */
-  resolveTarget(target = {}, { includeProtected = false, excludeId = null, includeOffline = false } = {}) {
+  resolveTarget(target = {}, { includeProtected = false, excludeId = null, includeOffline = false, recent = false } = {}) {
     const all = this.#all().filter(d => d.kind !== 'router' && !d.fixed && !d.behind);
-    const pool = includeOffline ? all : all.filter(d => d.online || d.blocked);
+    const pool = includeOffline ? all : all.filter(d => d.online || d.blocked || (recent && Date.now() - d.seen < RECENT));
     const t = target || {};
     let picked = [];
     if (t.all) {
@@ -660,8 +781,9 @@ export class Home extends EventEmitter {
     const sc = this.keep.d.scenes.find(s => s.id === sceneId);
     if (!sc) throw fault('notfound');
     const on = sc.mode === 'open';
-    const ids = this.resolveTarget(sc.target, { includeProtected: on, excludeId: on ? null : askerId, includeOffline: on });
-    const filtered = on ? ids.filter(id => this.#isBlockedAnywhere(id)) : ids;
+    const ids = this.resolveTarget(sc.target, { includeProtected: on, excludeId: on ? null : askerId, includeOffline: on, recent: !on });
+    if (on && sc.target?.all) for (const m of [...this.blocked, ...this.meshBlocked]) if (!ids.includes(m) && !this.#fixed(m)) ids.push(m);
+    const filtered = ids.filter(id => on ? this.#isBlockedAnywhere(id) || this.keep.d.held[id] : true);
     if (!filtered.length) {
       this.activeScene = sc.id; this.push();
       return { ids: [], count: 0, already: true };
@@ -785,14 +907,14 @@ export class Home extends EventEmitter {
 
       const toCutTvs = [], toCutNet = [];
       for (const [m, { sch }] of shouldBeCutBy) {
-        if (!this.#isBlockedAnywhere(m)) (sch.shutTvs ? toCutTvs : toCutNet).push({ m, sch });
+        if (!this.#isCut(m)) (sch.shutTvs ? toCutTvs : toCutNet).push({ m, sch });
       }
       if (toCutTvs.length) {
         const ids = toCutTvs.map(x => x.m);
         try {
           await this.close(ids, 0, { source: 'schedule', skipLog: true });
           for (const { m, sch } of toCutTvs) this.keep.d.schedCut[m] = sch.id;
-          this.log('schedule', `Πρόγραμμα «${toCutTvs[0].sch.name}»: κόπηκαν ${ids.length} συσκευές`, `Schedule “${toCutTvs[0].sch.name}”: cut ${ids.length} devices`, { ids });
+          this.log('schedule', `Πρόγραμμα «${toCutTvs[0].sch.name}»: έκλεισαν ${ids.length} συσκευές`, `Schedule “${toCutTvs[0].sch.name}”: closed ${ids.length} devices`, { ids });
         } catch {}
       }
       if (toCutNet.length) {
@@ -800,14 +922,14 @@ export class Home extends EventEmitter {
         try {
           await this.net(ids, false, 0, { source: 'schedule', skipLog: true });
           for (const { m, sch } of toCutNet) this.keep.d.schedCut[m] = sch.id;
-          this.log('schedule', `Πρόγραμμα «${toCutNet[0].sch.name}»: κόπηκαν ${ids.length} συσκευές`, `Schedule “${toCutNet[0].sch.name}”: cut ${ids.length} devices`, { ids });
+          this.log('schedule', `Πρόγραμμα «${toCutNet[0].sch.name}»: έκλεισαν ${ids.length} συσκευές`, `Schedule “${toCutNet[0].sch.name}”: closed ${ids.length} devices`, { ids });
         } catch {}
       }
 
       const toOpen = [];
       for (const [m, sid] of Object.entries(this.keep.d.schedCut)) {
         if (!shouldBeCutBy.has(m)) {
-          if (this.#isBlockedAnywhere(m) && !this.keep.d.until[m]) toOpen.push(m);
+          if ((this.#isBlockedAnywhere(m) || this.keep.d.held[m]) && !this.keep.d.until[m]) toOpen.push(m);
           else delete this.keep.d.schedCut[m];
         }
       }
@@ -857,7 +979,7 @@ export class Home extends EventEmitter {
   forgetDevice(m) {
     m = mac(m);
     if (this.live.has(m) || this.meshLive.has(m) || this.#isBlockedAnywhere(m) || this.#fixed(m)) throw fault('cannot');
-    delete this.keep.d.devices[m]; delete this.keep.d.until[m]; delete this.keep.d.tv[m]; delete this.keep.d.schedCut[m];
+    delete this.keep.d.devices[m]; delete this.keep.d.until[m]; delete this.keep.d.tv[m]; delete this.keep.d.schedCut[m]; delete this.keep.d.held[m]; delete this.keep.d.release[m];
     this.hints.delete(m);
     this.keep.saveNow(); this.push();
     return true;
@@ -882,8 +1004,8 @@ export class Home extends EventEmitter {
     if (typeof p.alertNewDevices === 'boolean') this.keep.d.prefs.alertNewDevices = p.alertNewDevices;
     if (typeof p.guardNewDevices === 'boolean') {
       this.keep.d.prefs.guardNewDevices = p.guardNewDevices;
-      this.log('guard', p.guardNewDevices ? 'Ενεργοποιήθηκε το Anti-Bypass Guard (κλείδωμα νέων συσκευών)' : 'Απενεργοποιήθηκε το Anti-Bypass Guard',
-        p.guardNewDevices ? 'Anti-Bypass Guard enabled (locks new/randomized MACs)' : 'Anti-Bypass Guard disabled');
+      this.log('guard', p.guardNewDevices ? 'Οι άγνωστες συσκευές κλειδώνουν πλέον έξω' : 'Οι άγνωστες συσκευές μπαίνουν ελεύθερα',
+        p.guardNewDevices ? 'Unknown devices are now locked out' : 'Unknown devices may join freely');
     }
     if (typeof p.manualRouter === 'string') {
       const clean = p.manualRouter.trim().slice(0, 40);
@@ -909,7 +1031,7 @@ export class Home extends EventEmitter {
       ...this.meshLive.keys(), ...this.meshBlocked,
       ...allNodes.keys(),
     ]);
-    const natMesh = this.#detectNatMesh();
+    const natMesh = this.#detectNatMesh(), blind = this.#blindHere(), mySub = subnet3(this.me?.ip), mainSub = subnet3(this.router.host);
 
     for (const m of allMacs) {
       const k = this.keep.d.devices[m] || {};
@@ -917,15 +1039,16 @@ export class Home extends EventEmitter {
       const onP = !!lp || this.blocked.has(m);
       const onM = !!lm || this.meshBlocked.has(m);
       const node = allNodes.get(m)
+        || (this.router.found && k.ip && k.ip === this.router.host && { main: true, name: this.router.name })
         || (k.ip && k.ip === this.me?.router && { main: !this.router.doubleNat, name: this.router.doubleNat ? this.router.between : this.router.name })
-        || ((this.#deco(m) || this.#unit(m)) && { main: false, name: this.#deco(m) ? (k.rn || 'TP-Link Deco') : '' });
+        || ((this.#deco(m) || this.#unit(m)) && { main: false, name: this.#deco(m) ? this.#decoName(m) : '' });
       const h = this.hints.get(m);
-      const blP = this.blocked.has(m), blM = this.meshBlocked.has(m), blocked = blP || blM;
+      const blP = this.blocked.has(m), blM = this.meshBlocked.has(m), blocked = this.#isCut(m);
       if (!l && !blocked && !node && !k.name && !k.owner && !k.protected && now - (k.seen || 0) > MONTH) continue;
 
       const hints = learn(k.hints, h);
       const d = describe({ mac: m, routerName: node?.name || k.rn, routerType: k.rt, maker: this.maker(m), hints, self: m === this.me?.mac, node: !!node, main: node?.main });
-      const here = !blocked && (!!l || (!!node && (node.main !== false || now - (k.seen || 0) < 864e5)) || m === this.me?.mac || ((!this.anyReady || this.router.behind) && now - (k.seen || 0) < 90000));
+      const here = !blocked && (!!l || (!!node && (node.main !== false || now - (k.seen || 0) < 864e5)) || m === this.me?.mac || (blind && !!k.ip && subnet3(k.ip) === mySub && now - (k.seen || 0) < 240000));
       const fixed = this.#fixed(m);
       const behind = !fixed && this.#isBehindUnreachableMesh(m);
       const via = onP && onM ? 'both' : onM ? 'mesh' : onP ? 'main' : (k.via || '');
@@ -939,7 +1062,9 @@ export class Home extends EventEmitter {
         isNew: !!(k.newFlag && !fixed && (this.keep.d.prefs.alertNewDevices || k.guardBlocked)),
         guardBlocked: !!(k.guardBlocked && blocked),
         guess: d.guess && !k.name && !k.kind, online: here, seen: k.seen || 0, blocked,
-        dropMode, via, meshNode: meshNodeName,
+        dropMode, via, meshNode: meshNodeName, held: !!(blocked && this.keep.d.held[m]),
+        // The Deco shows up twice, once on each network. The picture needs it once.
+        twin: !!(this.router.doubleNat && this.mesh.found && this.#deco(m) && k.ip && subnet3(k.ip) === mainSub && k.ip !== this.router.host),
         meshGateway: !!(natMesh && natMesh.mac === m),
         until: blocked ? this.keep.d.until[m] || 0 : 0, schedBy: blocked ? this.keep.d.schedCut[m] || '' : '',
         down: (lm?.down || 0) || (lp?.down || 0), up: (lm?.up || 0) || (lp?.up || 0),
@@ -953,12 +1078,23 @@ export class Home extends EventEmitter {
       out.push({ id: 'central', kind: 'router', name: [`Κεντρικό router · ${this.router.name}`, `Main router · ${this.router.name}`], given: true, maker: '', model: '', said: '', room: 'hall', owner: '', protected: false, note: '', isNew: false, guardBlocked: false, guess: false, online: true, seen: now, blocked: false, dropMode: '', via: 'main', meshNode: '', meshGateway: false, until: 0, schedBy: '', down: 0, up: 0, today: 0, ip: this.router.host, wired: true, band: 'wired', power: null, fixed: true, behind: false, self: false, still: true, main: true });
     }
 
-    const seen = new Map();
-    for (const d of out.sort((a, b) => (this.keep.d.devices[a.id]?.first || 0) - (this.keep.d.devices[b.id]?.first || 0) || (a.id < b.id ? -1 : 1))) {
+    const seen = new Map(), since = id => this.keep.d.devices[id]?.first || Infinity;
+    for (const d of out.sort((a, b) => (since(a.id) === since(b.id) ? 0 : since(a.id) - since(b.id)) || (a.id < b.id ? -1 : 1))) {
       const key = d.name[0], n = (seen.get(key) || 0) + 1; seen.set(key, n);
       if (n > 1) d.name = d.name.map(x => `${x} ${n}`);
     }
     return out;
+  }
+
+  #decoModel(m) { return this.hints.get(m)?.upnp?.model || this.keep.d.devices[m]?.hints?.upnp?.model || ''; }
+  #decoName(m) {
+    const model = this.#decoModel(m) || Object.keys(this.keep.d.devices).filter(x => this.#deco(x)).map(x => this.#decoModel(x)).find(Boolean) || '';
+    return 'TP-Link Deco' + (model ? ' ' + model : '');
+  }
+  #meshName() {
+    if (!this.mesh.found || /Deco \S/.test(this.mesh.name)) return this.mesh.name;
+    const m = Object.entries(this.keep.d.devices).find(([, k]) => k.ip === this.mesh.host)?.[0];
+    return m ? this.#decoName(m) : this.mesh.name;
   }
 
   view(askerIp) {
@@ -979,13 +1115,13 @@ export class Home extends EventEmitter {
         nodes: [...this.nodes, ...this.meshNodes],
       },
       mesh: {
-        ...this.mesh,
+        ...this.mesh, name: this.#meshName(),
         page: this.mesh.host ? `${this.meshBox?.plain ? 'http' : 'https'}://${this.mesh.host}/` : null,
         nodes: this.meshNodes,
         natDetected: natMesh,
       },
       health: this.health,
-      scanning: this.scanning,
+      scanning: this.scanning, starting: !this.settled,
       progress: this.progress,
       devices,
       people: this.keep.d.people,

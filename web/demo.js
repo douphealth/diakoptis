@@ -1,4 +1,4 @@
-// An invented house, for trying the remote without a router. Demonstrates full Dual-Router (Speedport + Deco Mesh) & Ultra Smart Drop.
+// An invented house, for trying the remote without a router. Two routers, a Speedport and a Deco, as in many real homes.
 const GB = 1e6;
 const D = (id, kind, name, room, down, today, more = {}) => ({
   id, kind, name: Array.isArray(name) ? name : [name, name], room, base: down, today,
@@ -9,8 +9,8 @@ const D = (id, kind, name, room, down, today, more = {}) => ({
 
 const DEFAULT_SCENES = () => ([
   { id: 'open-all', builtin: true, name: ['Όλα ανοιχτά', 'All online'], desc: ['Ανοίγει ξανά όλες τις συσκευές', 'Restore internet to all devices'], icon: 'sun', color: 'sea', mode: 'open', target: { all: true }, minutes: 0, shutTvs: false },
-  { id: 'study', builtin: true, name: ['Διάβασμα', 'Study time'], desc: ['Κόβει TV, παιχνίδια & τάμπλετ για 2 ώρες', 'Pause TVs, games & tablets for 2h'], icon: 'book', color: 'gold', mode: 'cut', target: { kinds: ['tv', 'box', 'console', 'tablet'] }, minutes: 120, shutTvs: true },
-  { id: 'dinner', builtin: true, name: ['Τραπέζι', 'Dinner'], desc: ['Κόβει κινητά, TV & παιχνίδια για 1 ώρα', 'Pause phones, TVs & games for 1h'], icon: 'utensils', color: 'brick', mode: 'cut', target: { kinds: ['phone', 'tablet', 'tv', 'box', 'console'] }, minutes: 60, shutTvs: true },
+  { id: 'study', builtin: true, name: ['Διάβασμα', 'Study time'], desc: ['Κλείνει TV, παιχνίδια & τάμπλετ για 2 ώρες', 'Pause TVs, games & tablets for 2h'], icon: 'book', color: 'gold', mode: 'cut', target: { kinds: ['tv', 'box', 'console', 'tablet'] }, minutes: 120, shutTvs: true },
+  { id: 'dinner', builtin: true, name: ['Τραπέζι', 'Dinner'], desc: ['Κλείνει κινητά, TV & παιχνίδια για 1 ώρα', 'Pause phones, TVs & games for 1h'], icon: 'utensils', color: 'brick', mode: 'cut', target: { kinds: ['phone', 'tablet', 'tv', 'box', 'console'] }, minutes: 60, shutTvs: true },
   { id: 'bedtime', builtin: true, name: ['Καληνύχτα', 'Goodnight'], desc: ['Κλείνει όλα εκτός προστατευμένων ως 07:00', 'Quiet house until 07:00 (keeps protected)'], icon: 'moon', color: 'indigo', mode: 'cut', target: { all: true }, untilHour: 7, minutes: 0, shutTvs: true },
 ]);
 
@@ -37,7 +37,7 @@ export class Demo {
       { mac: '6C:5A:B0:00:00:02', ip: '192.168.68.250', name: 'Deco Υπνοδωμάτιο', model: 'M4R', main: false, online: true },
     ];
     this.log = [
-      { at: Date.now() - 180000, type: 'mesh', text: ['Ενεργός έλεγχος Dual-Router: Speedport Plus 2 + TP-Link Deco M4R', 'Dual-Router active: Speedport Plus 2 + TP-Link Deco M4R'] },
+      { at: Date.now() - 180000, type: 'mesh', text: ['Συνδέθηκαν το Speedport Plus 2 και το TP-Link Deco M4R', 'Connected Speedport Plus 2 and TP-Link Deco M4R'] },
     ];
     this.d = [
       D('r', 'router', ['Κεντρικό router · Speedport', 'Main router · Speedport'], 'hall', 0, 0, { fixed: true, main: true, via: 'main', meshNode: '', ip: '192.168.1.1', wired: true, band: 'wired', maker: 'Cosmote', model: 'Speedport Plus 2' }),
@@ -59,6 +59,9 @@ export class Demo {
     this.#tick();
     setInterval(() => this.#tick(), 2000);
   }
+
+  // Who was out when the switch was closed is still out when it opens.
+  #turn(d, on) { if (on) { d.online = d.was ?? true; } else { if (!d.blocked) d.was = d.online; d.online = false; } d.blocked = !on; }
 
   #addLog(type, el, en) {
     this.log.unshift({ at: Date.now(), type, text: [el, en] });
@@ -84,7 +87,7 @@ export class Demo {
   #tick() {
     const now = Date.now();
     for (const d of this.d) {
-      if (d.blocked && d.until && d.until <= now) { d.blocked = false; d.dropMode = ''; d.online = true; d.until = 0; }
+      if (d.blocked && d.until && d.until <= now) { this.#turn(d, true); d.dropMode = ''; d.until = 0; }
       const run = d.online && !d.blocked && d.power?.state !== 'off';
       d.down = run ? Math.max(0, Math.round(d.base * (.55 + Math.random() * .9))) : d.online && !d.blocked ? 1 : 0;
       d.up = Math.round(d.down * .06);
@@ -127,7 +130,7 @@ export class Demo {
       if (!some.length) throw { error: 'self' };
       for (const d of some) {
         if (a === 'close' && d.power) d.power.state = 'off';
-        d.blocked = !on; d.online = on;
+        this.#turn(d, on);
         d.dropMode = on ? '' : (d.via === 'both' ? 'dual' : d.via || 'mesh');
         d.until = !on && b.minutes ? Date.now() + b.minutes * 60000 : 0;
         d.seen = Date.now();
@@ -135,8 +138,8 @@ export class Demo {
       }
       this.activeScene = null;
       this.#addLog(on ? 'open' : 'cut',
-        some.length === 1 ? `${some[0].name[0]}: ${on ? 'άνοιξε' : 'κόπηκε (Ultra Drop)'}` : `${on ? 'Άνοιξαν' : 'Κόπηκαν'} ${some.length} συσκευές`,
-        some.length === 1 ? `${some[0].name[1]}: ${on ? 'opened' : 'dropped (Ultra Drop)'}` : `${on ? 'Opened' : 'Dropped'} ${some.length} devices`);
+        some.length === 1 ? `${some[0].name[0]}: ${on ? 'άνοιξε' : 'έκλεισε'}` : `${on ? 'Άνοιξαν' : 'Έκλεισαν'} ${some.length} συσκευές`,
+        some.length === 1 ? `${some[0].name[1]}: ${on ? 'opened' : 'closed'}` : `${on ? 'Opened' : 'Closed'} ${some.length} devices`);
     } else if (a === 'extendTimer') {
       const delta = Number(b.minutes) || 0;
       for (const d of some) {
@@ -152,7 +155,7 @@ export class Demo {
       const mins = !on ? (sc.untilHour != null ? minutesUntilHour(sc.untilHour) : sc.minutes || 0) : 0;
       for (const d of targets) {
         if (!on && sc.shutTvs && d.power) d.power.state = 'off';
-        d.blocked = !on; d.online = on;
+        this.#turn(d, on);
         d.dropMode = on ? '' : (d.via === 'both' ? 'dual' : d.via || 'mesh');
         d.until = !on && mins ? Date.now() + mins * 60000 : 0;
       }
@@ -221,8 +224,8 @@ export class Demo {
     } else if (a === 'prefs') {
       Object.assign(this.prefs, b);
       if (typeof b.guardNewDevices === 'boolean') {
-        this.#addLog('guard', b.guardNewDevices ? 'Ενεργοποιήθηκε το Anti-Bypass Guard' : 'Απενεργοποιήθηκε το Anti-Bypass Guard',
-          b.guardNewDevices ? 'Anti-Bypass Guard enabled' : 'Anti-Bypass Guard disabled');
+        this.#addLog('guard', b.guardNewDevices ? 'Οι άγνωστες συσκευές κλειδώνουν πλέον έξω' : 'Οι άγνωστες συσκευές μπαίνουν ελεύθερα',
+          b.guardNewDevices ? 'Unknown devices are now locked out' : 'Unknown devices may join freely');
       }
     } else if (a === 'exportBackup') {
       return { v: 2, exportedAt: Date.now(), people: this.people, scenes: this.scenes, schedules: this.schedules, prefs: this.prefs };

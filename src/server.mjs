@@ -6,16 +6,19 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { Home } from './home.mjs';
 import { Keep } from './keep.mjs';
+import { autostart, setAutostart, canAutostart } from './autostart.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url)), WEB = path.join(here, '..', 'web');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2' };
 const SAFE = { 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store', 'Cross-Origin-Resource-Policy': 'same-origin', 'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" };
+export const VERSION = (() => { try { return JSON.parse(fs.readFileSync(path.join(here, '..', 'package.json'), 'utf8')).version; } catch { return '0.0.0'; } })();
 const same = (a, b) => { const x = Buffer.from(String(a || '')), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
-export function serve(home, keep, { port = 8795, phonePort = 8796 } = {}) {
-  const streams = new Set(); let phone = null;
+export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null } = {}) {
+  const streams = new Set(); let phone = null, withWindows = null;
+  if (canAutostart) autostart().then(x => { withWindows = x; home.push(); }).catch(() => {});
   const phoneLink = () => home.me && phone ? `http://${home.me.ip}:${phone.address().port}/#${keep.d.phoneKey}` : null;
-  const see = s => JSON.stringify({ ...home.view(s.ip), local: s.local, phone: s.local ? { on: !!phone, link: phoneLink() } : undefined });
+  const see = s => JSON.stringify({ ...home.view(s.ip), version: VERSION, local: s.local, autostart: s.local ? withWindows : undefined, phone: s.local ? { on: !!phone, link: phoneLink() } : undefined });
   home.on('change', () => {
     for (const s of [...streams]) {
       try { s.res.write(`data: ${see(s)}\n\n`); } catch { streams.delete(s); }
@@ -46,6 +49,8 @@ export function serve(home, keep, { port = 8795, phonePort = 8796 } = {}) {
     deleteSchedule: b => home.deleteSchedule(b.id),
     look: () => { home.look(); return true; },
     health: () => home.healthCheck(),
+    autostart: async (b, local) => { requireLocal(local); withWindows = await setAutostart(!!b.on); home.push(); return withWindows; },
+    quit: (b, local) => { requireLocal(local); if (!onQuit) throw Object.assign(new Error(), { code: 'unsupported' }); setTimeout(onQuit, 120); return true; },
     prefs: (b, local) => {
       const clean = { ...b };
       if ('manualRouter' in clean || 'manualMesh' in clean) requireLocal(local);
@@ -80,6 +85,7 @@ export function serve(home, keep, { port = 8795, phonePort = 8796 } = {}) {
     if (url.pathname.startsWith('/api/')) {
       if (q.headers['x-home'] !== '1') return send(403, { error: 'header' });
       if (!local && !same(q.headers['x-key'], keep.d.phoneKey)) return send(401, { error: 'key' });
+      if (url.pathname === '/api/version' && q.method === 'GET') return send(200, { version: VERSION });
       if (url.pathname === '/api/live' && q.method === 'GET') {
         s.writeHead(200, { ...SAFE, 'Content-Type': 'text/event-stream' });
         const me = { res: s, ip, local }; streams.add(me); home.watch(1);
@@ -98,7 +104,7 @@ export function serve(home, keep, { port = 8795, phonePort = 8796 } = {}) {
           } catch (e) {
             send(e instanceof SyntaxError ? 400 : 409, {
               error: e.code || 'failed',
-              left: e.left,
+              left: e.left, missed: e.missed,
               why: local && !/^(password|locked)$/.test(e.code || '') ? String(e.message || '').slice(0, 80) : undefined,
             });
             if (!e.code) console.error(e);
@@ -142,12 +148,11 @@ export function serve(home, keep, { port = 8795, phonePort = 8796 } = {}) {
 
 export async function begin({ port = Number(process.env.PORT) || 8795, makersFile = path.join(here, 'makers.json') } = {}) {
   let makers = {}; try { makers = JSON.parse(fs.readFileSync(makersFile, 'utf8')); } catch {}
-  const keep = new Keep(), home = new Home(keep, { makers }), s = serve(home, keep, { port });
+  const keep = new Keep(), home = new Home(keep, { makers }), bye = () => { home.stop(); s.close(); process.exit(0); }, s = serve(home, keep, { port, onQuit: () => bye() });
   const p = await s.listen();
   await home.start();
   if (keep.d.phone || process.env.PHONE === '1') await s.setPhone(true).catch(e => console.error('phone:', e.code));
   if (process.env.PHONE === '1' && s.phoneLink()) console.log('open on a phone of this Wi-Fi: ' + s.phoneLink());
-  const bye = () => { home.stop(); s.close(); process.exit(0); };
   process.once('SIGINT', bye); process.once('SIGTERM', bye);
   return { home, server: s, port: p };
 }
