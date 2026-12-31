@@ -1,11 +1,13 @@
 // The small program that runs at home. The computer opens it on 127.0.0.1; phones only when the owner allows it, with a key.
 import http from 'node:http';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { Home } from './home.mjs';
 import { Keep } from './keep.mjs';
+import { Notifier } from './notify.mjs';
 import { autostart, setAutostart, canAutostart } from './autostart.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url)), WEB = path.join(here, '..', 'web');
@@ -14,14 +16,21 @@ const SAFE = { 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', '
 export const VERSION = (() => { try { return JSON.parse(fs.readFileSync(path.join(here, '..', 'package.json'), 'utf8')).version; } catch { return '0.0.0'; } })();
 const same = (a, b) => { const x = Buffer.from(String(a || '')), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
-export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null } = {}) {
-  const streams = new Set(); let phone = null, withWindows = null;
+// The owner's own private network (Tailscale). Only its adapter counts: the same addresses are also used by some internet providers.
+const tailnet = () => Object.entries(os.networkInterfaces()).filter(([n]) => /tailscale/i.test(n)).flatMap(([, l]) => l).find(a => a.family === 'IPv4' && /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(a.address))?.address || '';
+
+export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null, notes = null, far = tailnet, lan = () => home.me?.ip } = {}) {
+  const streams = new Set(); let phone = null, away = null, withWindows = null;
+  notes ||= new Notifier(keep, { link: () => `http://127.0.0.1:${port0() || port}/` });
+  home.on('note', n => { notes.tell(n).catch(() => {}); });
   if (canAutostart) autostart().then(x => { withWindows = x; home.push(); }).catch(() => {});
-  const phoneLink = () => home.me && phone ? `http://${home.me.ip}:${phone.address().port}/#${keep.d.phoneKey}` : null;
-  const see = s => JSON.stringify({ ...home.view(s.ip), version: VERSION, local: s.local, autostart: s.local ? withWindows : undefined, phone: s.local ? { on: !!phone, link: phoneLink() } : undefined });
+  const phoneLink = () => lan() && phone ? `http://${lan()}:${phone.address().port}/#${keep.d.phoneKey}` : null;
+  const at = (ip, p, page = '', key = keep.d.phoneKey) => `http://${ip}:${p}/${page}#${key}`;
+  const farLink = () => away ? at(away.ip, away.srv.address().port) : null;
+  const see = s => JSON.stringify(s.kid ? { ...home.family.kidView(s.kid), version: VERSION } : { ...home.view(s.ip), version: VERSION, push: s.local ? notes.phone : undefined, far: s.local ? { found: !!(away || far()), link: farLink() } : undefined, local: s.local, autostart: s.local ? withWindows : undefined, phone: s.local ? { on: !!phone, link: phoneLink() } : undefined });
   home.on('change', () => {
     for (const s of [...streams]) {
-      try { s.res.write(`data: ${see(s)}\n\n`); } catch { streams.delete(s); }
+      try { s.res.write(`data: ${see(s)}\n\n`); } catch { streams.delete(s); s.res.end(); }
     }
   });
 
@@ -47,6 +56,19 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
     saveSchedule: b => home.saveSchedule(b.schedule || b),
     toggleSchedule: b => home.toggleSchedule(b.id, !!b.enabled),
     deleteSchedule: b => home.deleteSchedule(b.id),
+    giveTime: b => home.family.give(b.id, b.minutes),
+    setBonus: b => home.family.setBonus(b.id, b.minutes),
+    freeToday: b => home.family.freeToday(b.id, !!b.on),
+    answerAsk: b => home.family.answer(b.id, !!b.yes, b.minutes),
+    spotKnown: b => home.spotKnown(b.mac),
+    kidLink: async (b, local) => {
+      if (!phone) { requireLocal(local); await setPhone(true); }
+      const key = home.family.kidKey(b.id, !!b.fresh);
+      if (b.fresh) for (const s of [...streams]) if (s.kid === b.id) s.res.end();
+      return { link: at(lan(), phone.address().port, 'kid.html', key) };
+    },
+    push: async (b, local) => { requireLocal(local); const r = notes.setPhone(!!b.on, !!b.fresh); home.push(); return r; },
+    pushTest: async (b, local) => { requireLocal(local); return notes.post(keep.d.prefs.lang === 'en' ? 'It works. This is how messages from home will look.' : 'Λειτουργεί. Έτσι θα έρχονται τα μηνύματα από το σπίτι.'); },
     look: () => { home.look(); return true; },
     health: () => home.healthCheck(),
     autostart: async (b, local) => { requireLocal(local); withWindows = await setAutostart(!!b.on); home.push(); return withWindows; },
@@ -65,7 +87,7 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
     forget: (b, local) => { requireLocal(local); return home.forget(b.target === 'mesh' ? 'mesh' : 'primary').then(() => true); },
     phone: async (b, local) => {
       requireLocal(local);
-      if (b.fresh) { keep.d.phoneKey = crypto.randomBytes(16).toString('base64url'); for (const s of [...streams]) if (!s.local) s.res.end(); }
+      if (b.fresh) { keep.d.phoneKey = crypto.randomBytes(16).toString('base64url'); for (const s of [...streams]) if (!s.local && !s.kid) s.res.end(); }
       await setPhone(!!b.on);
       return { link: phoneLink() };
     },
@@ -75,32 +97,35 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
   if (process.env.HOME_REMOTE_LOOK === '1') acts.peek = (b, local) => { requireLocal(local); return home.peek(b.page); };
   home.on('moved', async () => { if (phone) { await setPhone(false); await setPhone(true).catch(e => console.error('phone:', e.code)); } });
 
-  const handler = local => (q, s) => {
+  // What a child's key may do: look at its own time and ask for more. Nothing else.
+  const kidActs = { ask: (b, kid) => home.family.ask(kid, b.minutes, b.why).minutes };
+  const handler = (local, own = () => `${lan()}:${phone?.address()?.port}`) => (q, s) => {
     const send = (c, o, h = {}) => { s.writeHead(c, { ...SAFE, 'Content-Type': 'application/json; charset=utf-8', ...h }); s.end(JSON.stringify(o)); };
     // Only our own addresses may ask: this keeps other web pages (and tricks with names) away from the switch.
-    const mine = local ? [`127.0.0.1:${port0()}`, `localhost:${port0()}`] : [`${home.me?.ip}:${phone?.address()?.port}`];
+    const mine = local ? [`127.0.0.1:${port0()}`, `localhost:${port0()}`] : [own()];
     if (!mine.includes(q.headers.host)) { s.writeHead(421, SAFE); return s.end(); }
     if (q.headers.origin && !mine.includes(q.headers.origin.replace(/^http:\/\//, ''))) return send(403, { error: 'origin' });
     const url = new URL(q.url, 'http://x'), ip = local ? home.me?.ip : String(q.socket.remoteAddress).replace('::ffff:', '');
     if (url.pathname.startsWith('/api/')) {
       if (q.headers['x-home'] !== '1') return send(403, { error: 'header' });
-      if (!local && !same(q.headers['x-key'], keep.d.phoneKey)) return send(401, { error: 'key' });
+      const owner = local || same(q.headers['x-key'], keep.d.phoneKey), kid = owner ? null : home.family.kidOf(same, q.headers['x-key']);
+      if (!owner && !kid) return send(401, { error: 'key' });
       if (url.pathname === '/api/version' && q.method === 'GET') return send(200, { version: VERSION });
       if (url.pathname === '/api/live' && q.method === 'GET') {
         s.writeHead(200, { ...SAFE, 'Content-Type': 'text/event-stream' });
-        const me = { res: s, ip, local }; streams.add(me); home.watch(1);
+        const me = { res: s, ip, local, kid }; streams.add(me); if (!kid) home.watch(1);
         try { s.write(`data: ${see(me)}\n\n`); } catch {}
         const beat = setInterval(() => { try { s.write(': \n\n'); } catch {} }, 15000);
-        s.on('close', () => { clearInterval(beat); if (streams.delete(me)) home.watch(-1); });
+        s.on('close', () => { clearInterval(beat); if (streams.delete(me) && !kid) home.watch(-1); });
         return;
       }
       if (url.pathname === '/api/do' && q.method === 'POST') {
         let t = ''; q.on('data', c => { t += c; if (t.length > 131072) q.destroy(); });
         q.on('end', async () => {
           try {
-            const b = JSON.parse(t), f = Object.hasOwn(acts, b.act) && acts[b.act];
+            const b = JSON.parse(t), list = kid ? kidActs : acts, f = Object.hasOwn(list, b.act) && list[b.act];
             if (!f) return send(400, { error: 'act' });
-            send(200, { ok: true, result: await f(b, local, ip) });
+            send(200, { ok: true, result: kid ? await f(b, kid) : await f(b, local, ip) });
           } catch (e) {
             send(e instanceof SyntaxError ? 400 : 409, {
               error: e.code || 'failed',
@@ -131,18 +156,28 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
     if (!on) {
       const p = phone; phone = null;
       for (const s of [...streams]) if (!s.local) s.res.end();
-      p.close(); p.closeAllConnections?.();
+      p.close(); p.closeAllConnections?.(); setFar(false);
     } else {
       const p = http.createServer(handler(false));
-      await new Promise((ok, no) => { p.once('error', no); p.listen(phonePort, home.me.ip, ok); });
-      phone = p;
+      await new Promise((ok, no) => { p.once('error', no); p.listen(phonePort, lan(), ok); });
+      phone = p; await setFar(true);
     }
     keep.d.phone = on; keep.saveNow(); home.push();
   }
+  // The same remote on the owner's private network, so it also works away from home. Nothing is opened to the internet.
+  async function setFar(on) {
+    const ip = on && phone ? far() : '';
+    if (away && away.ip !== ip) { const a = away; away = null; a.srv.close(); a.srv.closeAllConnections?.(); home.push(); }
+    if (!ip || away) return;
+    const srv = http.createServer(handler(false, () => `${ip}:${srv.address()?.port}`));
+    try { await new Promise((ok, no) => { srv.once('error', no); srv.listen(phonePort, ip, ok); }); away = { ip, srv }; home.push(); } catch (e) { console.error('far:', e.code); }
+  }
+  const lookFar = setInterval(() => { setFar(true).catch(() => {}); }, 30000); lookFar.unref();
   return {
     listen: () => new Promise((ok, no) => { main.once('error', no); main.listen(port, '127.0.0.1', () => ok(main.address().port)); }),
     setPhone, phoneLink,
-    close: () => { for (const s of streams) s.res.end(); main.close(); main.closeAllConnections?.(); phone?.close(); phone?.closeAllConnections?.(); },
+    farLink,
+    close: () => { clearInterval(lookFar); away?.srv.close(); away?.srv.closeAllConnections?.(); for (const s of streams) s.res.end(); main.close(); main.closeAllConnections?.(); phone?.close(); phone?.closeAllConnections?.(); },
   };
 }
 

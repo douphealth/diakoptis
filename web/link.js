@@ -1,9 +1,8 @@
 // The wire between the screen and the small program at home.
-const KEY = 'diakoptis.key';
-export function takeKey() { const k = location.hash.slice(1); if (/^[\w-]{16,64}$/.test(k)) { try { localStorage.setItem(KEY, k); } catch {} history.replaceState(null, '', location.pathname + location.search); return k; } try { return localStorage.getItem(KEY) || ''; } catch { return ''; } }
+export function takeKey(KEY = 'diakoptis.key') { const k = location.hash.slice(1); if (/^[\w-]{16,64}$/.test(k)) { try { localStorage.setItem(KEY, k); } catch {} history.replaceState(null, '', location.pathname + location.search); return k; } try { return localStorage.getItem(KEY) || ''; } catch { return ''; } }
 
 export class Link {
-  constructor(onView, onDown) { this.key = takeKey(); this.onView = onView; this.onDown = onDown; this.wait = 800; this.#open(); document.addEventListener('visibilitychange', () => { if (document.hidden) { this.sleep = setTimeout(() => this.stop?.abort(), 60000); } else { clearTimeout(this.sleep); if (!this.up) { clearTimeout(this.t); this.#open(); } } }); }
+  constructor(onView, onDown, keyName) { this.key = takeKey(keyName); this.onView = onView; this.onDown = onDown; this.wait = 800; this.#open(); document.addEventListener('visibilitychange', () => { if (document.hidden) { this.sleep = setTimeout(() => this.stop?.abort(), 60000); } else { clearTimeout(this.sleep); if (!this.up) { clearTimeout(this.t); this.#open(); } } }); }
   get #head() { return { 'X-Home': '1', ...(this.key ? { 'X-Key': this.key } : {}) }; }
   async #open() {
     if (this.opening) return; this.opening = true; const c = this.stop = new AbortController(); let why = 'away';

@@ -25,7 +25,7 @@ export async function fakeDeco({ password = 'let-me-in', clients = [], nodes = [
       out(seal({ error_code: -1 }));
     });
   });
-  await new Promise(r => srv.listen(port, '127.0.0.1', r)); return { ...st, state: st, port: srv.address().port, drop: () => { st.stok = null; }, close: () => { srv.close(); srv.closeAllConnections(); } };
+  await new Promise(r => srv.listen(port, '127.0.0.1', r)); return { ...st, nodes, state: st, port: srv.address().port, drop: () => { st.stok = null; }, close: () => { srv.close(); srv.closeAllConnections(); } };
 }
 export const HOUSE = [
   { mac: '60-35-73-10-20-3B', ip: '192.168.50.105', name: 'Bedroom TV', client_type: 'tv', down_speed: 1450, up_speed: 22, connection_type: ['band5'] }, { mac: '88-42-D0-10-20-C8', ip: '192.168.50.111', name: 'TV-Box', client_type: 'other', down_speed: 640, up_speed: 9, connection_type: ['band5'] },

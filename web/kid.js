@@ -1,0 +1,46 @@
+// The child's own page: how much time is left, and a kind way to ask for more. Nothing here can open or close anything.
+import { Link } from './link.js';
+import { dur } from './family.js';
+
+const DEMO = new URLSearchParams(location.search).has('demo'), box = document.querySelector('#kid');
+const L = /^el/i.test(navigator.language || 'el') ? 0 : 1, t = p => p[L], esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const clock = ms => new Date(ms).toLocaleTimeString(L ? 'en-GB' : 'el-GR', { hour: '2-digit', minute: '2-digit', hour12: false });
+const WHY = [['study', ['Διάβασμα', 'Homework']], ['game', ['Παιχνίδι', 'A game']], ['video', ['Βίντεο', 'A video']], ['friends', ['Φίλοι', 'Friends']]];
+let view = null, down = null, asking = false, why = 'other', mins = 30, bad = '';
+const h = new Date().getHours(), sky = h >= 6 && h < 17 ? 'day' : h >= 17 && h < 19 ? 'dusk' : 'night'; document.documentElement.className = sky; document.documentElement.lang = L ? 'en' : 'el'; document.title = t(['Ο χρόνος μου', 'My time']);
+
+function face(T) { // a small sun that gets sleepy as the time runs out
+  const all = T.limit === null || T.free ? 0 : T.limit + T.bonus, part = all ? Math.min(1, T.left / all) : 1, C = 2 * Math.PI * 88, low = part <= .17, mood = T.out ? 'M84 122q16 7 32 0' : low ? 'M84 120h32' : 'M82 116q18 17 36 0';
+  return `<svg class="k-ring ${T.out ? 'out' : low ? 'low' : ''}" viewBox="0 0 200 200" aria-hidden="true"><circle class="a" cx="100" cy="100" r="88"/>${part > 0 ? `<circle class="b" cx="100" cy="100" r="88" stroke-dasharray="${(C * part).toFixed(1)} ${C.toFixed(1)}"/>` : ''}<circle class="f" cx="100" cy="100" r="62"/>${T.out ? '<path class="m" d="M74 92q8 7 16 0M110 92q8 7 16 0"/>' : '<circle class="e" cx="82" cy="92" r="5.5"/><circle class="e" cx="118" cy="92" r="5.5"/>'}<path class="m" d="${mood}"/></svg>`;
+}
+function paint() {
+  if (down === 'key') { box.innerHTML = `<section class="k-card"><h1>${esc(t(['Αυτός ο κωδικός δεν ισχύει πια', 'This code no longer works']))}</h1><p>${esc(t(['Ζήτησε από τους γονείς σου να σου δείξουν τον καινούριο.', 'Ask your parents to show you the new one.']))}</p></section>`; return; }
+  if (!view) { box.innerHTML = `<section class="k-card"><h1>${esc(t(down ? ['Δεν βρίσκω το σπίτι', 'I cannot reach home'] : ['Μια στιγμή…', 'One moment…']))}</h1>${down ? `<p>${esc(t(['Το κινητό πρέπει να είναι στο Wi-Fi του σπιτιού.', 'The phone must be on the home Wi-Fi.']))}</p>` : ''}</section>`; return; }
+  const v = view, T = v.time, open = T.left === null, a = v.ask, wait = a && !a.answer, soon = !open && !T.out && T.left <= 10;
+  const big = open ? t(dur(T.used)) : t(dur(T.left)), label = open ? t(['σήμερα ως τώρα', 'today so far']) : T.out ? t(['ο χρόνος τελείωσε', 'time is up']) : t(['ακόμα για σήμερα', 'left for today']);
+  const note = down ? ['', t(['Χάθηκε η σύνδεση με το σπίτι. Αν τελείωσε ο χρόνος, έκλεισε και το Wi-Fi.', 'The connection to home was lost. If the time is up, the Wi-Fi closed too.'])]
+    : wait ? ['wait', t([`Ζήτησες ${a.minutes} λεπτά. Περιμένουμε απάντηση…`, `You asked for ${a.minutes} minutes. Waiting for an answer…`])]
+    : a?.answer === 'yes' && Date.now() - a.answered < 36e5 ? ['yes', t([`Ναι! Πήρες ${a.given} λεπτά ακόμα.`, `Yes! You got ${a.given} more minutes.`])]
+    : a?.answer === 'no' && Date.now() - a.answered < 36e5 ? ['no', t(['Όχι τώρα. Μπορείς να ξαναρωτήσεις σε λίγο.', 'Not now. You can ask again in a while.'])]
+    : soon ? ['soon', t(['Τελειώνει σε λίγο. Αν χρειάζεσαι κι άλλο, ζήτα το τώρα, γιατί μετά κλείνει και το Wi-Fi.', 'Almost over. If you need more, ask now, because then the Wi-Fi closes too.'])]
+    : T.out ? ['', t(['Τα λέμε αύριο το πρωί. Ώρα για κάτι άλλο!', 'See you tomorrow morning. Time for something else!'])] : v.bed ? ['', t([`Στις ${v.bed} κλείνει για τη νύχτα.`, `It closes for the night at ${v.bed}.`])] : null;
+  const html = `<header><span class="p-av p-${esc(v.color)}">${esc(v.name.slice(0, 1).toUpperCase())}</span><h1>${esc(v.name)}</h1></header>
+    <section class="k-face ${asking ? 'small' : ''} p-${esc(v.color)}">${face(T)}<strong>${esc(big)}</strong><span>${esc(label)}</span></section>
+    ${open || !T.limit || asking ? '' : `<p class="k-sub">${esc(t([`Πέρασαν ${dur(T.used)[0]} από ${dur(T.limit + T.bonus)[0]}${T.active ? '. Μετράει τώρα.' : '. Τώρα δεν μετράει.'}`, `${dur(T.used)[1]} of ${dur(T.limit + T.bonus)[1]} used.${T.active ? ' Counting now.' : ' Not counting now.'}`]))}</p>`}
+    ${note && !asking ? `<p class="k-note ${note[0]}" role="status">${esc(note[1])}</p>` : ''}
+    ${open && !v.closed || wait || down ? '' : asking ? `<section class="k-card"><h2>${esc(t(['Πόσο ακόμα;', 'How much more?']))}</h2><div class="k-row">${[15, 30, 60].map(m => `<button type="button" data-m="${m}" aria-pressed="${mins === m}">${esc(t(m === 60 ? ['1 ώρα', '1 hour'] : [`${m} λεπτά`, `${m} min`]))}</button>`).join('')}</div><h2>${esc(t(['Για τι;', 'What for?']))}</h2><div class="k-row two">${WHY.map(([k, n]) => `<button type="button" data-w="${k}" aria-pressed="${why === k}">${esc(t(n))}</button>`).join('')}</div>${bad ? `<p class="err">${esc(bad)}</p>` : ''}<button class="btn" type="button" data-send>${esc(t(['Ρώτα τους γονείς', 'Ask my parents']))}</button><button class="btn quiet" type="button" data-back>${esc(t(['Άσ’ το', 'Never mind']))}</button></section>` : `<button class="btn k-ask" type="button" data-open>${esc(t(['Θέλω λίγο ακόμα', 'I would like a little more']))}</button>`}`;
+  if (box.__h !== html) { box.__h = html; box.innerHTML = html; }
+}
+box.addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return; const s = b.dataset;
+  if ('open' in s) asking = true; if ('back' in s) asking = false; if (s.m) mins = +s.m; if (s.w) why = why === s.w ? 'other' : s.w;
+  if ('send' in s) { b.disabled = true; bad = ''; try { await wire.act('ask', { minutes: mins, why }); asking = false; } catch (x) { bad = t({ asked: ['Έχεις ήδη ρωτήσει. Περίμενε λίγο.', 'You have already asked. Wait a little.'], soon: ['Μόλις πήρες απάντηση. Δοκίμασε σε δέκα λεπτά.', 'You just got an answer. Try in ten minutes.'] }[x.error] || ['Δεν στάλθηκε. Δοκίμασε ξανά.', 'It was not sent. Try again.']); } }
+  paint();
+});
+const got = v => { if (v.version && got.v && v.version !== got.v) return location.reload(); got.v = v.version; if (v.ask?.answer === 'yes' && view?.ask && !view.ask.answer && navigator.vibrate) navigator.vibrate([30, 60, 30]); view = v; down = null; paint(); };
+let wire; paint();
+if (DEMO) {
+  const d = { name: t(['Νίκος', 'Nick']), color: 'gold', time: { used: 104, limit: 120, bonus: 0, left: 16, out: false, free: false, active: true }, bed: '22:00', closed: false, ask: null }, tell = () => got(structuredClone(d));
+  wire = { act: async (_, b) => { d.ask = { minutes: b.minutes, answer: '', at: Date.now() }; tell(); setTimeout(() => { Object.assign(d.ask, { answer: 'yes', given: b.minutes, answered: Date.now() }); d.time.bonus += b.minutes; d.time.left += b.minutes; tell(); }, 3500); } }; tell();
+} else wire = new Link(got, x => { down = x; paint(); }, 'diakoptis.kid');
+setInterval(paint, 30000);

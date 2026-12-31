@@ -5,6 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { makeCert } from './tv/cert.mjs';
+import { cleanLimit } from './family.mjs';
 
 const ps = (script, input) => new Promise((ok, no) => { const c = execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 20000 }, (e, o) => e ? no(e) : ok(String(o).trim())); c.stdin.end(input); });
 
@@ -31,7 +32,8 @@ export class Keep {
     if (!this.d.schedCut || typeof this.d.schedCut !== 'object') this.d.schedCut = {};
     if (!Array.isArray(this.d.log)) this.d.log = [];
     for (const k of ['held', 'release', 'knows']) if (!this.d[k] || typeof this.d[k] !== 'object') this.d[k] = {}; // closed until opened from here · still to be opened · routers whose people we know
-    this.d.prefs = Object.assign({ theme: 'auto', manualRouter: '', manualMesh: '', alertNewDevices: true, guardNewDevices: false }, this.d.prefs || {});
+    for (const k of ['over', 'spots']) if (!this.d[k] || typeof this.d[k] !== 'object') this.d[k] = {}; // opened by hand in spite of a schedule · Wi-Fi points that went off
+    this.d.prefs = Object.assign({ theme: 'auto', manualRouter: '', manualMesh: '', alertNewDevices: true, guardNewDevices: false, pcNotes: true, guideDone: false }, this.d.prefs || {});
     if (!this.d.remote) { this.d.remote = { ...makeCert('Home Remote'), device: crypto.randomUUID() }; this.save(); }
   }
   save() { clearTimeout(this.t); this.t = setTimeout(() => this.saveNow(), 400); this.t.unref?.(); }
@@ -47,6 +49,7 @@ export class Keep {
       if (k.kind) o.kind = k.kind;
       if (k.room) o.room = k.room;
       if (k.owner) o.owner = k.owner;
+      if (k.sorted) o.sorted = true;
       if (k.protected) o.protected = true;
       if (k.note) o.note = k.note;
       if (Object.keys(o).length) devices[m] = o;
@@ -72,6 +75,7 @@ export class Keep {
         if (typeof k.kind === 'string') d.kind = k.kind.slice(0, 12);
         if (typeof k.room === 'string') d.room = k.room.slice(0, 12);
         if (typeof k.owner === 'string') d.owner = k.owner.slice(0, 32) || undefined;
+        if (k.sorted === true) d.sorted = true;
         if (typeof k.protected === 'boolean') d.protected = k.protected;
         if (typeof k.note === 'string') d.note = k.note.trim().slice(0, 120) || undefined;
       }
@@ -80,6 +84,7 @@ export class Keep {
       this.d.people = data.people.slice(0, 20).filter(p => p && p.id && p.name).map(p => ({
         id: String(p.id).slice(0, 32), name: String(p.name).trim().slice(0, 30),
         color: String(p.color || 'gold').slice(0, 16), icon: String(p.icon || 'user').slice(0, 16),
+        kid: !!p.kid, limit: cleanLimit(p.limit),
       }));
     }
     if (Array.isArray(data.scenes) && data.scenes.length) {

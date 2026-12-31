@@ -58,6 +58,29 @@ await demo.act('toggleSchedule', { id: lastView.schedules[1].id, enabled: false 
 assert.equal(lastView.schedules[1].enabled, false);
 await demo.act('deleteSchedule', { id: lastView.schedules[1].id });
 
+// Time for each child: a gift, a request from the child, a free day, a warning that was read
+const kid = () => lastView.people.find(p => p.id === 'p-nikos'), was = kid().time.left;
+await demo.act('giveTime', { id: 'p-nikos', minutes: 30 });
+assert.equal(kid().time.left, was + 30);
+await demo.act('setBonus', { id: 'p-nikos', minutes: 0 });
+assert.equal(kid().time.left, was);
+demo.asks.push({ id: 'a9', pid: 'p-nikos', minutes: 15, why: 'game', at: Date.now() });
+await demo.act('answerAsk', { id: 'a9', yes: false });
+assert.equal(lastView.asks.length, 0); assert.equal(kid().time.left, was, 'a no gives nothing');
+demo.asks.push({ id: 'a10', pid: 'p-nikos', minutes: 15, why: 'game', at: Date.now() });
+await demo.act('answerAsk', { id: 'a10', yes: true });
+assert.equal(kid().time.left, was + 15, 'a yes gives what was asked');
+await demo.act('freeToday', { id: 'p-nikos', on: true });
+assert.equal(kid().time.left, null);
+await demo.act('freeToday', { id: 'p-nikos', on: false });
+assert.equal(kid().week.days.length, 7);
+demo.used['p-nikos'] = 500; await demo.act('setBonus', { id: 'p-nikos', minutes: 0 });
+assert.equal(kid().time.out, true);
+await demo.act('giveTime', { id: 'p-nikos', minutes: 30 });
+assert.equal(kid().time.left, 30, 'a gift after the end counts from now');
+assert.ok(lastView.devices.filter(d => d.owner === 'p-nikos' && d.online).every(d => !d.blocked), 'and opens the devices again');
+assert.match((await demo.act('kidLink', { id: 'p-nikos' })).link, /^kid\.html/);
+
 const h = await demo.act('health');
 assert.equal(h.routerOk, true);
 const b = await demo.act('exportBackup');
@@ -80,7 +103,7 @@ for (const r of ROOM_ORDER) {
 }
 
 // 4. Verify all relative ES imports in web/*.js resolve and all $('#id') targets exist in HTML or app.js
-for (const f of ['app.js', 'house.js', 'draw.js', 'demo.js', 'link.js']) {
+for (const f of ['app.js', 'house.js', 'draw.js', 'demo.js', 'link.js', 'family.js', 'guide.js', 'kid.js', 'days.js']) {
   const src = fs.readFileSync(new URL(`../web/${f}`, import.meta.url), 'utf8');
   for (const m of src.matchAll(/(?:from|import\()\s*['"](\.\/[^'"]+)['"]/g)) {
     assert.ok(fs.existsSync(new URL(`../web/${m[1].slice(2)}`, import.meta.url)), `${f} imports missing file: ${m[1]}`);

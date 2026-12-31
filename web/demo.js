@@ -1,9 +1,10 @@
 // An invented house, for trying the remote without a router. Two routers, a Speedport and a Deco, as in many real homes.
-const GB = 1e6;
+import { dayKey, weekday } from './days.js';
+const GB = 1e6, DAY = 864e5;
 const D = (id, kind, name, room, down, today, more = {}) => ({
   id, kind, name: Array.isArray(name) ? name : [name, name], room, base: down, today,
   maker: '', model: '', said: '', owner: '', protected: false, note: '', isNew: false, guardBlocked: false,
-  guess: false, online: true, blocked: false, dropMode: '', via: 'mesh', meshNode: 'Deco Σαλόνι', meshGateway: false,
+  sorted: true, guess: false, online: true, blocked: false, dropMode: '', via: 'mesh', meshNode: 'Deco Σαλόνι', meshGateway: false,
   until: 0, schedBy: '', seen: Date.now(), ip: '', wired: false, band: '5g', power: null, fixed: false, behind: false, self: false, main: false, ...more,
 });
 
@@ -21,10 +22,15 @@ export class Demo {
     this.onView = onView;
     const tv = s => ({ way: 'demo', paired: true, state: s });
     this.people = [
-      { id: 'p-nikos', name: 'Νίκος', color: 'gold', icon: 'user' },
-      { id: 'p-anna', name: 'Άννα', color: 'sea', icon: 'user' },
-      { id: 'p-giorgos', name: 'Γιώργος', color: 'indigo', icon: 'user' },
+      { id: 'p-nikos', name: 'Νίκος', color: 'gold', icon: 'user', kid: true, limit: { on: true, week: 120, weekend: 180 } },
+      { id: 'p-anna', name: 'Άννα', color: 'sea', icon: 'user', kid: false },
+      { id: 'p-giorgos', name: 'Γιώργος', color: 'indigo', icon: 'user', kid: false },
     ];
+    this.used = { 'p-nikos': 74, 'p-anna': 95, 'p-giorgos': 41 }; this.bonus = {}; this.free = {}; this.asks = []; this.off = [];
+    this.past = { 'p-nikos': [142, 95, 118, 104, 120, 88, 171], 'p-anna': [140, 80, 102, 66, 91, 72, 120], 'p-giorgos': [95, 55, 31, 48, 62, 40, 71] };
+    this.trouble = typeof location !== 'undefined' && new URLSearchParams(location.search).get('trouble');
+    // After a while the child asks for a little more: the visitor sees what a parent sees.
+    if (typeof document !== 'undefined') setTimeout(() => { if (!this.asks.length) { this.asks.push({ id: 'a1', pid: 'p-nikos', minutes: 30, why: 'game', at: Date.now() }); this.#show(); } }, 9000);
     this.scenes = DEFAULT_SCENES();
     this.activeScene = 'open-all';
     this.schedules = [
@@ -36,6 +42,7 @@ export class Demo {
       { mac: '84:D8:1B:00:00:01', ip: '192.168.68.1', name: 'Deco Σαλόνι', model: 'M4R', main: true, online: true },
       { mac: '6C:5A:B0:00:00:02', ip: '192.168.68.250', name: 'Deco Υπνοδωμάτιο', model: 'M4R', main: false, online: true },
     ];
+    if (this.trouble) this.meshNodes.push({ mac: '6C:5A:B0:00:00:03', ip: '', name: 'Deco Παιδικό', model: 'M4R', main: false, online: false, off: Date.now() - 6e5, known: false });
     this.log = [
       { at: Date.now() - 180000, type: 'mesh', text: ['Συνδέθηκαν το Speedport Plus 2 και το TP-Link Deco M4R', 'Connected Speedport Plus 2 and TP-Link Deco M4R'] },
     ];
@@ -61,7 +68,7 @@ export class Demo {
   }
 
   // Who was out when the switch was closed is still out when it opens.
-  #turn(d, on) { if (on) { d.online = d.was ?? true; } else { if (!d.blocked) d.was = d.online; d.online = false; } d.blocked = !on; }
+  #turn(d, on) { if (on) { d.online = d.was ?? true; } else { if (!d.blocked) d.was = d.online; d.online = false; } d.blocked = !on; if (on) d.schedBy = ''; }
 
   #addLog(type, el, en) {
     this.log.unshift({ at: Date.now(), type, text: [el, en] });
@@ -84,8 +91,24 @@ export class Demo {
     return picked.filter(d => includeProtected || !d.protected || explicit.has(d.id));
   }
 
+  #limit(p) { if (!p.limit?.on) return null; const m = [0, 6].includes(weekday()) ? p.limit.weekend : p.limit.week; return m >= 1440 ? null : m; }
+  #time(p) { const limit = this.#limit(p), used = this.used[p.id] || 0, bonus = this.bonus[p.id] || 0, free = !!this.free[p.id], left = limit === null || free ? null : Math.max(0, limit + bonus - used); return { used: Math.floor(used), limit, bonus, free, left: left === null ? null : Math.ceil(left), out: left !== null && left <= 0, active: this.d.some(d => d.owner === p.id && d.online && !d.blocked && d.down > 6), pass: 0 }; }
+  #week(p) { const old = this.past[p.id] || [], days = Array.from({ length: 7 }, (_, i) => { const t = Date.now() - (6 - i) * DAY, w = weekday(t); return { day: dayKey(t), w, min: i === 6 ? Math.floor(this.used[p.id] || 0) : old[w] || 0, limit: p.limit?.on ? ([0, 6].includes(w) ? p.limit.weekend : p.limit.week) : null, known: i === 6 || !!old.length }; }), sum = days.reduce((s, d) => s + d.min, 0); return { days, prev: old.length ? Math.round(sum * 1.14) : null, top: this.d.filter(d => d.owner === p.id).map((d, i) => ({ id: d.id, min: Math.round(sum * [.58, .37][i] || 0) })).filter(x => x.min).slice(0, 3) }; }
+  // Whose time is over closes, whose time came back opens.
+  #clockwork() {
+    for (const p of this.people) {
+      const T = this.#time(p), key = 'limit:' + p.id;
+      for (const d of this.d) {
+        if (d.owner === p.id && T.out && !d.blocked && !d.protected && !d.byHand) { this.#turn(d, false); d.schedBy = key; d.dropMode = 'mesh'; if (!this.said) { this.said = true; this.#addLog('time', `${p.name}: τελείωσε ο χρόνος για σήμερα`, `${p.name}: time is up for today`); } }
+        else if (d.schedBy === key && (!T.out || d.owner !== p.id)) { this.#turn(d, true); d.schedBy = ''; this.said = false; }
+      }
+    }
+  }
+
   #tick() {
     const now = Date.now();
+    for (const p of this.people) if (this.#time(p).active) this.used[p.id] = (this.used[p.id] || 0) + 2 / 60;
+    this.#clockwork();
     for (const d of this.d) {
       if (d.blocked && d.until && d.until <= now) { this.#turn(d, true); d.dropMode = ''; d.until = 0; }
       const run = d.online && !d.blocked && d.power?.state !== 'off';
@@ -103,7 +126,8 @@ export class Demo {
       mesh: { found: true, ready: true, need: null, error: null, name: 'TP-Link Deco M4R', kind: 'deco', host: '192.168.68.1', ms: this.health.meshMs, nodes: this.meshNodes, natDetected: null },
       health: { ...this.health },
       devices: this.d.map(d => ({ ...d, name: [...d.name], power: d.power && { ...d.power } })),
-      people: this.people.map(p => ({ ...p })),
+      people: this.people.map(p => ({ ...p, limit: p.limit && { ...p.limit }, time: this.#time(p), week: this.#week(p) })),
+      asks: this.asks.map(a => ({ ...a })), wanDown: this.trouble ? Date.now() - 24e4 : 0,
       scenes: this.scenes.map(s => ({ ...s, name: [...s.name], desc: s.desc && [...s.desc] })),
       activeScene: this.activeScene,
       schedules: this.schedules.map(s => ({ ...s })),
@@ -130,7 +154,7 @@ export class Demo {
       if (!some.length) throw { error: 'self' };
       for (const d of some) {
         if (a === 'close' && d.power) d.power.state = 'off';
-        this.#turn(d, on);
+        this.#turn(d, on); d.schedBy = ''; d.byHand = on;
         d.dropMode = on ? '' : (d.via === 'both' ? 'dual' : d.via || 'mesh');
         d.until = !on && b.minutes ? Date.now() + b.minutes * 60000 : 0;
         d.seen = Date.now();
@@ -163,6 +187,15 @@ export class Demo {
       this.#addLog('scene', `Σενάριο «${sc.name[0]}» (${targets.length})`, `Scene “${sc.name[1]}” (${targets.length})`);
       this.#tick();
       return { ids: targets.map(d => d.id), count: targets.length, on, minutes: mins };
+    } else if (a === 'giveTime' || a === 'answerAsk') {
+      const q = a === 'answerAsk' && this.asks.find(x => x.id === b.id), p = this.people.find(x => x.id === (q ? q.pid : b.id)), n = Number(b.minutes) || q?.minutes || 30, before = this.bonus[p?.id] || 0; if (!p) throw { error: 'failed' };
+      if (q) this.asks = this.asks.filter(x => x !== q);
+      if (!q || b.yes) { const l = this.#limit(p), T = this.#time(p); if (l !== null) this.bonus[p.id] = Math.max(l + before, Math.floor(this.used[p.id] || 0)) + n - l; if (!T.out) for (const d of this.d) if (d.owner === p.id && d.blocked) this.#turn(d, true); this.#addLog('time', `${p.name}: +${n} λεπτά`, `${p.name}: +${n} minutes`); }
+      this.#tick(); return { before };
+    } else if (a === 'setBonus') { this.bonus[b.id] = b.minutes || 0;
+    } else if (a === 'freeToday') { this.free[b.id] = !!b.on;
+    } else if (a === 'spotKnown') { for (const n of this.meshNodes) if (n.mac === b.mac) n.known = true;
+    } else if (a === 'kidLink') { return { link: 'kid.html?demo' };
     } else if (a === 'saveScene') {
       const sc = b.scene || b;
       const id = sc.id || 'sc-' + Math.random().toString(36).slice(2, 8);
@@ -176,13 +209,14 @@ export class Demo {
     } else if (a === 'savePerson') {
       const p = b.person || b;
       const id = p.id || 'p-' + Math.random().toString(36).slice(2, 8);
-      const item = { id, name: p.name, color: p.color || 'gold', icon: p.icon || 'user' };
-      const i = this.people.findIndex(x => x.id === id);
+      const i = this.people.findIndex(x => x.id === id), old = this.people[i] || {};
+      const item = { ...old, id, name: p.name, color: p.color || old.color || 'gold', icon: 'user', kid: typeof p.kid === 'boolean' ? p.kid : !!old.kid, limit: p.limit !== undefined ? p.limit : old.limit };
       if (i >= 0) this.people[i] = item; else this.people.push(item);
       if (Array.isArray(p.deviceIds)) {
         const want = new Set(p.deviceIds);
         for (const d of this.d) { if (want.has(d.id)) d.owner = id; else if (d.owner === id) d.owner = ''; }
       }
+      this.#tick(); return { ...item };
     } else if (a === 'deletePerson') {
       this.people = this.people.filter(p => p.id !== b.id);
       for (const d of this.d) if (d.owner === b.id) d.owner = '';
@@ -209,6 +243,7 @@ export class Demo {
         if (b.kind) d.kind = b.kind;
         if (b.room) d.room = b.room;
         if (b.owner !== undefined) d.owner = b.owner || '';
+        if (typeof b.sorted === 'boolean') d.sorted = b.sorted;
         if (typeof b.protected === 'boolean') d.protected = b.protected;
         if (b.note !== undefined) d.note = b.note || '';
         d.isNew = false; d.guardBlocked = false;
