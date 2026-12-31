@@ -16,6 +16,8 @@ You need a computer that stays on, connected to the home network.
 | **Mac, Linux** | Install Node 22 or newer, download this repository, run `node start.mjs`. |
 | **Docker on Linux** | Copy `env.example` to `.env`, write the router's password in it, run `docker compose up -d`. |
 
+**If the antivirus stops the installation**, the version you had stays as it was and you are told which file was refused. Restart and open `Start` again. If it happens again, allow only the folder `%LOCALAPPDATA%\Programs\Diakoptis` in the antivirus. Do not turn it off, and do not add an exception for PowerShell or Node.
+
 It opens in the browser, finds your router and tells you where its password is. You type it once. There is nothing to `npm install`.
 
 ## Which routers
@@ -23,7 +25,7 @@ It opens in the browser, finds your router and tells you where its password is. 
 | Router | Close and open | Speed per device | Restart | Tried on |
 |---|---|---|---|---|
 | Cosmote Speedport Plus 2 | yes | no | no | a real one |
-| TP-Link Deco | yes | yes | no | signing in and listing on a real one, closing in simulation |
+| TP-Link Deco | yes | yes | no | on a real one |
 | FRITZ!Box | yes | no | yes | simulation only |
 | Keenetic | yes | yes | yes | simulation only |
 | ASUS | yes | no | yes | simulation only |
