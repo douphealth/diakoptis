@@ -57,6 +57,13 @@ TVs: Android TV and Google TV on and off, Samsung of 2014 and 2015 off (both tri
 - **Updates in one press**, with a way back if something fails.
 - Greek and English, day and night, phone and computer.
 
+## Speed, devices and schedules
+
+- Select **Speed test** on Home, then **Start test**. Download and upload are in Mbps, latency in ms. The test runs on the computer at home even when started from a paired phone. For a closer estimate of your line speed, use Ethernet and pause other large transfers. The last five completed tests stay in memory until the program exits.
+- **Live usage** opens a list of devices ranked by current traffic. Pick one to see its download and upload graph. The readings depend on the router and firmware. A Speedport-only device has no live reading, even in a house with a Deco. Today shows estimated usage observed while Homeswitch ran. A device's maximum possible speed requires a test on that device.
+- **Select devices** pauses or restores home internet for a group of your choice. Protected devices are excluded. Local network access may remain available.
+- **Schedules** lets you preview a template, pick weekdays or weekends, and check which devices have overlapping hours. The selected days are when the pause starts.
+
 ## Good to know
 
 - Schedules, times and "it holds" work **while the computer is on**. Rules already in the router stay there without it.
@@ -72,6 +79,7 @@ Passwords, names and devices stay on your computer. On Windows the passwords are
 
 | Option, off at first | What goes out |
 |---|---|
+| Speed test | Only when initiated, up to 63 MB of test payload exchanged with [Cloudflare](https://speed.cloudflare.com/), which sees your public IP. The demo uses a simulation. |
 | Messages on the phone | Short messages through [ntfy.sh](https://ntfy.sh), without names of people or devices |
 | Look for a new version by itself | Once a day, one request for `version.json` on the website |
 | Control from outside | Through your own [Tailscale](https://tailscale.com). No port is opened on the router |

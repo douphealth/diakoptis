@@ -1,0 +1,272 @@
+/* Shared palette for the house controls and the network readings. */
+:root {
+  --paper:#f3f6f7; --card:#fff; --card2:#edf2f4; --ink:#142a35; --soft:#506474; --line:#d7e1e6;
+  --sea:#086d72; --sea-soft:#def3ef; --mint:#087958; --mint-soft:#dcf6ec;
+  --down:#087967; --up:#5258b1; --off:#9aaeb8; --brick:#bc4c28; --brick2:#a33f20;
+  --shadow:0 3px 12px #112c3810; --panel-w:clamp(490px,44vw,720px);
+}
+html.night,html.dusk {
+  --paper:#0e1927; --card:#172639; --card2:#203247; --ink:#f2f6fc; --soft:#b1c1d3; --line:#2c4056;
+  --sea:#80dece; --sea-soft:#173b40; --mint:#77e1b8; --mint-soft:#173e38;
+  --down:#73e5c4; --up:#afbaff; --brick:#ff9568; --brick2:#e0774b; --brick-ink:#301c13;
+  --shadow:0 3px 12px #040a121c;
+}
+body {font-variant-numeric:tabular-nums}
+.panel :is(.alert-card,.master-card,.rows,.order,.next,.scene-btn,.rm-card,.fam,.sched-card,.tpl-btn,.ask,.search-box,.set-list),
+.sheet :is(.line,.flow,.field input,.field select,.chk-pill) {border-width:1px}
+.panel :is(.sec-head h2,.room h2,.sched-card b,.scene-btn b,.rm-open b),.sheet h3 {font-weight:690}
+.panel .sec-head h2 {text-transform:none;letter-spacing:-.02em;color:var(--ink);font-size:19px}
+.panel .sec-head {margin:4px 0 11px}
+.panel .sec-add {font-weight:640}
+.panel .main-nav {padding:4px;border:1px solid var(--line);border-radius:16px}
+.main-nav button {font-weight:620;letter-spacing:-.01em;gap:6px}
+.main-nav button[aria-current=page] {background:var(--sea-soft);color:var(--sea);font-weight:750}
+.panel .main-nav button:hover:not([aria-current]) {background:var(--card2)}
+.panel .row b {font-weight:665}
+.row .st {margin-top:4px}
+.row .open {min-height:74px}
+.row .use i {background:var(--down)}
+.sheet .btn svg,.master-acts svg,.usage-tools svg,#mapBtn svg {width:18px;height:18px;flex-shrink:0}
+.sheet h2 {font-weight:730}
+.sheet header,.sheet .field,.sheet,.sheet>* {min-width:0}
+.sheet :is(input,select) {min-width:0}
+.sheet>.btn,.sheet form button.btn {font-weight:680}
+.sheet .mini-btn,.sheet .picks button,.sheet .check {min-height:44px}
+:where(.sheet,.panel) button {touch-action:manipulation}
+button:disabled {cursor:default}
+html:is(.night,.dusk) :is(.mini-btn.mint,.pop-btn.open-act) {color:#0a2b24}
+
+/* The illustrated network and its actual route stay together. */
+.stage {display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;align-content:stretch}
+.stage .bar {position:relative;inset:auto;min-width:0}
+.stage .house {height:100%;margin:0;aspect-ratio:auto;min-height:0}
+.stage .chip {flex:none}
+.stage .pill-status {font-weight:550;min-width:0}
+.pill-status>span+span {overflow:hidden;text-overflow:ellipsis}
+#scanBtn:disabled svg {animation:scanning 1.8s linear infinite}
+@keyframes scanning {to {transform:rotate(360deg)}}
+#net {width:min(94%,650px);margin:0 auto 22px;z-index:2;align-self:end}
+#net .chain {background:#0b1b2ce8;color:#f5fbff;border:1px solid #ffffff24;backdrop-filter:blur(16px);box-shadow:0 8px 26px #00122026;padding:13px 15px;align-items:flex-start}
+#net .hop {gap:3px}
+#net .hop b {font-weight:640;font-size:14px}
+#net .hop small {color:#bfd1e0;font-size:13px}
+#net .hop-ico {width:36px;height:36px;box-shadow:none;background:#66dcb824;color:#78edc4;margin-bottom:2px}
+#net .hop-ico svg {width:20px;height:20px}
+#net :is(.is-lock,.is-warn,.is-wait) .hop-ico {background:#ffbf4722;color:#ffc96b}
+#net .is-bad .hop-ico {background:#f9705c20;color:#ff9481}
+#net .wire {margin-top:18px;height:1px;background:#aee5e147}
+#net .wire::before {background:linear-gradient(90deg,transparent 30%,#92f3d9,transparent);animation:none}
+#mapBtn {display:none}
+
+/* One switch and two everyday shortcuts. */
+.master-card,.master-card.is-quiet {
+  padding:20px 22px 14px;gap:16px;border:1px solid #ffffff1f;border-radius:23px;isolation:isolate;
+  color:#fff;background:radial-gradient(circle at 90% 25%,#40c5a54a,transparent 42%),linear-gradient(115deg,#103944,#116067);
+  box-shadow:0 8px 22px #0733361a
+}
+.master-card::before {content:"";position:absolute;inset:0;z-index:-1;background:repeating-radial-gradient(circle at calc(100% - 55px) 57px,transparent 0 19px,#a7f5eb19 20px,transparent 21px 31px);mask-image:linear-gradient(90deg,transparent 38%,black)}
+.master-card.is-quiet {background:linear-gradient(110deg,#223149,#374768)}
+.master-kicker {color:#adf1e0;font-size:14px;font-weight:625;letter-spacing:.01em;text-transform:none}
+.master-card.is-quiet .master-kicker {color:#d2dcff}
+.master-card h1 {font-size:clamp(23px,2.1vw,30px);letter-spacing:-.025em;font-weight:730;line-height:1.16}
+.master-sub {margin-top:6px;color:#dcf4f4;font-size:14px}
+.rocker {height:83px;width:58px;border-radius:18px;box-shadow:inset 0 0 0 2px #fff3,0 6px 18px #01171c5c}
+.rocker i {inset:6px}
+.rocker::after {width:14px;height:14px;margin-left:-7px;top:15px}
+.rocker[aria-checked=false]::after {top:55px}
+.master-acts {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.master-acts button {min-height:44px;display:flex;align-items:center;justify-content:center;gap:8px;padding:4px 9px;border-radius:13px;background:#ffffff16;border:1px solid #ffffff24;font-size:15px;font-weight:600;line-height:1.25}
+.master-acts button:only-child {grid-column:1/-1}
+.master-acts button:hover,.master-acts button[aria-expanded=true] {background:#ffffff30}
+.master-timers .mt-pill {min-height:44px;background:#071e2a72;color:#fff}
+.master-timers .mt-pill:hover {background:#071e2aaa}
+.master-card :focus-visible,#net :focus-visible {outline-color:#ffdb8d}
+
+/* Current traffic and the last deliberate test are never added together. */
+#traffic {container-type:inline-size}
+.traffic-strip {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:stretch}
+.traffic-strip>button,.no-rates {border:1px solid var(--line);border-radius:18px;background:var(--card);display:flex;align-items:center;gap:12px;padding:14px 16px;text-align:left;min-width:0;box-shadow:var(--shadow)}
+.traffic-strip>button:hover {border-color:var(--sea)}
+.traffic-live {justify-content:space-between}
+.traffic-strip b,.traffic-strip small {display:block}
+.traffic-strip small,.no-rates {color:var(--soft);font-size:14px;font-weight:525;line-height:1.3}
+.traffic-strip .traffic-live small {display:flex;align-items:center;gap:4px}
+.traffic-live small svg {height:14px;width:14px}
+.traffic-live b {font-size:19px;line-height:1.25;letter-spacing:-.02em;margin-top:3px;font-weight:670}
+.traffic-strip .speed-launch {background:var(--sea-soft);border-color:transparent;gap:10px}
+.speed-launch b {color:var(--sea);font-weight:720;font-size:17px}
+.speed-launch:disabled {opacity:.55}
+.speed-launch>svg,.no-rates>svg {width:30px;height:30px;color:var(--sea);flex-shrink:0}
+.no-rates>svg {width:20px}
+.traffic-live .trend {width:29%;max-width:122px;height:39px}
+.rate-down {color:var(--down)}
+.rate-up {color:var(--up)}
+.rate-down,.rate-up {white-space:nowrap}
+.rates-now {font-weight:620;font-size:14px}
+.rate-down+.rate-up {margin-left:5px}
+.flow dl,.test-metrics {display:grid;grid-template-columns:repeat(auto-fit,minmax(85px,1fr));gap:8px;margin:0}
+.flow {display:grid;gap:10px;padding:14px}
+.flow dd,.test-metrics dd {margin:0;font-size:clamp(17px,4vw,22px);font-weight:680;line-height:1.3;letter-spacing:-.018em}
+.flow dt,.test-metrics dt {font-size:14px;color:var(--soft);font-weight:520}
+.traffic-strip em,.flow em,.test-metrics em {font-size:13px;font-weight:525;font-style:normal;color:var(--soft);letter-spacing:0}
+.flow .small {font-size:13.5px}
+.flow .trend {background:repeating-linear-gradient(0deg,var(--line) 0 1px,transparent 1px 18px)}
+@container (max-width:475px) {
+  .traffic-strip {gap:8px}
+  .traffic-strip>button,.no-rates {gap:7px;padding:12px}
+  .traffic-live .trend {display:none}
+  .traffic-strip .speed-launch {gap:6px}
+  .speed-launch>svg {width:23px;height:23px}
+  .traffic-live b {font-size:17px}
+  .traffic-strip small {font-size:13px}
+}
+@container (max-width:359px) {
+  .traffic-strip {grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}
+  .traffic-strip>button,.no-rates {padding:10px}
+  .traffic-strip .speed-launch>svg,.no-rates>svg {display:none}
+  .traffic-live b {font-size:16px}
+}
+
+/* Speed test sheet. The arc follows the three test phases, not a fictional line limit. */
+.speed-face {position:relative;width:min(78%,270px);margin:0 auto}
+.speed-face>svg {width:100%;display:block;fill:none;stroke:var(--line);stroke-width:11;stroke-linecap:round}
+.speed-face .meter-arc {stroke:var(--down)}
+.speed-face>div {position:absolute;inset:26% 0 0;display:grid;align-content:center;justify-items:center;gap:4px}
+.speed-face div svg {width:54px;height:54px;color:var(--sea)}
+.speed-face strong {font-size:clamp(31px,9vw,54px);line-height:1.1;letter-spacing:-.035em;font-weight:700}
+.speed-face small,.speed-about {font-size:14px;color:var(--soft)}
+.test-stage {display:block;text-align:center;margin:10px 0 16px;font-weight:650;font-size:16px}
+.test-metrics {grid-template-columns:repeat(3,minmax(0,1fr));padding:16px 8px;border:1px solid var(--line);border-radius:17px;background:var(--card);text-align:center;gap:2px}
+.test-metrics dt {margin-bottom:5px}
+.test-metrics>div+div {border-left:1px solid var(--line)}
+#testStats .err {margin-top:12px}
+#testHistory:empty,#usageTools:empty {display:none}
+.test-entry {display:grid;grid-template-columns:1.4fr 1fr 1fr auto;align-items:center;gap:6px;font-size:14px;font-weight:650;padding:9px 0;border-top:1px solid var(--line)}
+.test-entry time {font-size:13px;font-weight:480;color:var(--soft)}
+
+/* Selected devices, real-time usage and the schedule builder. */
+#batchForm,#schForm {display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+.batch-list {max-height:36dvh;overflow:auto;overscroll-behavior:contain;border-radius:14px;background:var(--card)}
+.batch-list label {gap:10px;min-height:60px;padding:6px 12px}
+.batch-list label:hover,.batch-list label:has(:checked) {background:var(--sea-soft)}
+.batch-list label+label {border-top:1px solid var(--line)}
+.batch-list .art {width:44px;height:38px;flex:none}
+.batch-list span {overflow-wrap:anywhere}
+.batch-list small {display:block;font-weight:470;color:var(--soft);font-size:13px}
+#moreGroups summary {font-weight:650;cursor:pointer;line-height:44px}
+.usage-tools {display:flex;align-items:center;justify-content:space-between;gap:5px}
+#usageTools .small {margin-top:8px}
+.usage-tools>button {display:flex;gap:5px;align-items:center;font-size:14px;font-weight:660;min-height:44px;color:var(--sea)}
+.mini-seg {display:flex;gap:4px;border-radius:14px;padding:3px;background:var(--card2)}
+.mini-seg button {font-size:14px;font-weight:640;min-height:44px;padding:5px 12px;line-height:1.25;flex:1;min-width:0;color:var(--soft);border-radius:11px}
+.mini-seg [aria-pressed=true] {color:var(--sea);background:var(--card);box-shadow:var(--shadow)}
+.sched-card {border-radius:19px;gap:9px;padding:18px}
+.sched-top {grid-template-columns:minmax(0,1fr) auto}
+.sched-top b,.sched-meta,.plan-days,#schPreview {overflow-wrap:anywhere}
+.sched-top b {font-size:17px}
+.sched-time {font-size:24px;letter-spacing:-.02em;font-weight:680;margin-top:4px}
+.sched-time small {display:inline-block;font-size:14px;color:var(--soft);font-weight:530;letter-spacing:0}
+.sched-card.is-disabled .sched-time {color:var(--soft)}
+.sched-card.is-disabled .day-track i {background:var(--soft)}
+.sched-card.is-live {border-color:var(--sea)}
+.day-track {position:relative;height:7px;background:var(--line);overflow:hidden;border-radius:4px}
+.day-track i {position:absolute;top:0;bottom:0;background:var(--sea)}
+.plan-days {font-weight:610;font-size:15px}
+.sched-meta {font-size:14px;margin-top:-5px}
+.plan-controls {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.plan-controls small {margin-right:auto;color:var(--soft);font-size:14px}
+.plan-controls button {min-width:44px;min-height:44px;justify-content:center}
+#schForm fieldset {border:0;margin:0;padding:0;min-width:0}
+#schForm legend {font-size:14.5px;font-weight:665;padding:0;margin-bottom:6px}
+#schForm .two {grid-template-columns:repeat(2,minmax(0,1fr))}
+#schForm .field input[type=time] {padding-inline:10px}
+#schForm .chk-grid {margin-top:9px;max-height:174px;overflow:auto;overscroll-behavior:contain}
+#schForm .chk-pill {min-height:44px;overflow-wrap:anywhere}
+#schForm .chk-pill:has(:checked) {background:var(--sea-soft);border-color:var(--sea)}
+#schForm input[type=checkbox],.batch-list input[type=checkbox] {accent-color:var(--sea)}
+.week-pick {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-top:8px}
+.week-pick label {cursor:pointer;position:relative}
+.week-pick input {position:absolute;inset:0;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
+.week-pick span {display:grid;place-items:center;min-height:44px;font-size:14px;font-weight:630;background:var(--card);border-radius:10px}
+.week-pick input:checked+span {background:var(--sea);color:var(--paper)}
+.week-pick input:focus-visible+span {outline:3px solid var(--focus);outline-offset:1px}
+#schPreview {background:var(--sea-soft);border-radius:14px;padding:12px 15px;display:grid;gap:8px;font-size:15px}
+#schPreview strong {font-size:14px;font-weight:630;color:var(--shut)}
+#schPreview .day-track {background:var(--card)}
+#schForm .btn {min-height:50px}
+.filter-row {display:flex;flex-wrap:nowrap;gap:4px}
+#deviceFilter {background:var(--card);border:1px solid var(--line);border-radius:12px;padding:4px 8px;min-width:0;max-width:42%;min-height:44px;font-size:14px;font-weight:600;margin-right:auto}
+.fpill {min-width:44px;padding:0 12px;border:1px solid transparent;border-radius:12px;background:none;font-weight:630;min-height:44px}
+.fpill[aria-pressed=true] {background:var(--sea-soft);border-color:transparent;color:var(--sea)}
+.fpill:hover {border-color:var(--line)}
+.new-summary {display:flex;align-items:center;text-align:left;gap:7px;min-height:52px;padding:6px 12px;font-size:14px;font-weight:650;background:var(--gold-soft);border-radius:14px}
+.new-summary span {margin-right:auto}
+.new-summary svg {width:19px;height:19px}
+@media(max-width:440px) {
+  #deviceFilter,.fpill {padding-inline:6px;font-size:13px}
+  .filter-row {gap:2px}
+  #deviceFilter {max-width:36%}
+  #schScopePick .chk-grid {max-height:144px}
+}
+@media(max-width:355px) {
+  .fpill {padding-inline:3px}
+  #deviceFilter {padding-inline:2px}
+  .stage:not(.expanded) .house {height:175px}
+}
+
+/* Keep navigation and the first switch within reach on narrow screens. */
+@media(min-width:1020px) {
+  .app {grid-template-columns:minmax(0,1fr) var(--panel-w)}
+  .panel {padding:22px clamp(18px,2vw,32px) 44px}
+  body>.toast {right:calc(var(--panel-w) + 12px)}
+}
+@media(min-width:1020px) and (max-width:1375px) {
+  .stage .pill-status {display:none}
+  .stage .bar {gap:6px}
+  #net {width:96%;margin-bottom:12px}
+  #net .chain {padding-inline:8px}
+}
+@media(max-width:1019px) {
+  .stage {grid-template-rows:auto auto auto auto}
+  .stage .bar {padding:10px 14px 0}
+  .stage .house {height:clamp(198px,65vw,360px)}
+  .stage:not(.expanded) #net,body:not([data-at=home]) .stage :is(.house,#mapBtn,#net) {display:none}
+  body:not([data-at=home]) .stage {padding-bottom:10px;background:#12273d}
+  #mapBtn {position:relative;z-index:2;display:flex;gap:8px;align-items:center;justify-content:center;min-height:44px;background:#0b1b2cda;color:#fff;font-size:14px;font-weight:610}
+  #mapBtn[aria-expanded=false] svg:last-child {transform:rotate(180deg)}
+  .stage.expanded .house {height:min(138vw,80dvh)}
+  .panel {gap:14px}
+  .stage.expanded #net {width:100%;margin:0}
+  #net .chain {border:0;border-radius:0;padding:10px 6px}
+}
+@media(max-width:639px) {
+  .panel {padding-top:14px}
+  .panel .main-nav {border-radius:0;border-width:1px 0 0;padding:5px 6px calc(5px + env(safe-area-inset-bottom))}
+  .main-nav button {font-size:13px;gap:4px}
+  .master-card {padding:15px;gap:12px}
+  .master-acts button {font-size:14px;padding-inline:5px;gap:5px}
+  .master-acts svg {width:16px;height:16px}
+  .stage .mark span {display:block}
+  #phoneBtn span {display:none}
+  #net .wire {flex:0 0 9px}
+  #net .hop {flex:1 1 0;min-width:0;overflow-wrap:anywhere}
+  #net .hop b {font-size:13px;overflow-wrap:anywhere}
+  #net .hop small {font-size:13px}
+  .test-metrics em {display:block}
+  .test-metrics dt,.mini-seg button {font-size:13px}
+  #schForm .mini-seg button {padding:4px}
+  .week-pick span {font-size:13px}
+  .panel .sec-head h2 {font-size:17px}
+}
+@media(max-width:379px) {
+  .stage .mark span {display:none}
+  .stage .chip {padding-inline:9px}
+  .master-card {padding:13px}
+  .master-acts svg {display:none}
+  .master-acts button {font-size:13px}
+  .master-card h1 {font-size:21px}
+  .sheet .flow dl {grid-template-columns:1fr 1fr}
+  .test-metrics dt,.test-entry {font-size:13px}
+  .usage-tools .mini-seg button {padding-inline:8px}
+  .test-metrics {padding-inline:4px}
+}

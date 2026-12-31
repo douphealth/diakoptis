@@ -81,11 +81,16 @@ export class Box {
   }
   reboot() { if (!this.restart) throw new RouterError('unsupported', 'restart'); return this.ask(() => this.restart()); }
   async nodes() { return []; }
-  // Routers that only count bytes: the speed is what was added since the last look, in KB a second.
+  // Routers that only count bytes: use decimal kB/s so 125 kB/s displays as 1 Mbps.
   rate(m, down, up) {
-    const now = Date.now(), o = this.last.get(m); down = Number(down) || 0; up = Number(up) || 0;
-    if (o && now - o.at < 1500) return { down: o.d, up: o.u };
-    const s = o ? (now - o.at) / 1000 : 0, r = { down: s && down >= o.down ? (down - o.down) / 1024 / s : 0, up: s && up >= o.up ? (up - o.up) / 1024 / s : 0 };
-    this.last.set(m, { at: now, down, up, d: r.down, u: r.up }); return r;
+    if ([down, up].some(n => n == null || n === '' || !Number.isFinite(+n) || +n < 0)) {
+      this.last.delete(m);
+      return { down: 0, up: 0, rates: false };
+    }
+    const now = Date.now(), o = this.last.get(m); down = Number(down); up = Number(up);
+    if (o && now - o.at < 1500) return { down: o.d, up: o.u, rates: o.rates };
+    const s = o ? (now - o.at) / 1000 : 0, r = { down: s && down >= o.down ? (down - o.down) / 1000 / s : 0, up: s && up >= o.up ? (up - o.up) / 1000 / s : 0 };
+    r.rates = !!(o && down >= o.down && up >= o.up);
+    this.last.set(m, { at: now, down, up, d: r.down, u: r.up, rates: r.rates }); return r;
   }
 }

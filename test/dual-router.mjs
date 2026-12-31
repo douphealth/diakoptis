@@ -67,6 +67,13 @@ try {
     const v0 = home.view();
     assert.equal(v0.router.dualActive, true, 'Both routers active');
     assert.equal(v0.router.flow, true, 'Live bandwidth unlocked via Deco even when Speedport is primary');
+    const mainOnly = v0.devices.find(d => d.id === '11:11:11:11:11:01');
+    const consoleOnMesh = v0.devices.find(d => d.id === '22:22:22:22:22:02');
+    assert.equal(mainOnly.measured, false, 'A Speedport device has no rates even when the Deco is connected');
+    assert.deepEqual([consoleOnMesh.measured, consoleOnMesh.down, consoleOnMesh.up], [true, 1400, 40]);
+    home.mesh.missed = 1;
+    assert.equal(home.view().devices.find(d => d.id === consoleOnMesh.id).measured, false, 'Old readings are not live traffic');
+    home.mesh.missed = 0;
     assert.equal(v0.devices.find(d => d.id === '22:22:22:22:22:02').meshNode, 'Deco Υπνοδωμάτιο');
     assert.equal(v0.devices.find(d => d.id === '11:11:11:11:11:99').fixed, true, 'decoMeshM4R is auto-protected as router unit');
 

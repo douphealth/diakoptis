@@ -1,4 +1,8 @@
 {
+  "2.2.0": [
+    "Μέτρησε την ταχύτητα του ίντερνετ και δες τη χρήση ανά συσκευή όπου την αναφέρει το router. Διάλεξε ποιες συσκευές θα κάνουν παύση μαζί και δες πότε ξεκινά και τελειώνει κάθε ωράριο πριν το αποθηκεύσεις.",
+    "Test your home internet speed and see live traffic for devices your router can measure. Pause selected devices together and preview each schedule before you save it."
+  ],
   "2.1.3": [
     "Η εγκατάσταση μπαίνει ολόκληρη ή καθόλου: αν το antivirus σταματήσει ένα αρχείο, η έκδοση που είχες μένει όπως ήταν. Και αν το πρόγραμμα δεν ξεκινά, το εικονίδιο σου λέει γιατί και τι να κάνεις.",
     "Installing is all or nothing: if the antivirus stops a file, the version you had stays as it was. And when the program does not start, the icon says why and what to do."

@@ -1,0 +1,110 @@
+// Rates reported by the router (KB/s) and an on-demand internet test (Mbps)
+// are different measurements. Keep their labels and sample histories separate.
+const dial = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.3 18a10 10 0 1 1 17.4 0M12 14l5-6M5 13h1m12 0h1M7.5 8.5l-.8-.8M12 6V5"/><circle cx="12" cy="14" r="1.7"/></svg>';
+const running = s => ['ping', 'down', 'up'].includes(s?.stage);
+const full = ['Μέτρηση ταχύτητας', 'Speed test'];
+const labels = {
+  down: ['Λήψη', 'Download'], up: ['Αποστολή', 'Upload'], ping: ['Καθυστέρηση', 'Latency'],
+  idle: ['Έτοιμο για μέτρηση', 'Ready to test'], done: ['Η μέτρηση ολοκληρώθηκε', 'Test complete'],
+  error: ['Η μέτρηση διακόπηκε', 'Test interrupted'], stopped: ['Σταμάτησες τη μέτρηση', 'Test stopped'],
+};
+const arrows = { down: '↓', up: '↑', ping: '↔' };
+
+export const mbps = kb => kb * 8 / 1000;
+export const available = d => !!(d.measured && d.online && !d.blocked && !d.twin && d.kind !== 'router');
+
+function graph(samples, width, height) {
+  if (samples.length < 2) return '';
+  const top = Math.max(1, ...samples.flat());
+  const paths = ['down', 'up'].map((key, j) => {
+    const points = samples.map((p, i) => `${(i / (samples.length - 1) * width).toFixed(1)},${(height - 3 - p[j] / top * (height - 6)).toFixed(1)}`).join(' ');
+    return `<polyline class="rate-${key}" points="${points}" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>`;
+  }).join('');
+  return `<svg class="trend" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-hidden="true">${paths}</svg>`;
+}
+
+export function makeTraffic({ t, esc, lang, put1, show, xBtn, wire, view, wrong, say, I, clock }) {
+  const format = (n, dec = 1) => n == null ? '—' : n > 0 && n < .01 ? (lang() ? '<0.01' : '<0,01') : n.toLocaleString(lang() ? 'en-GB' : 'el-GR', { maximumFractionDigits: n < 1 ? 2 : dec });
+  const val = (n, key) => `<span class="rate-${key}"><span aria-hidden="true">${arrows[key]}</span> ${esc(format(n))}</span>`;
+  const time = at => new Date(at).toLocaleDateString(lang() ? 'en-GB' : 'el-GR', { day: 'numeric', month: 'short' }) + ' · ' + clock(at);
+  const samples = new Map();
+  const record = (key, at, down, up) => {
+    let list = samples.get(key);
+    if (!list || at - list.at > 45000) samples.set(key, list = []);
+    if (list.at && at - list.at < 1500) return;
+    list.at = at;
+    list.push([down, up]);
+    if (list.length > 40) list.shift();
+  };
+  function track(v) {
+    const live = v.devices.filter(available);
+    const ids = new Set(live.map(d => d.id));
+    for (const id of samples.keys()) if (id !== 'home' && !ids.has(id)) samples.delete(id);
+    for (const d of live) record(d.id, v.at, d.down, d.up);
+    if (live.length) record('home', v.at, v.down, v.up);
+    else samples.delete('home');
+  }
+  function home(v, disconnected) {
+    const s = v.speedTest, active = running(s), last = s?.history?.[0];
+    const devices = v.devices.filter(d => d.online && !d.twin && d.kind !== 'router');
+    const count = disconnected ? 0 : devices.filter(available).length;
+    const coverage = count < devices.length ? ` · ${count}/${devices.length}` : '';
+    const use = count ? `<button type="button" class="traffic-live" data-traffic>
+      <span><small>${esc(t(['Χρήση τώρα', 'Live usage']) + coverage)} ${I.next}</small>
+      <b>${val(mbps(v.down), 'down')} ${val(mbps(v.up), 'up')} <em>Mbps</em></b></span>
+      ${graph(samples.get('home') || [], 115, 40)}</button>` :
+      `<div class="no-rates">${I.wifi}<span>${esc(t(disconnected ? ['Χάθηκε η σύνδεση', 'Connection lost'] : ['Χωρίς ζωντανά στοιχεία χρήσης', 'Live usage unavailable']))}</span></div>`;
+    const note = active ? t(labels[s.stage]) + '…' : last && v.demo ? t(['Προσομοίωση', 'Simulation']) : last ? `↓ ${format(last.down)} Mbps · ${clock(last.at)}` : t(['Ταχύτητα ίντερνετ', 'Internet speed']);
+    return `<div class="traffic-strip">${use}<button class="speed-launch" type="button" data-speed aria-haspopup="dialog" ${disconnected ? 'disabled' : ''}>
+      ${dial}<span><b>Speed test</b><small>${esc(note)}</small></span></button></div>`;
+  }
+  function row(d) {
+    return `<span class="rates-now" aria-label="${esc(t(labels.down) + ' ' + format(mbps(d.down)) + ' Mbps, ' + t(labels.up) + ' ' + format(mbps(d.up)) + ' Mbps')}">${val(mbps(d.down), 'down')} ${val(mbps(d.up), 'up')} Mbps</span>`;
+  }
+  function card(d, amount, disconnected) {
+    const live = !disconnected && available(d);
+    const total = d.today > 0 || live ? `<div><dt>${esc(t(['Σήμερα', 'Today']))}</dt><dd>${esc(amount(d.today))}</dd></div>` : '';
+    const fields = live ? ['down', 'up'].map(k => `<div><dt>${esc(t(labels[k]))}</dt><dd>${val(mbps(d[k]), k)} <em>Mbps</em></dd></div>`).join('') : '';
+    const missing = disconnected ? ['Η σύνδεση διακόπηκε.', 'Connection lost.'] : d.blocked || !d.online ? ['Η συσκευή είναι εκτός σύνδεσης.', 'This device is offline.'] : ['Το router δεν δίνει μέτρηση για αυτή τη συσκευή τώρα.', 'The router has no reading for this device right now.'];
+    return `${live || total ? `<dl>${fields}${total}</dl>` : ''}${live ? graph(samples.get(d.id) || [], 300, 58) : ''}
+      <p class="small">${esc(t(live ? ['Τρέχουσα χρήση της συσκευής. Η μέγιστη ταχύτητά της μπορεί να είναι μεγαλύτερη.', 'Current traffic on this device. Its maximum speed may be higher.'] : missing))}</p>`;
+  }
+
+  function open() {
+    show(`<header class="plain"><div><h2>${esc(t(full))}</h2><p>${esc(t(['Από τον υπολογιστή του σπιτιού', 'From the home computer']))}</p></div>${xBtn()}</header>
+      <div id="testStats" role="status" aria-live="polite"></div>
+      <p class="speed-about">${esc(t(view().demo
+        ? ['Προσομοίωση με ενδεικτικές τιμές. Δεν μεταφέρονται δεδομένα.', 'Demo with simulated results. No test data is transferred.']
+        : ['Το Wi-Fi και η κίνηση στο σπίτι επηρεάζουν το αποτέλεσμα. Με την έναρξη ανταλλάσσονται έως 63 MB δοκιμαστικών δεδομένων με το Cloudflare, που βλέπει τη δημόσια IP σου.', 'Wi-Fi and other traffic affect the result. Starting a test exchanges up to 63 MB of test data with Cloudflare, which sees your public IP.']))}</p>
+      <button class="btn" type="button" id="testAction"></button><div id="testHistory"></div>`);
+    paintTest();
+  }
+  function paintTest(disconnected = false) {
+    const stats = document.querySelector('dialog[open] #testStats');
+    if (!stats) return;
+    const s = view().speedTest || { stage: 'idle', history: [] };
+    const active = running(s), done = s.stage === 'done';
+    const value = active ? s.sample : done ? s.down : null;
+    const progress = ({ ping: 8, down: s.sample ? 50 : 25, up: s.sample ? 89 : 68, done: 100 })[s.stage] || 0;
+    const stage = disconnected ? t(['Χάθηκε η σύνδεση', 'Connection lost']) : t(labels[s.stage]) + (active ? '…' : done ? ' · ' + clock(s.at) : '');
+    const metrics = ['down', 'up', 'ping'].map(k => `<div><dt>${esc(t(labels[k]))}</dt><dd>${val(s[k], k)} <em>${k === 'ping' ? 'ms' : 'Mbps'}</em></dd></div>`).join('');
+    const error = s.stage === 'error' ? `<p class="err">${esc(t(s.failed === 'up' ? ['Δεν ολοκληρώθηκε η αποστολή. Δοκίμασε ξανά.', 'Upload did not complete. Try again.'] : ['Έλεγξε τη σύνδεση και δοκίμασε ξανά.', 'Check the connection and try again.']))}</p>` : '';
+    put1(stats, `<div class="speed-face">
+      <svg viewBox="0 0 260 142" aria-hidden="true"><path d="M14 130a116 116 0 0 1 232 0" pathLength="100"/><path d="M14 130a116 116 0 0 1 232 0" pathLength="100" stroke-dasharray="${progress} 100" class="meter-arc"/></svg>
+      <div>${value != null ? `<strong>${esc(format(value))}</strong><small>${done ? esc(t(labels.down)) + ' · ' : ''}Mbps</small>` : dial}</div></div>
+      <b class="test-stage">${esc(stage)}</b><dl class="test-metrics">${metrics}</dl>${error}`);
+    const btn = document.getElementById('testAction');
+    btn.disabled = disconnected;
+    btn.classList.toggle('quiet', active);
+    btn.textContent = t(active ? ['Διακοπή μέτρησης', 'Stop test'] : s.stage !== 'idle' ? ['Νέα μέτρηση', 'Test again'] : view().demo ? ['Δοκιμή σε προσομοίωση', 'Run simulation'] : ['Έναρξη μέτρησης', 'Start test']);
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try { await wire().act(active ? 'stopSpeed' : 'startSpeed'); }
+      catch (e) { say(wrong(e)); btn.disabled = false; }
+    };
+    const earlier = s.history.slice(done ? 1 : 0);
+    put1(document.getElementById('testHistory'), earlier.length ? `<h3>${esc(t(['Προηγούμενες μετρήσεις · Mbps', 'Earlier tests · Mbps']))}</h3>
+      ${earlier.map(x => `<div class="test-entry"><time>${esc(time(x.at))}</time>${val(x.down, 'down')}${val(x.up, 'up')}<span>${x.ping} ms</span></div>`).join('')}` : '');
+  }
+  return { track, home, row, card, open, paintTest };
+}

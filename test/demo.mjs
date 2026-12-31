@@ -12,6 +12,14 @@ assert.equal(lastView.people.length, 3);
 assert.equal(lastView.devices.find(d => d.id === 'cam').protected, true);
 assert.equal(lastView.devices.find(d => d.id === 'plug').protected, true);
 
+assert.equal(lastView.speedTest.stage, 'idle');
+assert.ok(lastView.devices.filter(d => d.via === 'main').every(d => !d.measured));
+await demo.act('startSpeed');
+assert.equal(lastView.speedTest.stage, 'ping');
+await demo.act('stopSpeed');
+assert.equal(lastView.speedTest.stage, 'stopped');
+assert.equal(lastView.speedTest.history.length, 0);
+
 // Test every built-in scene
 const sStudy = await demo.act('runScene', { id: 'study' });
 assert.ok(sStudy.count >= 4, 'study cuts TVs/box/console/tablet');
@@ -89,7 +97,7 @@ await demo.act('importBackup', { data: b });
 
 // 2. Verify all static DOM ids in index.html match app.js expectations
 const html = fs.readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
-for (const id of ['mark', 'routerPill', 'themeBtn', 'phoneBtn', 'langBtn', 'house', 'tip', 'pop', 'hud', 'panel', 'progress', 'notice', 'alerts', 'master', 'scenes', 'groups', 'who', 'nav', 'workspace', 'foot', 'net', 'order', 'sheet', 'toast']) {
+for (const id of ['mark', 'routerPill', 'themeBtn', 'phoneBtn', 'langBtn', 'house', 'tip', 'pop', 'traffic', 'scanBtn', 'mapBtn', 'moreGroups', 'panel', 'progress', 'notice', 'alerts', 'master', 'scenes', 'groups', 'who', 'nav', 'workspace', 'foot', 'net', 'order', 'sheet', 'toast']) {
   assert.ok(html.includes(`id="${id}"`), `Missing id in index.html: ${id}`);
 }
 
@@ -103,7 +111,7 @@ for (const r of ROOM_ORDER) {
 }
 
 // 4. Verify all relative ES imports in web/*.js resolve and all $('#id') targets exist in HTML or app.js
-for (const f of ['app.js', 'house.js', 'draw.js', 'demo.js', 'link.js', 'family.js', 'guide.js', 'kid.js', 'days.js', 'order.js', 'say.js', 'rooms.js', 'makes.js', 'settings.js', 'next.js', 'when.js']) {
+for (const f of ['app.js', 'house.js', 'draw.js', 'demo.js', 'link.js', 'family.js', 'guide.js', 'kid.js', 'days.js', 'order.js', 'say.js', 'rooms.js', 'makes.js', 'settings.js', 'next.js', 'when.js', 'traffic.js', 'planner.js']) {
   const src = fs.readFileSync(new URL(`../web/${f}`, import.meta.url), 'utf8');
   for (const m of src.matchAll(/(?:from|import\()\s*['"](\.\/[^'"]+)['"]/g)) {
     assert.ok(fs.existsSync(new URL(`../web/${m[1].slice(2)}`, import.meta.url)), `${f} imports missing file: ${m[1]}`);

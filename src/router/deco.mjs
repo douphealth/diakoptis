@@ -136,7 +136,9 @@ export class Deco {
       const wired = c.wire_type === 'wired' || /wired/i.test(rawBand);
       return {
         mac: mac(c.mac), ip: c.ip && c.ip !== 'UNKNOWN' ? c.ip : '', name: name64(c.name), type: c.client_type || '',
-        online: c.online !== false, down: Number(c.down_speed) || 0, up: Number(c.up_speed) || 0,
+        online: c.online !== false,
+        rates: [c.down_speed, c.up_speed].every(n => n != null && n !== '' && Number.isFinite(+n) && +n >= 0),
+        down: Math.max(0, Number(c.down_speed) || 0), up: Math.max(0, Number(c.up_speed) || 0),
         wired, band: normBand(rawBand, wired), nodeMac: c.owner_mac ? mac(c.owner_mac) : '',
       };
     });

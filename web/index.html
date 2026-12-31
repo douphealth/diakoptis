@@ -10,6 +10,7 @@
 <link rel="manifest" href="app.webmanifest">
 <link rel="preload" href="fonts/commissioner-greek.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="dashboard.css">
 </head>
 <body>
 <div class="app">
@@ -21,6 +22,7 @@
       </strong>
       <button class="pill-status" id="routerPill" type="button" hidden></button>
       <span class="grow"></span>
+      <button class="chip icon-chip" id="scanBtn" type="button" data-do="look"></button>
       <button class="chip icon-chip" id="themeBtn" type="button" aria-label="Θέμα"></button>
       <button class="chip" id="phoneBtn" type="button"></button>
       <button class="chip" id="langBtn" type="button"></button>
@@ -28,23 +30,24 @@
     <div class="house" id="house"></div>
     <div class="tip" id="tip" hidden></div>
     <div class="pop" id="pop" role="dialog" aria-modal="false" hidden></div>
-    <div class="hud" id="hud" hidden></div>
+    <section id="net" aria-label="Το δίκτυο"></section>
+    <button type="button" id="mapBtn" aria-controls="net house" aria-expanded="false"></button>
   </section>
 
   <main class="panel" id="panel">
     <nav class="main-nav" id="nav" aria-label="Ενότητες"></nav>
-    <section id="net" class="at-home" aria-label="Το δίκτυο"></section>
-    <section id="order" class="at-home" hidden></section>
     <div id="progress"></div>
     <div id="notice"></div>
-    <div id="alerts" class="at-home"></div>
-    <div id="guide" class="at-home"></div>
     <section class="master-wrap at-home" id="master"></section>
+    <section class="at-home" id="traffic"></section>
+    <section id="order" class="at-home" hidden></section>
+    <div id="alerts" class="at-home"></div>
     <section id="next" class="at-home"></section>
     <section class="scenes-wrap at-home" id="scenes"></section>
     <section id="family" class="at-home" aria-label="Οικογένεια"></section>
     <section id="rooms" class="at-home"></section>
-    <section id="groups" class="at-home"></section>
+    <details class="at-home" id="moreGroups"><summary></summary><section id="groups"></section></details>
+    <div id="guide" class="at-home"></div>
     <section id="who"></section>
     <div id="workspace"></div>
     <footer id="foot"></footer>

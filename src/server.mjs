@@ -12,6 +12,7 @@ import { wifi } from './wifi.mjs';
 import { autostart, setAutostart, canAutostart } from './autostart.mjs';
 import { standGuard } from './guard.mjs';
 import { Updater } from './update.mjs';
+import { SpeedTest } from './speed.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url)), WEB = path.join(here, '..', 'web');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2' };
@@ -22,7 +23,8 @@ const same = (a, b) => { const x = Buffer.from(String(a || '')), y = Buffer.from
 // The owner's own private network (Tailscale). Only its adapter counts: the same addresses are also used by some internet providers.
 const tailnet = () => Object.entries(os.networkInterfaces()).filter(([n]) => /tailscale/i.test(n)).flatMap(([, l]) => l).find(a => a.family === 'IPv4' && /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(a.address))?.address || '';
 
-export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null, notes = null, updates = null, far = tailnet, lan = () => home.me?.ip } = {}) {
+export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null, notes = null, updates = null, measure = undefined, far = tailnet, lan = () => home.me?.ip } = {}) {
+  const speed = new SpeedTest(() => home.push(), measure);
   const streams = new Set(); let phone = null, away = null, withWindows = null;
   notes ||= new Notifier(keep, { link: () => `http://127.0.0.1:${port0() || port}/` });
   updates ||= new Updater(keep, { version: VERSION });
@@ -35,7 +37,7 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
   const see = (s, base = null) => {
     if (s.kid) return JSON.stringify({ ...home.family.kidView(s.kid), version: VERSION });
     const v = base || home.view(s.ip), mine = base ? (v.devices.find(d => d.ip && d.ip === s.ip)?.id || null) : v.mine;
-    return JSON.stringify({ ...v, mine, version: VERSION, update: s.local ? updates.view : undefined, push: s.local ? notes.phone : undefined, far: s.local ? { found: !!(away || far()), link: farLink() } : undefined, local: s.local, autostart: s.local ? withWindows : undefined, phone: s.local ? { on: !!phone, link: phoneLink() } : undefined });
+    return JSON.stringify({ ...v, mine, version: VERSION, speedTest: speed.view, update: s.local ? updates.view : undefined, push: s.local ? notes.phone : undefined, far: s.local ? { found: !!(away || far()), link: farLink() } : undefined, local: s.local, autostart: s.local ? withWindows : undefined, phone: s.local ? { on: !!phone, link: phoneLink() } : undefined });
   };
   home.on('change', () => {
     const live = [...streams]; if (!live.length) return;
@@ -92,6 +94,8 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
     pushTest: async (b, local) => { requireLocal(local); return notes.post(keep.d.prefs.lang === 'en' ? 'It works. This is how messages from home will look.' : 'Λειτουργεί. Έτσι θα έρχονται τα μηνύματα από το σπίτι.'); },
     look: () => { home.look(); return true; },
     health: () => home.healthCheck(),
+    startSpeed: () => speed.start(),
+    stopSpeed: () => speed.stop(),
     joinWifi: (b, local) => { requireLocal(local); return home.joinWifi(String(b.name || '')); },
     autostart: async (b, local) => { requireLocal(local); withWindows = await setAutostart(!!b.on); home.push(); return withWindows; },
     quit: (b, local) => { requireLocal(local); if (!onQuit) throw Object.assign(new Error(), { code: 'unsupported' }); setTimeout(onQuit, 120); return true; },
@@ -205,7 +209,7 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
     listen: () => new Promise((ok, no) => { main.once('error', no); main.listen(port, '127.0.0.1', () => ok(main.address().port)); }),
     setPhone, phoneLink,
     farLink,
-    close: () => { clearInterval(lookFar); clearInterval(lookNew); away?.srv.close(); away?.srv.closeAllConnections?.(); for (const s of [...streams]) drop(s); main.close(); main.closeAllConnections?.(); phone?.close(); phone?.closeAllConnections?.(); },
+    close: () => { speed.stop(); clearInterval(lookFar); clearInterval(lookNew); away?.srv.close(); away?.srv.closeAllConnections?.(); for (const s of [...streams]) drop(s); main.close(); main.closeAllConnections?.(); phone?.close(); phone?.closeAllConnections?.(); },
   };
 }
 

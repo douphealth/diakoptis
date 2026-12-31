@@ -24,7 +24,10 @@ for (const D of DRIVERS) {
     if (D.kind === 'mikrotik') { assert.deepEqual(f.st.rules.map(q => q['.id']), ['*0', '*1', '*2'], 'only our rules went'); assert.deepEqual(f.st.conns.map(q => q['.id']), ['*A2'], 'what was flowing was ended, and only that'); }
     if (D.kind === 'openwrt') { assert.deepEqual(Object.keys(f.st.live), ['r1']); assert.deepEqual(f.st.kicked.map(q => q.toUpperCase()), [A]); }
     if (D.kind === 'keenetic') assert.ok(f.st.log.includes('save'));
-    if (D.kind === 'unifi') assert.equal(a.down, 20);
+    if (D.kind === 'unifi') {
+      assert.deepEqual([a.down, a.up, a.rates], [20.48, 5, true], 'decimal kB/s from byte counters');
+      assert.equal(b.rates, false, 'a missing direction is not an idle device');
+    }
     if (r.restart) { await r.reboot(); assert.deepEqual(f.st.log.filter(q => q === 'reboot'), ['reboot']); } else await assert.rejects(async () => r.reboot(), e => e.code === 'unsupported');
     console.log('ok  ', D.label);
   } catch (e) { process.exitCode = 1; console.log('FAIL', D.label, '\n   ', String(e.stack).split('\n').filter(l => l.trim()).slice(0, 9).join('\n    ')); } finally { f.close(); }

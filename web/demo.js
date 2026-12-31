@@ -49,6 +49,7 @@ export class Demo {
     this.log = [
       { at: Date.now() - 180000, type: 'mesh', text: ['Συνδέθηκαν το Speedport Plus 2 και το TP-Link Deco M4R', 'Connected Speedport Plus 2 and TP-Link Deco M4R'] },
     ];
+    this.speedTest = { stage: 'idle', history: [] };
     this.d = [
       D('r', 'router', ['Κεντρικό router · Speedport', 'Main router · Speedport'], 'hall', 0, 0, { fixed: true, main: true, via: 'main', meshNode: '', ip: '192.168.1.1', wired: true, band: 'wired', maker: 'Cosmote', model: 'Speedport Plus 2' }),
       D('deco', 'router', ['Mesh · TP-Link Deco M4R', 'Mesh · TP-Link Deco M4R'], 'living', 0, 0, { fixed: true, main: false, via: 'both', meshNode: '', ip: '192.168.68.1', wired: true, band: 'wired', maker: 'TP-Link', model: 'Deco M4R' }),
@@ -126,8 +127,9 @@ export class Demo {
     this.#clockwork(); this.#plans(now);
     for (const d of this.d) {
       if (d.blocked && d.until && d.until <= now) { this.#turn(d, true); d.dropMode = ''; d.until = 0; }
-      const run = d.online && !d.blocked && d.power?.state !== 'off';
-      d.down = run ? Math.max(0, Math.round(d.base * (.55 + Math.random() * .9))) : d.online && !d.blocked ? 1 : 0;
+      d.measured = d.online && !d.blocked && d.via !== 'main' && d.kind !== 'router';
+      const run = d.measured && d.power?.state !== 'off';
+      d.down = run ? Math.max(0, Math.round(d.base * (.55 + Math.random() * .9))) : d.measured ? 1 : 0;
       d.up = Math.round(d.down * .06);
       d.today += (d.down + d.up) * 2;
     }
@@ -136,7 +138,7 @@ export class Demo {
 
   #show() {
     this.onView({
-      v: 2, demo: true, local: true, scanning: false, progress: null,
+      v: 2, demo: true, local: true, scanning: false, progress: null, speedTest: this.speedTest,
       router: { found: true, ready: true, primaryReady: true, dualActive: true, need: null, error: null, name: 'Speedport Plus 2', kind: 'speedport', flow: true, doubleNat: true, behind: false, between: 'TP-Link Deco', canBlock: true, host: '192.168.1.1', ms: this.health.routerMs, nodes: this.meshNodes },
       mesh: { found: true, ready: true, need: null, error: null, name: 'TP-Link Deco M4R', kind: 'deco', host: '192.168.68.1', ms: this.health.meshMs, nodes: this.meshNodes, natDetected: null },
       health: { ...this.health },
@@ -159,6 +161,31 @@ export class Demo {
 
   async act(a, b = {}) {
     await new Promise(r => setTimeout(r, 220));
+    if (a === 'startSpeed' || a === 'stopSpeed') {
+      const { history } = this.speedTest;
+      if (a === 'stopSpeed') {
+        clearInterval(this.speedTimer);
+        this.speedTimer = null;
+        this.speedTest = { stage: 'stopped', history };
+      } else {
+        if (this.speedTimer) return false;
+        this.speedTest = { stage: 'ping', history };
+        const steps = [{ stage: 'down', ping: 18 }, { stage: 'down', ping: 18, sample: 91 },
+          { stage: 'up', ping: 18, down: 96.4 }, { stage: 'up', ping: 18, down: 96.4, sample: 11.2 }];
+        this.speedTimer = setInterval(() => {
+          if (steps.length) this.speedTest = { ...steps.shift(), history };
+          else {
+            clearInterval(this.speedTimer);
+            this.speedTimer = null;
+            const entry = { at: Date.now(), ping: 18, down: 96.4, up: 11.8 };
+            this.speedTest = { ...entry, stage: 'done', history: [entry, ...history].slice(0, 5) };
+          }
+          this.#show();
+        }, 600);
+      }
+      this.#show();
+      return true;
+    }
     const listIds = b.ids || (b.id ? [b.id] : []);
     let some = listIds.map(i => this.d.find(d => d.id === i)).filter(d => d && !d.fixed);
     if ((a === 'net' || a === 'close') && !(a === 'net' && b.on) && !b.force && some.length > 1) {

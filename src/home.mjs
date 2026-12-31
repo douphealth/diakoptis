@@ -287,7 +287,7 @@ export class Home extends EventEmitter {
             if (this.keep.d.prefs?.alertNewDevices) this.notify('new', ['Νέα συσκευή στο Wi-Fi', 'New device on the Wi-Fi'], [k.rn || 'Άνοιξε τον Διακόπτη για να τη δεις.', k.rn || 'Open Homeswitch to see it.'], ['Νέα συσκευή στο Wi-Fi του σπιτιού.', 'A new device joined the home Wi-Fi.']);
           }
         }
-        if (countUsage && dt && (c.down || c.up)) {
+        if (countUsage && dt && c.rates !== false && (c.down || c.up)) {
           today[c.mac] = Math.round((today[c.mac] || 0) + (c.down + c.up) * dt);
         }
       }
@@ -1043,9 +1043,12 @@ export class Home extends EventEmitter {
   /* ---- recurring schedules ---- */
   saveSchedule(data) {
     const name = String(data?.name || '').trim().slice(0, 40);
-    if (!name || parseHHMM(data.start) === null || parseHHMM(data.end) === null) throw fault('invalid');
+    const start = parseHHMM(data?.start), end = parseHHMM(data?.end);
+    if (!name || start == null || end == null || start === end) throw fault('invalid');
+    if (data.days != null && (!Array.isArray(data.days) || !data.days.length ||
+        data.days.some(d => !Number.isInteger(d) || d < 0 || d > 6))) throw fault('invalid');
     const id = data.id ? String(data.id).slice(0, 32) : 'sch-' + crypto.randomBytes(4).toString('hex');
-    const days = Array.isArray(data.days) && data.days.length ? [...new Set(data.days.map(Number).filter(n => n >= 0 && n <= 6))] : [0, 1, 2, 3, 4, 5, 6];
+    const days = [...new Set(data.days || [0, 1, 2, 3, 4, 5, 6])];
     const sch = {
       id, name, enabled: data.enabled !== false, days,
       start: String(data.start).slice(0, 5), end: String(data.end).slice(0, 5),
@@ -1254,6 +1257,7 @@ export class Home extends EventEmitter {
       ...allNodes.keys(),
     ]);
     const natMesh = this.#detectNatMesh(), blind = this.#blindHere(), mySub = subnet3(this.me?.ip), mainSub = subnet3(this.router.host);
+    const validRates = c => c && c.rates !== false && [c.down, c.up].every(n => Number.isFinite(n) && n >= 0);
 
     for (const m of allMacs) {
       const k = this.keep.d.devices[m] || {};
@@ -1276,6 +1280,11 @@ export class Home extends EventEmitter {
       const behind = !fixed && this.#isBehindUnreachableMesh(m, natMesh);
       const via = onP && onM ? 'both' : onM ? 'mesh' : onP ? 'main' : (k.via || '');
       const dropMode = !blocked ? '' : (blP && blM ? 'dual' : blM ? 'mesh' : 'main');
+      // Keep both directions from the same live reading. Zero is a valid rate.
+      // Speedport-only clients in a mixed home never inherit the Deco's capability.
+      const source = validRates(lm) && this.mesh.ready && !this.mesh.missed && !this.mesh.error ? lm
+        : validRates(lp) && this.router.ready && !this.router.missed && !this.router.error && this.router.flow ? lp : null;
+      const measured = !!(source && here && !blocked && !node && !behind);
       const meshNodeName = (lm?.nodeMac || k.nodeMac) ? (allNodes.get(lm?.nodeMac || k.nodeMac)?.name || '') : '';
 
       out.push({
@@ -1290,7 +1299,7 @@ export class Home extends EventEmitter {
         twin: !!(this.router.doubleNat && this.mesh.found && this.#deco(m) && k.ip && subnet3(k.ip) === mainSub && k.ip !== this.router.host),
         meshGateway: !!(natMesh && natMesh.mac === m),
         until: blocked ? this.keep.d.until[m] || 0 : 0, schedBy: blocked ? this.keep.d.schedCut[m] || '' : '',
-        down: (lm?.down || 0) || (lp?.down || 0), up: (lm?.up || 0) || (lp?.up || 0),
+        measured, down: measured ? source.down : 0, up: measured ? source.up : 0,
         today: use[m] || 0, ip: k.ip || '',
         wired: !!(l?.wired || k.band === 'wired'), band: lm?.band || lp?.band || k.band || '',
         power: this.#power(m), fixed, behind, self: m === this.me?.mac, main: !!node?.main,

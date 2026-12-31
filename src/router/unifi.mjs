@@ -28,8 +28,9 @@ export class Unifi extends Box {
     this.jar = cookies(r);
   }
   async list() {
-    return (await this.#api(this.#site('stat/sta'))).map(c => { const w = !!c.is_wired, p = w ? 'wired-' : '', kb = k => (Number(c[`${p}${k}_bytes-r`]) || 0) / 1024;
-      return { mac: mac(c.mac), ip: c.ip || c.last_ip || '', name: c.name || c.hostname || '', type: '', online: true, down: kb('tx'), up: kb('rx'), wired: w, band: w ? 'wired' : { ng: '2.4g', na: '5g', '6e': '6g' }[c.radio] || 'wifi', nodeMac: c.ap_mac ? mac(c.ap_mac) : '' }; });
+    return (await this.#api(this.#site('stat/sta'))).map(c => { const w = !!c.is_wired, p = w ? 'wired-' : '', kb = k => (Number(c[`${p}${k}_bytes-r`]) || 0) / 1000;
+      return { mac: mac(c.mac), ip: c.ip || c.last_ip || '', name: c.name || c.hostname || '', type: '', online: true, down: kb('tx'), up: kb('rx'),
+        rates: ['tx', 'rx'].every(k => { const n = c[`${p}${k}_bytes-r`]; return n != null && n !== '' && Number.isFinite(+n) && +n >= 0; }), wired: w, band: w ? 'wired' : { ng: '2.4g', na: '5g', '6e': '6g' }[c.radio] || 'wifi', nodeMac: c.ap_mac ? mac(c.ap_mac) : '' }; });
   }
   async rules() { return (await this.#api(this.#site('rest/user'))).filter(c => c.blocked).map(c => ({ mac: mac(c.mac), name: c.name || c.hostname || '', type: '' })); }
   async change(d, on) { await this.#api(this.#site('cmd/stamgr'), { cmd: on ? 'block-sta' : 'unblock-sta', mac: d.mac.toLowerCase() }); }

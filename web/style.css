@@ -78,13 +78,6 @@ h1,h2,h3,p{margin:0}
 .pop-btn.open-act{background:var(--mint);color:#fff;border-color:transparent;grid-column:1 / -1}
 .pop-btn svg{width:16px;height:16px}
 
-/* Bottom Telemetry HUD on stage */
-.hud{position:absolute;z-index:4;left:14px;right:14px;bottom:14px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;pointer-events:none}
-.hud-item{pointer-events:auto;display:inline-flex;align-items:center;gap:7px;padding:7px 13px;border-radius:14px;background:#0a182ccc;color:#fff8e8;font-size:13.5px;font-weight:650;backdrop-filter:blur(10px);border:1px solid #ffffff22;box-shadow:0 6px 20px #0004}
-.hud-item strong{font-weight:800;color:#ffd98a}
-.hud-item.cut-pill strong{color:#ff9b82}
-.hud-item button{color:#fff8e8;font-weight:700;display:inline-flex;align-items:center;gap:5px}
-.hud-item svg{width:15px;height:15px}
 
 /* ---- the house picture ---- */
 .star{fill:#fff4d3;opacity:0;animation:tw 4.5s ease-in-out infinite}.night .star{opacity:.9}.dusk .star{opacity:.38}.day .star,.dawn .star{display:none}
@@ -345,7 +338,6 @@ html.night .sc-gold .sc-ico,html.dusk .sc-gold .sc-ico{color:var(--gold)}
 .filter-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .fpill{min-height:34px;padding:0 12px;border-radius:999px;font-size:13.5px;font-weight:700;background:var(--card);border:1.5px solid var(--line);color:var(--soft);transition:all .15s}
 .fpill[aria-pressed=true]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
-.fpill-sep{flex-basis:100%}
 
 /* People Strip */
 .people-bar{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:14px}
@@ -437,9 +429,6 @@ details.away summary::-webkit-details-marker{display:none}
 .sched-top b{font-size:16.5px;font-weight:800;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .sched-time{font-size:15px;font-weight:750;color:var(--sea);font-variant-numeric:tabular-nums}
 .sched-meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13.5px;color:var(--soft)}
-.day-pills{display:flex;gap:4px;flex-wrap:wrap}
-.day-pills span{padding:2px 7px;border-radius:8px;font-size:13px;font-weight:750;background:var(--card2);color:var(--soft)}
-.day-pills span.on{background:var(--sea-soft);color:var(--sea)}
 .tpl-grid{display:grid;gap:8px;margin-top:14px}
 .tpl-btn{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border-radius:16px;background:var(--card);border:1.5px dashed var(--line);text-align:left;transition:border-color .15s}
 .tpl-btn:hover{border-color:var(--gold);border-style:solid}
@@ -509,7 +498,7 @@ dialog>.sheet{max-height:min(92dvh,880px);overflow:auto;overscroll-behavior:cont
 .flow{background:var(--card);border:2px solid var(--line);border-radius:18px;padding:13px 15px 9px}
 .flow dl{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 6px}
 .flow dt{color:var(--soft);font-size:14px}.flow dd{margin:0;font-size:21px;font-weight:800;font-variant-numeric:tabular-nums}
-.flow svg{display:block;width:100%;height:56px}.flow path.a{fill:var(--gold);opacity:.3}.flow path.l{fill:none;stroke:var(--gold);stroke-width:2.5;vector-effect:non-scaling-stroke}
+.flow svg{display:block;width:100%;height:56px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .chk-grid{display:flex;flex-wrap:wrap;gap:6px}
 .chk-pill{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:12px;background:var(--card);border:1.5px solid var(--line);font-size:14px;font-weight:650;cursor:pointer}
@@ -552,7 +541,6 @@ footer button{min-height:38px;font-weight:700;color:var(--sea);text-decoration:u
   .panel{padding-bottom:calc(100px + env(safe-area-inset-bottom));scroll-margin-top:0}
   .main-nav{position:fixed;top:auto;left:0;right:0;bottom:0;z-index:12;border-radius:0;border-width:2px 0 0;padding:6px 8px calc(6px + env(safe-area-inset-bottom));box-shadow:0 -8px 26px #0003}
   .main-nav button{flex-direction:column;gap:3px;min-height:54px;font-size:13.5px}.main-nav button svg{width:22px;height:22px}.nav-badge{position:absolute;top:3px;left:calc(50% + 6px)}
-  .hud{display:none}
   .pill-status{display:none}
   .bar{padding-inline:12px;gap:6px}.chip{padding:0 11px;font-size:14px}.mark{font-size:18.5px;gap:7px}.mark svg{width:30px;height:30px}
   .toast{bottom:calc(84px + env(safe-area-inset-bottom))}
@@ -612,7 +600,7 @@ body:not([data-at=home]) .at-home{display:none!important}
 @media (max-width:379px){.main-nav button{font-size:13px}.room-list li{grid-template-columns:44px minmax(0,1fr) 44px}.room-list select{grid-column:2}}
 
 @media (max-width:639px){.scenes-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (pointer:coarse){.pill-status{min-height:44px}.hud-item button{min-height:44px;margin-block:-7px}}
+@media (pointer:coarse){.pill-status{min-height:44px}}
 
 /* ---- what comes next ---- */
 .next{list-style:none;margin:0;padding:0;background:var(--card);border:2px solid var(--line);border-radius:22px;box-shadow:var(--shadow);overflow:hidden}

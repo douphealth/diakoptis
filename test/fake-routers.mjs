@@ -66,7 +66,7 @@ export const FAKES = {
       if (p === '/api/auth/login') { if (b.username !== 'admin' || b.password !== PASS) return send(403, {}); token = crypto.randomBytes(6).toString('hex'); return send(200, {}, { 'Set-Cookie': [`TOKEN=${token}; path=/; httponly`], 'X-CSRF-Token': 'c1' }); }
       if (st.drop) { st.drop = false; token = ''; }
       if (!token || !String(q.headers.cookie).includes(token)) return send(401, {});
-      if (p === '/proxy/network/api/s/default/stat/sta') return ok(users.slice(0, 2).filter(u => !u.blocked).map((u, i) => ({ ...u, ip: '10.0.0.' + (i + 5), is_wired: !!i, radio: 'na', 'tx_bytes-r': 20480, 'wired-tx_bytes-r': 1024 })));
+      if (p === '/proxy/network/api/s/default/stat/sta') return ok(users.slice(0, 2).filter(u => !u.blocked).map((u, i) => ({ ...u, ip: '10.0.0.' + (i + 5), is_wired: !!i, radio: 'na', 'tx_bytes-r': 20480, 'rx_bytes-r': 5000, 'wired-tx_bytes-r': 1024 })));
       if (p === '/proxy/network/api/s/default/rest/user') return ok(users);
       if (p === '/proxy/network/api/s/default/cmd/stamgr') { if (q.headers['x-csrf-token'] !== 'c1') return send(403, {}); users.find(u => u.mac === b.mac).blocked = b.cmd === 'block-sta'; return ok([]); }
       send(404, {});

@@ -23,7 +23,14 @@ keep.d.devices[AWAY] = { ip: '192.168.1.60', rn: 'OnePlus-7T', via: 'main', seen
 const near = [['192.168.68.1', '84:D8:1B:10:20:6C', { deco: true, upnp: { model: 'M4R' } }], ['192.168.68.103', NS, {}], ['192.168.68.106', TV, { upnp: { maker: 'Xiaomi', model: 'MiTV-AESP0' }, lg: true }]];
 const find = async () => ({ primary: { host: '192.168.1.1', name: 'Speedport Plus 2', kind: 'speedport', box: new Speedport('127.0.0.1', { port: sp.port, plain: true }) }, mesh: { host: '192.168.68.1', name: 'TP-Link Deco', kind: 'deco', box: new Deco('127.0.0.1', { port: dc.port }) }, doubleNat: true, behind: false, between: 'TP-Link Deco' });
 const home = new Home(keep, { makers: { '84D81B': 'TP-Link', '6C5AB0': 'TP-Link', BCCE25: 'Nintendo' }, where: async () => me,  find, poke: async () => {}, ping: async () => 5, scan: async () => new Map(near.map(([ip, mac, hints]) => [ip, { ip, mac, hints }])), table: async () => new Map(near.map(([ip, m]) => [ip, m])) });
-const srv = serve(home, keep, { port: 0, phonePort: 0, lan: () => '127.0.0.1', notes: { tell: async () => {}, phone: { on: false } } }), port = await srv.listen(); await home.start(); const url = `http://127.0.0.1:${port}/`;
+let tests = 0;
+const probe = async (signal, report) => {
+  tests++;
+  report({ stage: 'down', ping: 18 });
+  if (tests === 1) await new Promise((ok, no) => signal.addEventListener('abort', () => no(signal.reason), { once: true }));
+  return { down: 124.5, up: 20.1, ping: 18 };
+};
+const srv = serve(home, keep, { port: 0, phonePort: 0, measure: probe, lan: () => '127.0.0.1', notes: { tell: async () => {}, phone: { on: false } } }), port = await srv.listen(); await home.start(); const url = `http://127.0.0.1:${port}/`;
 const b = await puppeteer.launch({ executablePath: chrome, headless: true, args: ['--no-first-run', '--lang=el'] }), errs = [];
 const open = async (w, h, extra = {}) => { const c = await b.createBrowserContext(), p = await c.newPage(); p.on('pageerror', e => errs.push(e.message)); p.on('console', m => { if (m.type() === 'error' && !/409/.test(m.text())) errs.push(m.text()); }); await p.setViewport({ width: w, height: h, deviceScaleFactor: 1, ...extra }); return p; };
 const p = await open(390, 844, { deviceScaleFactor: 2, isMobile: true, hasTouch: true });
@@ -45,6 +52,40 @@ await type('#pw', 'wifi-key'); await tap('#login button.btn'); is('a wrong passw
 await type('#pw', 'let-me-in'); await tap('#keep'); await tap('#login button.btn'); await until(() => !document.querySelector('#login')); await go('devices'); is('everything unlocked', await until(i => !document.querySelector('#login') && !!document.querySelector(`[data-net="${i}"]`), NS)); await go('home');
 is('two Wi-Fi points', await until(() => /2 σημεία/.test(document.querySelector('.chain')?.textContent))); await wait(500); await p.evaluate(() => scrollTo(0, 0)); await shot('2-in');
 
+// Start and stop a test, compare the two routers, choose two devices, and preview a plan.
+{
+  const close = async () => { await tap('dialog [data-x]'); await wait(100); };
+  await tap('#traffic [data-speed]');
+  is('opening the test sends no data', [tests, /Cloudflare/.test(await txt('dialog'))], [0, true]);
+  await tap('#testAction');
+  is('can stop a running test', await until(() => /Διακοπή/.test(document.querySelector('#testAction')?.textContent)));
+  await tap('#testAction');
+  is('no invented result after stopping', await until(() => /Σταμάτησες/.test(document.querySelector('#testStats')?.textContent)));
+  await tap('#testAction');
+  is('measured download, upload and latency', await until(() => /124,5.*20,1.*18/s.test(document.querySelector('.test-metrics')?.textContent)));
+  await shot('2a-speed'); await close();
+  await tap('[data-traffic]');
+  is('two directions on Deco only', await until(([tv, phone]) => !!document.querySelector(`[data-row="${tv}"] .rates-now`) && !document.querySelector(`[data-row="${phone}"] .rates-now`), [TV, X14]));
+  await tap(`[data-card="${X14}"]`);
+  is('no false zero on the Speedport', /δεν δίνει μέτρηση/.test(await txt('#cFlow')));
+  await close(); await tap(`[data-card="${TV}"]`); await tap('[data-schedule-device]');
+  is('per-device schedule pre-selected', await p.$$eval('#schScopePick :checked', l => l.map(c => c.value)), [TV]);
+  await close(); await tap('[data-by="room"]'); await go('home');
+  await tap('[data-batch]');
+  is('no switch for this computer', await p.$(`#batchForm [value="${PC}"]`), null);
+  await tap(`#batchForm [value="${NS}"]`); await tap(`#batchForm [value="${X14}"]`); await tap('#batchForm .btn');
+  is('only the two chosen devices paused for 30 minutes', await until(() => !!document.querySelector('.undo') && /2 συσκευές/.test(document.querySelector('#toast').textContent)) && [sp.state.rules.map(r => r.mac), [...dc.state.blocked.keys()], Math.round((keep.d.until[NS] - Date.now()) / 6e4)], [[X14], [dash(NS)], 30]);
+  await tap('.undo');
+  is('the group is restored on both routers', await until(() => !document.querySelector('[data-all][aria-checked=false]') && !document.querySelector('#next [data-open-now]')) && !sp.state.rules.length && !dc.state.blocked.size);
+  await go('schedules'); await tap('[data-sched-tpl="tpl-study"]'); await tap('[data-days="2"]');
+  is('templates wait for review and weekends take one tap', [keep.d.schedules.length, await p.$$eval('input[name=dy]:checked', l => l.map(c => c.value))], [0, ['6', '0']]);
+  await p.$eval('#schStart', i => { i.value = '22:30'; i.dispatchEvent(new Event('input', { bubbles: true })); });
+  is('overnight preview', await p.$$eval('#schPreview .day-track i', l => l.length), 2);
+  await shot('2b-review');
+  await p.$eval('#schEnd', i => { i.value = '22:30'; i.dispatchEvent(new Event('input', { bubbles: true })); });
+  is('identical times are blocked', await p.$eval('#schForm button.btn', b => b.disabled));
+  await close(); await go('home');
+}
 await tap('.rm-card [data-roomcut="hall"]'); is('a room closes', await until(() => document.querySelector('.rm-card [data-roomcut="hall"]')?.getAttribute('aria-checked') === 'false' && /μέχρι να το ανοίξεις/.test(document.querySelector('.rm-card.is-cut')?.textContent)));
 is('also for the one who is out', await until(() => true) && await (async () => { for (let i = 0; i < 80 && sp.state.rules.length < 2; i++) await wait(60); return sp.state.rules.map(r => r.mac).sort(); })(), [X14, AWAY].sort());
 await p.$eval('#rooms', e => e.scrollIntoView({ block: 'start' })); await wait(300); await shot('3-room'); await p.reload({ waitUntil: 'domcontentloaded' }); is('still closed after opening the page again', await until(() => document.querySelector('.rm-card [data-roomcut="hall"]')?.getAttribute('aria-checked') === 'false'));
