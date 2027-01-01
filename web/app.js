@@ -1173,7 +1173,7 @@ function batchModal() {
       <label class="field" id="batchTime">${esc(t(['Για πόσο;', 'For how long?']))}
         <select>${[[15, ['15 λεπτά', '15 minutes']], [30, ['30 λεπτά', '30 minutes']], [60, ['1 ώρα', '1 hour']], [120, ['2 ώρες', '2 hours']], [0, ['Μέχρι να το ανοίξω', 'Until I resume']]].map(([m, label]) => `<option value="${m}" ${m === 30 ? 'selected' : ''}>${esc(t(label))}</option>`).join('')}</select>
       </label>
-      <div class="batch-bar">${list.length > 5 ? `<div class="search-box">${I.search}<input id="batchSearch" type="search" autocomplete="off" placeholder="${esc(t(['Φίλτρο συσκευής…', 'Filter devices…']))}"></div>` : '<span></span>'}<button class="mini-btn" type="button" id="batchAll"></button></div>
+      <div class="batch-bar">${list.length > 5 ? `<div class="search-box">${I.search}<input id="batchSearch" type="search" autocomplete="off" enterkeyhint="search" aria-label="${esc(t(['Αναζήτηση συσκευής', 'Search devices']))}" placeholder="${esc(t(['Αναζήτηση', 'Search']))}"></div>` : '<span></span>'}<button class="mini-btn" type="button" id="batchAll"></button></div>
       <div class="batch-list">${list.map(d => `<label class="check" data-hay="${esc(flat(`${d.name.join(' ')} ${(ROOM[d.room] || []).join(' ')}`))}">
         <input type="checkbox" value="${esc(d.id)}">${art(d.art || d.kind)}<span>${esc(t(d.name))}<small>${esc([t(ROOM[d.room]), !d.online && !d.blocked ? t(['Εκτός σύνδεσης', 'Offline']) : ''].filter(Boolean).join(' · '))}</small></span></label>`).join('')}</div>
       <p class="small" id="batchInfo" role="status"></p><button class="btn"></button>
@@ -1193,6 +1193,7 @@ function batchModal() {
   }
   function refresh() {
     const n = selected().length, min = +duration.value, vis = visibleInputs();
+    const unseen = inputs.filter(c => c.checked && c.parentNode.hidden).length;
     const allChecked = vis.length > 0 && vis.every(c => c.checked);
     toggleAll.hidden = vis.length < 2;
     toggleAll.textContent = t(allChecked ? ['Καθάρισμα', 'Clear'] : [`Επιλογή όλων (${vis.length})`, `Select all (${vis.length})`]);
@@ -1201,6 +1202,7 @@ function batchModal() {
     const empty = !inputs.some((_, i) => !!list[i].blocked === on);
     $('#batchInfo').textContent = t(empty ? ['Δεν υπάρχουν διαθέσιμες συσκευές για αυτή την ενέργεια.', 'No devices available for this action.']
       : !n ? ['Διάλεξε μία ή περισσότερες συσκευές. Οι προστατευμένες εξαιρούνται.', 'Choose one or more devices. Protected devices are excluded.']
+      : unseen ? [`Μαζί και ${unseen} που δεν φαίνονται στην αναζήτηση.`, `Including ${unseen} not shown by the search.`]
       : on ? ['Οι υπόλοιπες συσκευές δεν επηρεάζονται.', 'Other devices stay as they are.']
       : min ? [`Αυτόματη επαναφορά στις ${clock(Date.now() + min * 60000)}.`, `Automatically resumes at ${clock(Date.now() + min * 60000)}.`]
       : ['Θα μείνουν σε παύση μέχρι να τις ανοίξεις.', 'They stay paused until you resume.']);
@@ -1219,7 +1221,11 @@ function batchModal() {
     for (const c of vis) c.checked = pick;
     refresh();
   };
-  if (searchIn) searchIn.oninput = () => { filterRows(); refresh(); };
+  if (searchIn) {
+    searchIn.oninput = () => { filterRows(); refresh(); };
+    // Enter here means "search". It must never send the form and close the internet of what was picked before.
+    searchIn.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); if (e.isComposing) return; searchIn.blur(); } };
+  }
   buttons.forEach(b => b.onclick = () => mode(b.dataset.mode === 'resume'));
   form.onchange = refresh;
   mode(!list.some(d => !d.blocked));

@@ -2,7 +2,7 @@ import { parseHHMM, scheduleNext } from './when.js';
 
 const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
 const DAYS = [['Κυρ', 'Sun'], ['Δευ', 'Mon'], ['Τρί', 'Tue'], ['Τετ', 'Wed'], ['Πέμ', 'Thu'], ['Παρ', 'Fri'], ['Σάβ', 'Sat']];
-const SHORT = [['Κ', 'S'], ['Δ', 'M'], ['Τ', 'T'], ['Τ', 'W'], ['Π', 'T'], ['Π', 'F'], ['Σ', 'S']];
+const SHORT = [['Κυ', 'Su'], ['Δε', 'Mo'], ['Τρ', 'Tu'], ['Τε', 'We'], ['Πε', 'Th'], ['Πα', 'Fr'], ['Σα', 'Sa']];
 const presets = [
   [['Κάθε μέρα', 'Every day'], DAY_ORDER],
   [['Δευ–Παρ', 'Mon–Fri'], [1, 2, 3, 4, 5]],
@@ -44,7 +44,7 @@ export function makePlanner({ t, esc, lang, view, I, show, xBtn, wire, say, wron
     const tomorrow = parseHHMM(s.start) > parseHHMM(s.end);
     const count = affected(s.target, view().devices).length;
     const preset = presets.find(([, set]) => sameDays(s.days, set));
-    const pills = `<div class="day-pills" aria-label="${esc(dayText(s.days))}">${DAY_ORDER.map(d => `<span class="${s.days.includes(d) ? 'on' : ''}" aria-hidden="true">${esc(t(SHORT[d]))}</span>`).join('')}${preset ? `<small>${words(preset[0])}</small>` : ''}</div>`;
+    const pills = `<div class="day-pills" role="img" aria-label="${esc(dayText(s.days))}">${DAY_ORDER.map(d => `<span class="${s.days.includes(d) ? 'on' : ''}" aria-hidden="true">${esc(t(SHORT[d]))}</span>`).join('')}${preset ? `<small>${words(preset[0])}</small>` : ''}</div>`;
     return `<article class="sched-card ${s.activeNow ? 'is-live' : !s.enabled ? 'is-disabled' : ''}">
       <div class="sched-top"><div><b>${esc(s.name)} ${state ? `<span class="bdg ${s.activeNow ? 'b-live' : 'b-tm'}">${s.activeNow ? '<i class="live-dot" aria-hidden="true"></i>' : ''}${words(state)}</span>` : ''}</b>
       <div class="sched-time">${esc(s.start)} – ${esc(s.end)} ${tomorrow ? `<small>${words(['επόμενης μέρας', 'next day'])}</small>` : ''}</div></div>

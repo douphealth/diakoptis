@@ -145,7 +145,9 @@ html:is(.night,.dusk) :is(.mini-btn.mint,.pop-btn.open-act) {color:#08261f}
 .traffic-strip .traffic-live small {display:flex;align-items:center;gap:6px}
 .traffic-live small svg {height:14px;width:14px}
 .traffic-live b {font-size:19px;line-height:1.22;letter-spacing:-.02em;margin-top:3px;font-weight:700}
-.top-dev {display:block;font-size:13px;color:var(--soft);font-weight:550;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.traffic-live .top-dev {display:flex;gap:6px;font-size:13px;color:var(--soft);font-weight:550;margin-top:3px;white-space:nowrap}
+.top-dev span {overflow:hidden;text-overflow:ellipsis;min-width:0}
+.traffic-live .top-dev b {font-size:13px;line-height:inherit;letter-spacing:0;margin:0;font-weight:680;flex:none;color:var(--ink)}
 .traffic-strip .speed-launch {background:linear-gradient(135deg,var(--sea-soft),color-mix(in srgb,var(--sea-soft) 60%,var(--card)));border-color:color-mix(in srgb,var(--sea) 25%,transparent);gap:10px}
 .traffic-strip .speed-launch.is-running {border-color:var(--sea);box-shadow:0 0 0 2px color-mix(in srgb,var(--sea) 22%,transparent),var(--shadow)}
 .speed-launch b {color:var(--sea);font-weight:740;font-size:17px}
@@ -168,7 +170,7 @@ html:is(.night,.dusk) :is(.mini-btn.mint,.pop-btn.open-act) {color:#08261f}
 @container (max-width:475px) {
   .traffic-strip {gap:8px}
   .traffic-strip>button,.no-rates {gap:7px;padding:12px}
-  .traffic-live .trend,.top-dev {display:none}
+  .traffic-live .trend,.traffic-live .top-dev {display:none}
   .traffic-strip .speed-launch {gap:6px}
   .speed-launch>svg {width:23px;height:23px}
   .traffic-live b {font-size:17px}
@@ -216,7 +218,7 @@ html:is(.night,.dusk) #testAction:not(.quiet) {color:#062326}
 /* Selected devices, real-time usage and the schedule builder. */
 #batchForm,#schForm {display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
 .batch-bar {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}
-.batch-bar .search-box input {min-height:44px;font-size:14.5px}
+.batch-bar .search-box input {min-height:44px;font-size:16px}
 .batch-list {max-height:36dvh;overflow:auto;overscroll-behavior:contain;border-radius:15px;background:var(--card);border:1px solid var(--line)}
 .batch-list label {gap:10px;min-height:60px;padding:6px 12px;transition:background .14s}
 .batch-list label:hover,.batch-list label:has(:checked) {background:var(--sea-soft)}

@@ -13,12 +13,11 @@ const arrows = { down: '↓', up: '↑', ping: '↔' };
 export const mbps = kb => kb * 8 / 1000;
 export const available = d => !!(d.measured && d.online && !d.blocked && !d.twin && d.kind !== 'router');
 
-let graphId = 0;
-function graph(samples, width, height) {
+// The same picture must give the same text, or the whole strip is drawn again at every look.
+function graph(samples, width, height, gid) {
   if (!samples.length) return '';
   const pts = samples.length === 1 ? [samples[0], samples[0]] : samples;
   const top = Math.max(1, ...pts.flat());
-  const gid = 'g' + (++graphId % 10000);
   const coords = j => pts.map((p, i) => [+(i / (pts.length - 1) * width).toFixed(1), +(height - 4 - p[j] / top * (height - 9)).toFixed(1)]);
   const down = coords(0), up = coords(1), last = down.at(-1);
   const line = arr => arr.map(([x, y]) => `${x},${y}`).join(' ');
@@ -70,11 +69,11 @@ export function makeTraffic({ t, esc, lang, put1, show, xBtn, wire, view, wrong,
     const coverage = count < devices.length ? ` · ${count}/${devices.length}` : '';
     const top = count > 1 ? measured.reduce((best, d) => (d.down + d.up > (best?.down + best?.up || 0) ? d : best), null) : null;
     const topMbps = top ? mbps(top.down + top.up) : 0;
-    const topHint = top && topMbps >= 1 ? `<span class="top-dev">${esc(t(['Κυρίως: ', 'Top: ']) + t(top.name) + ' · ' + format(topMbps) + ' Mbps')}</span>` : '';
+    const topHint = top && topMbps >= 1 ? `<span class="top-dev"><span>${esc(t(['Κυρίως: ', 'Top: ']) + t(top.name))}</span><b>${esc(format(topMbps))} Mbps</b></span>` : '';
     const use = count ? `<button type="button" class="traffic-live" data-traffic>
       <span class="traffic-copy"><small><i class="live-dot" aria-hidden="true"></i>${esc(t(['Χρήση τώρα', 'Live usage']) + coverage)} ${I.next}</small>
       <b>${val(mbps(v.down), 'down')} ${val(mbps(v.up), 'up')} <em>Mbps</em></b>${topHint}</span>
-      ${graph(samples.get('home') || [], 115, 42)}</button>` :
+      ${graph(samples.get('home') || [], 115, 42, 'trendHome')}</button>` :
       `<div class="no-rates">${I.wifi}<span>${esc(t(disconnected ? ['Χάθηκε η σύνδεση', 'Connection lost'] : ['Χωρίς ζωντανά στοιχεία χρήσης', 'Live usage unavailable']))}</span></div>`;
     const note = active ? t(labels[s.stage]) + '…' : last && v.demo ? t(['Προσομοίωση', 'Simulation']) : last ? `↓ ${format(last.down)} Mbps · ${clock(last.at)}` : t(['Ταχύτητα ίντερνετ', 'Internet speed']);
     return `<div class="traffic-strip">${use}<button class="speed-launch ${active ? 'is-running' : ''}" type="button" data-speed aria-haspopup="dialog" ${disconnected ? 'disabled' : ''}>
@@ -88,7 +87,7 @@ export function makeTraffic({ t, esc, lang, put1, show, xBtn, wire, view, wrong,
     const total = d.today > 0 || live ? `<div><dt>${esc(t(['Σήμερα', 'Today']))}</dt><dd>${esc(amount(d.today))}</dd></div>` : '';
     const fields = live ? ['down', 'up'].map(k => `<div><dt>${esc(t(labels[k]))}</dt><dd>${val(mbps(d[k]), k)} <em>Mbps</em></dd></div>`).join('') : '';
     const missing = disconnected ? ['Η σύνδεση διακόπηκε.', 'Connection lost.'] : d.blocked || !d.online ? ['Η συσκευή είναι εκτός σύνδεσης.', 'This device is offline.'] : ['Το router δεν δίνει μέτρηση για αυτή τη συσκευή τώρα.', 'The router has no reading for this device right now.'];
-    return `${live || total ? `<dl>${fields}${total}</dl>` : ''}${live ? graph(samples.get(d.id) || [], 300, 58) : ''}
+    return `${live || total ? `<dl>${fields}${total}</dl>` : ''}${live ? graph(samples.get(d.id) || [], 300, 58, 'trendCard') : ''}
       <p class="small">${esc(t(live ? ['Τρέχουσα χρήση της συσκευής. Η μέγιστη ταχύτητά της μπορεί να είναι μεγαλύτερη.', 'Current traffic on this device. Its maximum speed may be higher.'] : missing))}</p>`;
   }
 

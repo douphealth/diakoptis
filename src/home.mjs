@@ -189,7 +189,7 @@ export class Home extends EventEmitter {
     else if (topo.mesh && !this.meshBox) { this.router.doubleNat = !!topo.doubleNat; this.router.behind = !!topo.behind; this.router.between = topo.between || ''; this.#attachMesh(topo.mesh); this.push(); const pm = await this.#saved('deco'); if (pm) await this.login(pm, null, 'admin', 'mesh').catch(() => {}); }
   }
 
-  stop() { clearInterval(this.clock); clearTimeout(this.next); clearTimeout(this.sharp); this.tvs.forEach(t => t.stop()); this.box?.close?.(); this.meshBox?.close?.(); this.keep.saveNow(); this.stopped = true; }
+  stop() { clearInterval(this.clock); clearTimeout(this.next); clearTimeout(this.sharp); this.tvs.forEach(t => t.stop()); this.keep.saveNow(); this.stopped = true; }
 
   /* ---- login & forget (supports target = 'primary' | 'mesh') ---- */
   async login(password, remember, user, target = 'primary') {

@@ -34,14 +34,9 @@ export class Deco {
   constructor(host, { port, plain = false } = {}) {
     this.host = host; this.port = port || (plain ? 80 : 443); this.plain = plain;
     this.stok = null; this.cookie = ''; this.turn = 0; this.lines = {}; this.entering = null; this.kind = 'deco';
-    this.lastMs = null; this.agent = null;
+    this.lastMs = null;
   }
   static flow = true;
-  close() { this.agent?.destroy(); this.agent = null; }
-  #pool() {
-    if (!this.agent) this.agent = new (this.plain ? http : https).Agent({ keepAlive: true, keepAliveMsecs: 10000, maxSockets: 2, maxFreeSockets: 1, ...(this.plain ? {} : { rejectUnauthorized: false }) });
-    return this.agent;
-  }
 
   // Probes both HTTPS (443) and HTTP (80) unless caller explicitly chose plain/port, because Deco M4R/E4/S4 often serve LuCI over plain HTTP.
   static async probe(host, opt = {}) {
@@ -59,7 +54,7 @@ export class Deco {
   #raw(path, body, type, ms = 9000) {
     return new Promise((ok, no) => {
       const t0 = Date.now(), turn = this.turn, data = Buffer.from(body), lib = this.plain ? http : https;
-      const q = lib.request({ host: this.host, port: this.port, method: 'POST', path: `/cgi-bin/luci/;stok=${this.stok || ''}${path}`, rejectUnauthorized: false, timeout: ms, agent: this.agent || false,
+      const q = lib.request({ host: this.host, port: this.port, method: 'POST', path: `/cgi-bin/luci/;stok=${this.stok || ''}${path}`, rejectUnauthorized: false, timeout: ms,
         headers: { 'Content-Type': type, 'Content-Length': data.length, ...(this.cookie ? { Cookie: this.cookie } : {}) } }, s => {
         const set = s.headers['set-cookie']; if (set && turn === this.turn) this.cookie = set.map(c => c.split(';')[0]).join('; ');
         const parts = []; s.on('data', c => parts.push(c)); s.on('end', () => {
@@ -94,7 +89,7 @@ export class Deco {
 
   login(password) { const mine = this.#signIn(password).finally(() => { if (this.entering === mine) this.entering = null; }); return this.entering = mine; }
   async #signIn(password) {
-    this.stok = null; this.cookie = ''; this.turn++; this.#pool();
+    this.stok = null; this.cookie = ''; this.turn++;
     const keys = await this.#open('/login?form=keys', { operation: 'read' }), auth = await this.#open('/login?form=auth', { operation: 'read' });
     const pw = rsaKey(keys.result.password); this.signKey = rsaKey(auth.result.key); this.seq = Number(auth.result.seq);
     this.aes = { key: digits(), iv: digits() }; this.hash = crypto.createHash('md5').update('admin' + password).digest('hex');

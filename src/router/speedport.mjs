@@ -73,12 +73,7 @@ export class Speedport {
   constructor(host, { port, plain = false } = {}) {
     this.host = host; this.port = port || (plain ? 80 : 443); this.plain = plain;
     this.jar = new Map(); this.q = new PriorityQueue(); this.in = false; this.kind = 'speedport';
-    this.lastMs = null; this.agent = null;
-  }
-  close() { this.agent?.destroy(); this.agent = null; }
-  #pool() {
-    if (!this.agent) this.agent = new (this.plain ? http : https).Agent({ keepAlive: true, keepAliveMsecs: 10000, maxSockets: 2, maxFreeSockets: 1, ...(this.plain ? {} : { rejectUnauthorized: false }) });
-    return this.agent;
+    this.lastMs = null;
   }
 
   static async probe(host, opt) {
@@ -94,7 +89,7 @@ export class Speedport {
     return new Promise((ok, no) => {
       const t0 = Date.now();
       const body = form ? Buffer.from(new URLSearchParams(form).toString()) : null, home = `${this.plain ? 'http' : 'https'}://${this.host}${[80, 443].includes(this.port) ? '' : ':' + this.port}`, set = path.includes('actionHandler/');
-      const q = (this.plain ? http : https).request({ host: this.host, port: this.port, method, path, rejectUnauthorized: false, timeout: ms, agent: this.agent || false, headers: { Accept: '*/*', ...(this.jar.size ? { Cookie: [...this.jar].map(([k, v]) => `${k}=${v}`).join('; ') } : {}), ...(body ? { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'Content-Length': body.length, Origin: home, Referer: home + (set ? '/managed_devices.php' : '/login.php') } : {}), ...(set ? { 'X-Requested-With': 'XMLHttpRequest', csrfp_token: this.jar.get('csrfp_token') || '' } : {}) } }, s => {
+      const q = (this.plain ? http : https).request({ host: this.host, port: this.port, method, path, rejectUnauthorized: false, timeout: ms, headers: { Accept: '*/*', ...(this.jar.size ? { Cookie: [...this.jar].map(([k, v]) => `${k}=${v}`).join('; ') } : {}), ...(body ? { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'Content-Length': body.length, Origin: home, Referer: home + (set ? '/managed_devices.php' : '/login.php') } : {}), ...(set ? { 'X-Requested-With': 'XMLHttpRequest', csrfp_token: this.jar.get('csrfp_token') || '' } : {}) } }, s => {
         for (const c of s.headers['set-cookie'] || []) { const i = c.indexOf('='), v = c.slice(i + 1).split(';')[0]; if (!v || v === 'deleted') this.jar.delete(c.slice(0, i)); else this.jar.set(c.slice(0, i), v); }
         const parts = []; s.on('data', x => parts.push(x)); s.on('end', () => {
           this.lastMs = Date.now() - t0;
@@ -108,7 +103,7 @@ export class Speedport {
   }
 
   async login(password, user = 'admin') {
-    this.in = false; this.jar.clear(); this.#pool(); const page = await this.#ask('GET', '/login.php'), word = /\bvar\s+oNORy36t65\s*=\s*['"]([^'"]+)['"]/.exec(page.text)?.[1]; if (!word) throw new RouterError('router', 'sign-in page changed');
+    this.in = false; this.jar.clear(); const page = await this.#ask('GET', '/login.php'), word = /\bvar\s+oNORy36t65\s*=\s*['"]([^'"]+)['"]/.exec(page.text)?.[1]; if (!word) throw new RouterError('router', 'sign-in page changed');
     const r = await this.#ask('POST', '/check.php', { enc_data: seal(`{"username":"${seal(user, word)}","password":"${seal(password, word)}"}`, word) }, 20000), note = said(r.text), after = r.to + ' ' + (r.text.length < 4000 ? r.text : '');
     if (/lock|too many|minutes/i.test(note)) throw new RouterError('locked', note); if (/another|already|in use/i.test(note)) throw new RouterError('busy', note); if (/incorrect|wrong|denied|invalid|fail/i.test(note)) throw new RouterError('password', note);
     const see = await this.#ask('GET', '/connected_devices_computers.php'); if (/password_change|change_password|reset_pwd|wizard/i.test(after + ' ' + see.to)) throw new RouterError('newpassword', 'the router wants a new password first');
