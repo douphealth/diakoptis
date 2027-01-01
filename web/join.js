@@ -31,7 +31,7 @@ export function welcome() {
     }
     function ready(o) {
       history.replaceState(null, '', location.pathname); if (standalone()) return end(o);
-      const paint = () => { box.innerHTML = head(['Συνδέθηκε!', 'Connected!'], ['Βάλε και το εικονίδιο, για να ανοίγει σαν κανονική εφαρμογή.', 'Add the icon too, so it opens like a normal app.']) + (canOffer() ? `<button class="btn" type="button" data-in>${esc(t(['Εγκατάσταση', 'Install']))}</button>` : IOS ? '' : `<ol>${how().map(s => `<li>${esc(t(s))}</li>`).join('')}</ol>`) + `<button class="btn quiet" type="button" data-go>${esc(t(['Άνοιξε το σπίτι', 'Open my home']))}</button></div>`; const b = box.querySelector('[data-in]'); if (b) b.onclick = async () => { await install(); end(o); }; box.querySelector('[data-go]').onclick = () => end(o); };
+      const paint = () => { box.innerHTML = head(['Συνδέθηκε!', 'Connected!'], ['Βάλε και το εικονίδιο, για να ανοίγει σαν κανονική εφαρμογή.', 'Add the icon too, so it opens like a normal app.']) + (canOffer() ? `<button class="btn" type="button" data-add>${esc(t(['Εγκατάσταση', 'Install']))}</button>` : IOS ? '' : `<ol>${how().map(s => `<li>${esc(t(s))}</li>`).join('')}</ol>`) + `<button class="btn quiet" type="button" data-go>${esc(t(['Άνοιξε το σπίτι', 'Open my home']))}</button></div>`; const b = box.querySelector('[data-add]'); if (b) b.onclick = async () => { await install(); end(o); }; box.querySelector('[data-go]').onclick = () => end(o); };
       onOffer(() => { if (box.isConnected && !standalone()) paint(); }); paint();
     }
     if (typed && IOS && !standalone()) first(); else if (typed) go(typed); else form();
