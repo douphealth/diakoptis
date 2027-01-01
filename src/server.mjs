@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { Home } from './home.mjs';
 import { Keep } from './keep.mjs';
@@ -16,6 +17,23 @@ import { SpeedTest } from './speed.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url)), WEB = path.join(here, '..', 'web');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2' };
+const ZIPPABLE = new Set(['.html', '.js', '.mjs', '.css', '.svg', '.webmanifest']);
+const staticCache = new Map();
+function readStatic(file, cb) {
+  fs.stat(file, (se, st) => {
+    if (se || !st.isFile()) return cb(se || new Error('file'));
+    const hit = staticCache.get(file);
+    if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return cb(null, hit);
+    fs.readFile(file, (re, raw) => {
+      if (re) return cb(re);
+      const ext = path.extname(file), type = TYPES[ext] || 'application/octet-stream';
+      const gz = ZIPPABLE.has(ext) && raw.length > 1024 ? zlib.gzipSync(raw, { level: 6 }) : null;
+      const entry = { raw, gz, mtimeMs: st.mtimeMs, size: st.size, type };
+      staticCache.set(file, entry);
+      cb(null, entry);
+    });
+  });
+}
 const SAFE = { 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store', 'Cross-Origin-Resource-Policy': 'same-origin', 'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" };
 export const VERSION = (() => { try { return JSON.parse(fs.readFileSync(path.join(here, '..', 'package.json'), 'utf8')).version; } catch { return '0.0.0'; } })();
 const same = (a, b) => { const x = Buffer.from(String(a || '')), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
@@ -24,8 +42,8 @@ const same = (a, b) => { const x = Buffer.from(String(a || '')), y = Buffer.from
 const tailnet = () => Object.entries(os.networkInterfaces()).filter(([n]) => /tailscale/i.test(n)).flatMap(([, l]) => l).find(a => a.family === 'IPv4' && /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(a.address))?.address || '';
 
 export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null, notes = null, updates = null, measure = undefined, far = tailnet, lan = () => home.me?.ip } = {}) {
-  const speed = new SpeedTest(() => home.push(), measure);
-  const streams = new Set(); let phone = null, away = null, withWindows = null;
+  const streams = new Set(); let phone = null, away = null, withWindows = null, cachedBase = null;
+  const speed = new SpeedTest(() => broadcast(true), measure);
   notes ||= new Notifier(keep, { link: () => `http://127.0.0.1:${port0() || port}/` });
   updates ||= new Updater(keep, { version: VERSION });
   home.on('note', n => { notes.tell(n).catch(() => {}); });
@@ -36,16 +54,20 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
   const drop = s => { clearInterval(s.beat); if (streams.delete(s) && !s.kid) home.watch(-1); try { s.res.end(); } catch {} };
   const see = (s, base = null) => {
     if (s.kid) return JSON.stringify({ ...home.family.kidView(s.kid), version: VERSION });
-    const v = base || home.view(s.ip), mine = base ? (v.devices.find(d => d.ip && d.ip === s.ip)?.id || null) : v.mine;
+    const v = base || home.view(s.ip), mine = base ? (v.devices?.find(d => d.ip && d.ip === s.ip)?.id || null) : v.mine;
     return JSON.stringify({ ...v, mine, version: VERSION, speedTest: speed.view, update: s.local ? updates.view : undefined, push: s.local ? notes.phone : undefined, far: s.local ? { found: !!(away || far()), link: farLink() } : undefined, local: s.local, autostart: s.local ? withWindows : undefined, phone: s.local ? { on: !!phone, link: phoneLink() } : undefined });
   };
-  home.on('change', () => {
+  const broadcast = (speedOnly = false) => {
+    if (!speedOnly) cachedBase = null;
     const live = [...streams]; if (!live.length) return;
-    const base = live.some(s => !s.kid) ? home.view() : null;
+    const needFull = live.some(s => !s.kid);
+    const base = needFull ? (speedOnly && cachedBase ? cachedBase : (cachedBase = home.view())) : null;
     for (const s of live) {
+      if (speedOnly && s.kid) continue;
       try { s.res.write(`data: ${see(s, base)}\n\n`); } catch { drop(s); }
     }
-  });
+  };
+  home.on('change', () => broadcast(false));
 
   const requireLocal = local => { if (!local) throw Object.assign(new Error(), { code: 'computer' }); };
   const acts = {
@@ -174,10 +196,12 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
     try { pathname = decodeURIComponent(url.pathname); } catch { return send(400, { error: 'path' }); }
     const file = path.normalize(path.join(WEB, pathname === '/' ? 'index.html' : pathname));
     if (!file.startsWith(WEB + path.sep)) return send(404, {});
-    fs.readFile(file, (e, b) => {
+    readStatic(file, (e, entry) => {
       if (e) return send(404, { error: 'file' });
-      s.writeHead(200, { ...SAFE, 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
-      s.end(b);
+      const useGz = !!(entry.gz && /\bgzip\b/i.test(String(q.headers['accept-encoding'] || '')));
+      const body = useGz ? entry.gz : entry.raw;
+      s.writeHead(200, { ...SAFE, 'Content-Type': entry.type, 'Content-Length': body.length, ...(useGz ? { 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' } : {}) });
+      s.end(body);
     });
   };
   const main = http.createServer(handler(true)), port0 = () => main.address()?.port;

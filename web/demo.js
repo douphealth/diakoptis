@@ -36,7 +36,7 @@ export class Demo {
     this.scenes = DEFAULT_SCENES(); this.rooms = firstRooms();
     this.activeScene = 'open-all';
     this.schedules = [
-      { id: 'sch-kids', name: 'Ύπνος παιδιών', enabled: true, days: [0, 1, 2, 3, 4], start: '22:00', end: '07:00', target: { people: ['p-nikos'] }, shutTvs: true, activeNow: false },
+      { id: 'sch-kids', name: 'Ύπνος παιδιών', enabled: true, days: [0, 1, 2, 3, 4, 5, 6], start: '22:00', end: '07:00', target: { people: ['p-nikos'] }, shutTvs: true, activeNow: false },
     ];
     this.exc = {}; this.over = new Set(); this.hint = { ids: ['tv2'], days: 5, start: '23:00', end: '07:00' };
     this.prefs = { theme: 'auto', manualRouter: '', manualMesh: '', alertNewDevices: true, guardNewDevices: false };

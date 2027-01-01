@@ -461,7 +461,7 @@ const pwBtn = d => d.power ? `<button class="pw ${d.power.state === 'on' && !d.b
 
 const lockBtn = n => `<button class="lock" type="button" data-unlock aria-label="${esc(t(['Σύνδεσε το Deco για να ελέγχεις: ', 'Connect the Deco to control: ']) + n)}">${I.lock}</button>`;
 
-function row(d, max) {
+function rowModel(d, max) {
   const on = d.online && !d.blocked && d.power?.state !== 'off';
   const own = d.owner && personOf(d.owner);
   const netBadge = d.dropMode === 'dual'
@@ -478,7 +478,6 @@ function row(d, max) {
     d.protected ? `<span class="bdg b-prot" role="img" aria-label="${esc(t(['Προστατευμένη', 'Protected']))}" title="${esc(t(['Προστατευμένη', 'Protected']))}">${I.shield}</span>` : '',
     own ? `<span class="bdg b-own">${esc(own.name)}</span>` : '',
     !use() && !own && netBadge,
-
     d.blocked && d.until ? `<span class="bdg b-tm">${I.clock} <span data-rem="${d.until}">${esc(remText(d.until))}</span></span>` : d.end?.at > Date.now() ? `<span class="bdg b-tm">${I.clock} <span data-rem="${d.end.at}">${esc(remText(d.end.at))}</span></span>` : '',
   ].filter(Boolean).join('');
   const live = !down && available(d) && !busy.has(d.id);
@@ -487,10 +486,16 @@ function row(d, max) {
       : esc(t(['Χωρίς μέτρηση τώρα', 'No live reading'])) + (d.today ? ' · ' + esc(amount(d.today)) : '')
     : live && d.power?.state !== 'off' && !(d.end?.at > Date.now()) ? traffic.row(d) : esc(status(d));
   const size = totals ? d.today : live ? d.down + d.up : 0;
-  return `<li class="row ${d.blocked ? 'cut' : ''}" data-row="${d.id}"><button class="open" type="button" data-card="${d.id}"><span class="${on ? 'on' : ''} ${d.blocked ? 'cut' : ''} k-${d.kind}">${art(d.art || d.kind)}</span><span><span class="row-title"><b>${esc(t(d.name))}</b>${bdgs ? `<span class="badges">${bdgs}</span>` : ''}</span><span class="st">${stText}</span></span></button>${pwBtn(d)}${usable(d) ? toggle(d) : d.behind ? lockBtn(t(d.name)) : '<span></span>'}${use() && size > 0 ? `<span class="use"><i style="width:${max ? Math.max(1.5, size / max * 100).toFixed(1) : 0}%"></i></span>` : ''}</li>`;
+  const hasBar = !!(use() && size > 0);
+  const barW = hasBar ? `${max ? Math.max(1.5, size / max * 100).toFixed(1) : 0}%` : '';
+  const struct = `${d.id}|${d.blocked ? 1 : 0}|${on ? 1 : 0}|${d.kind}|${d.art || ''}|${t(d.name)}|${bdgs}|${d.power?.state || ''}|${d.power?.paired ? 1 : 0}|${powering.has(d.id) ? 1 : 0}|${busy.get(d.id) ?? ''}|${usable(d) ? 1 : 0}|${d.behind ? 1 : 0}|${hasBar ? 1 : 0}|${L}`;
+  return {
+    struct, stText, barW,
+    html: () => `<li class="row ${d.blocked ? 'cut' : ''}" data-row="${d.id}"><button class="open" type="button" data-card="${d.id}"><span class="${on ? 'on' : ''} ${d.blocked ? 'cut' : ''} k-${d.kind}">${art(d.art || d.kind)}</span><span><span class="row-title"><b>${esc(t(d.name))}</b>${bdgs ? `<span class="badges">${bdgs}</span>` : ''}</span><span class="st">${stText}</span></span></button>${pwBtn(d)}${usable(d) ? toggle(d) : d.behind ? lockBtn(t(d.name)) : '<span></span>'}${hasBar ? `<span class="use"><i style="width:${barW}"></i></span>` : ''}</li>`,
+  };
 }
 
-// Per-row incremental DOM patching so focus and scroll never jump during live SSE ticks.
+// Per-row incremental DOM patching so live Mbps ticks update in place with zero hover flicker or focus jump.
 function rows(host, groups) {
   const keys = groups.map(g => g.key).join();
   if (host.__k !== keys) {
@@ -516,12 +521,25 @@ function rows(host, groups) {
       ul.replaceChildren(...g.list.map(d => old.get(d.id) || Object.assign(document.createElement('li'), { __new: true })));
     }
     g.list.forEach((d, i) => {
-      const html = row(d, g.max), li = ul.children[i];
-      if (li.__h === html) return;
+      const m = rowModel(d, g.max), li = ul.children[i];
+      if (li.__struct === m.struct) {
+        if (li.__st !== m.stText) {
+          const st = li.querySelector('.st');
+          if (st) st.innerHTML = m.stText;
+          li.__st = m.stText;
+        }
+        if (li.__w !== m.barW) {
+          const bar = li.querySelector('.use i');
+          if (bar) bar.style.width = m.barW;
+          li.__w = m.barW;
+        }
+        return;
+      }
       const f = li.contains(document.activeElement) ? document.activeElement : null;
       const sel = f && (f.dataset.net ? '[data-net]' : f.dataset.pw ? '[data-pw]' : '[data-card]');
-      const tmp = document.createElement('template'); tmp.innerHTML = html;
-      const el = tmp.content.firstChild; el.__h = html;
+      const tmp = document.createElement('template'); tmp.innerHTML = m.html();
+      const el = tmp.content.firstChild;
+      el.__struct = m.struct; el.__st = m.stText; el.__w = m.barW;
       const a = li.querySelector('.art'), b = el.querySelector('.art');
       if (a && b && li.dataset.row === el.dataset.row && a.parentNode.className.includes('k-' + d.kind)) b.replaceWith(a);
       li.replaceWith(el);
@@ -797,6 +815,7 @@ function paintWorkspace(v, dev, can, near, far, whole) {
       sin.value = searchTerm;
       sin.oninput = () => { searchTerm = sin.value; $('#searchClr').hidden = !searchTerm; paint(); };
       $('#searchClr').onclick = () => { searchTerm = ''; sin.value = ''; $('#searchClr').hidden = true; sin.focus(); paint(); };
+      if (!ws.__filterBound) { ws.__filterBound = true; ws.addEventListener('change', e => { if (e.target.id === 'deviceFilter') { filterStatus = e.target.value; paint(); } }); }
     }
     const sin = $('#searchIn');
     if (sin) {
@@ -816,8 +835,6 @@ function paintWorkspace(v, dev, can, near, far, whole) {
     ];
     put1($('#filters'), `<select id="deviceFilter" aria-label="${esc(t(['Κατάσταση συσκευής', 'Device status']))}">${statuses.map(([id, lbl]) => `<option value="${id}" ${filterStatus === id ? 'selected' : ''}>${esc(lbl)}</option>`).join('')}</select>` +
       grpOpts.map(([id, lbl]) => `<button class="fpill" type="button" data-by="${id}" aria-pressed="${by === id}">${esc(t(lbl))}</button>`).join(''));
-
-    $('#deviceFilter').onchange = e => { filterStatus = e.target.value; paint(); };
 
     const people = v.people || [];
     // Apply search + status filter
@@ -934,7 +951,7 @@ $('#toast').addEventListener('click', e => { if (!e.target.closest('button')) $(
 addEventListener('scroll', () => { tip.hidden = true; }, { passive: true });
 const xBtn = () => `<button class="x" type="button" data-x aria-label="${esc(t(T.close))}">${I.x}</button>`;
 const tools = { t, esc, I, art, ROOM, KIND, show: h => show(h), xBtn, say, toast, wrong, toggle, put1, usable, isOn, lives, clock, status, view: () => view, wire: () => wire };
-Object.assign(tools, { lang: () => L, theme: () => themeMode, put: (...a) => put(...a), openFor: (...a) => openFor(...a), closeIn: (...a) => closeIn(...a), plan: s => plan(s), remText, scene: id => runScene(id), give: (id, m) => fam.give(id, m) });
+Object.assign(tools, { lang: () => L, theme: () => themeMode, put: (...a) => put(...a), openFor: (...a) => openFor(...a), closeIn: (...a) => closeIn(...a), plan: s => plan(s), remText, scene: id => runScene(id), give: (id, m) => fam.give(id, m), openSpeed: () => traffic.open() });
 const traffic = makeTraffic(tools);
 const fam = makeFamily(tools), guide = makeGuide(tools), order = makeOrder(tools), settings = makeSettings(tools);
 // Another place on the screen starts from its top.
@@ -1156,18 +1173,32 @@ function batchModal() {
       <label class="field" id="batchTime">${esc(t(['Για πόσο;', 'For how long?']))}
         <select>${[[15, ['15 λεπτά', '15 minutes']], [30, ['30 λεπτά', '30 minutes']], [60, ['1 ώρα', '1 hour']], [120, ['2 ώρες', '2 hours']], [0, ['Μέχρι να το ανοίξω', 'Until I resume']]].map(([m, label]) => `<option value="${m}" ${m === 30 ? 'selected' : ''}>${esc(t(label))}</option>`).join('')}</select>
       </label>
-      <div class="batch-list">${list.map(d => `<label class="check"><input type="checkbox" value="${esc(d.id)}">${art(d.art || d.kind)}<span>${esc(t(d.name))}<small>${esc([t(ROOM[d.room]), !d.online && !d.blocked ? t(['Εκτός σύνδεσης', 'Offline']) : ''].filter(Boolean).join(' · '))}</small></span></label>`).join('')}</div>
+      <div class="batch-bar">${list.length > 5 ? `<div class="search-box">${I.search}<input id="batchSearch" type="search" autocomplete="off" placeholder="${esc(t(['Φίλτρο συσκευής…', 'Filter devices…']))}"></div>` : '<span></span>'}<button class="mini-btn" type="button" id="batchAll"></button></div>
+      <div class="batch-list">${list.map(d => `<label class="check" data-hay="${esc(flat(`${d.name.join(' ')} ${(ROOM[d.room] || []).join(' ')}`))}">
+        <input type="checkbox" value="${esc(d.id)}">${art(d.art || d.kind)}<span>${esc(t(d.name))}<small>${esc([t(ROOM[d.room]), !d.online && !d.blocked ? t(['Εκτός σύνδεσης', 'Offline']) : ''].filter(Boolean).join(' · '))}</small></span></label>`).join('')}</div>
       <p class="small" id="batchInfo" role="status"></p><button class="btn"></button>
     </form>`);
-  const form = $('#batchForm'), inputs = [...form.querySelectorAll('input')], buttons = [...form.querySelectorAll('[data-mode]')];
-  const submit = form.querySelector('.btn'), duration = form.querySelector('select');
+  const form = $('#batchForm'), inputs = [...form.querySelectorAll('input[type=checkbox]')], buttons = [...form.querySelectorAll('[data-mode]')];
+  const submit = form.querySelector('.btn'), duration = form.querySelector('select'), toggleAll = $('#batchAll'), searchIn = $('#batchSearch');
   const selected = () => inputs.filter(c => c.checked).map(c => c.value);
+  const visibleInputs = () => inputs.filter(c => !c.parentNode.hidden);
   let on = false;
+  function filterRows() {
+    const q = flat(searchIn?.value || '');
+    inputs.forEach((c, i) => {
+      const modeOk = !!list[i].blocked === on;
+      const hayOk = !q || q.split(' ').every(w => c.parentNode.dataset.hay.includes(w));
+      c.parentNode.hidden = !(modeOk && hayOk);
+    });
+  }
   function refresh() {
-    const n = selected().length, min = +duration.value;
+    const n = selected().length, min = +duration.value, vis = visibleInputs();
+    const allChecked = vis.length > 0 && vis.every(c => c.checked);
+    toggleAll.hidden = vis.length < 2;
+    toggleAll.textContent = t(allChecked ? ['Καθάρισμα', 'Clear'] : [`Επιλογή όλων (${vis.length})`, `Select all (${vis.length})`]);
     submit.disabled = !n;
     submit.textContent = t(on ? [`Επαναφορά (${n})`, `Resume (${n})`] : [`Παύση ίντερνετ (${n})`, `Pause internet (${n})`]);
-    const empty = !inputs.some(c => !c.parentNode.hidden);
+    const empty = !inputs.some((_, i) => !!list[i].blocked === on);
     $('#batchInfo').textContent = t(empty ? ['Δεν υπάρχουν διαθέσιμες συσκευές για αυτή την ενέργεια.', 'No devices available for this action.']
       : !n ? ['Διάλεξε μία ή περισσότερες συσκευές. Οι προστατευμένες εξαιρούνται.', 'Choose one or more devices. Protected devices are excluded.']
       : on ? ['Οι υπόλοιπες συσκευές δεν επηρεάζονται.', 'Other devices stay as they are.']
@@ -1177,10 +1208,18 @@ function batchModal() {
   function mode(resume) {
     on = resume;
     buttons.forEach(b => b.setAttribute('aria-pressed', String((b.dataset.mode === 'resume') === on)));
-    inputs.forEach((c, i) => { c.checked = false; c.parentNode.hidden = !!list[i].blocked !== on; });
+    inputs.forEach(c => { c.checked = false; });
+    if (searchIn) searchIn.value = '';
+    filterRows();
     $('#batchTime').hidden = on;
     refresh();
   }
+  toggleAll.onclick = () => {
+    const vis = visibleInputs(), pick = !vis.every(c => c.checked);
+    for (const c of vis) c.checked = pick;
+    refresh();
+  };
+  if (searchIn) searchIn.oninput = () => { filterRows(); refresh(); };
   buttons.forEach(b => b.onclick = () => mode(b.dataset.mode === 'resume'));
   form.onchange = refresh;
   mode(!list.some(d => !d.blocked));

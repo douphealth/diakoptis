@@ -40,7 +40,7 @@ export class Home extends EventEmitter {
     this.hints = new Map(); this.tvs = new Map(); this.pairing = new Map(); this.samsung = new Map();
     this.watchers = 0; this.scanning = false;
     this.progress = null; this.health = null; this.activeScene = null;
-    const old = day(new Date(Date.now() - 2 * 864e5));
+    const old = day(new Date(this.getNow().getTime() - 2 * 864e5));
     this.overrides = new Map(Object.entries(keep.d.over).filter(([, w]) => String(w) >= old));
     this.auto = new Map(); this.family = new Family(this); this.later = new Later(this); this.habit = new Habit(this);
     if (!keep.d.tonight || typeof keep.d.tonight !== 'object') keep.d.tonight = {};
@@ -189,7 +189,7 @@ export class Home extends EventEmitter {
     else if (topo.mesh && !this.meshBox) { this.router.doubleNat = !!topo.doubleNat; this.router.behind = !!topo.behind; this.router.between = topo.between || ''; this.#attachMesh(topo.mesh); this.push(); const pm = await this.#saved('deco'); if (pm) await this.login(pm, null, 'admin', 'mesh').catch(() => {}); }
   }
 
-  stop() { clearInterval(this.clock); clearTimeout(this.next); clearTimeout(this.sharp); this.tvs.forEach(t => t.stop()); this.keep.saveNow(); this.stopped = true; }
+  stop() { clearInterval(this.clock); clearTimeout(this.next); clearTimeout(this.sharp); this.tvs.forEach(t => t.stop()); this.box?.close?.(); this.meshBox?.close?.(); this.keep.saveNow(); this.stopped = true; }
 
   /* ---- login & forget (supports target = 'primary' | 'mesh') ---- */
   async login(password, remember, user, target = 'primary') {
@@ -252,7 +252,7 @@ export class Home extends EventEmitter {
   async refresh() {
     if (!this.anyReady || this.inFlightNet > 0) return;
     const now = Date.now();
-    const today = this.keep.d.usage[day()] ||= {};
+    const today = this.keep.d.usage[day(this.getNow())] ||= {};
     const knows = this.keep.d.knows ||= {}, fresh = new Set();
     const late = (st, e, what) => {
       st.missed = (st.missed || 0) + 1; st.why = `${what}: ${e.code} ${e.message}`;
@@ -1246,7 +1246,7 @@ export class Home extends EventEmitter {
 
   /* ---- unified view combining Primary + Mesh routers ---- */
   #all() {
-    const now = Date.now(), out = [], use = this.keep.d.usage[day()] || {};
+    const now = Date.now(), out = [], use = this.keep.d.usage[day(this.getNow())] || {};
     // The Deco has a main point of its own, but the main router of the house is the one the line comes into.
     const under = this.meshNodes.map(n => ({ ...n, main: n.main && !this.router.found, spot: true }));
     const allNodes = new Map([...this.nodes, ...under].map(n => [n.mac, n]));

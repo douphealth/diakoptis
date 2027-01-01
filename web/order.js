@@ -40,6 +40,7 @@ export function makeOrder(x) {
     }
     if (r.kind === 'plan') { const l = real(r, false); return l.length ? act(I.cal, t([`Πρόγραμμα: ${r.label[0]}`, `Schedule: ${r.label[1]}`]), `${r.days.length === 7 ? t(['Κάθε μέρα', 'Every day']) : r.days.length === 5 ? t(['Καθημερινές', 'Weekdays']) : r.days.map(d => t(DAYS[d])).join(', ')}, ${r.start} – ${r.end}`, b('go', ['Φτιάξ’ το', 'Create it'], 'brick')) : note(['Αυτές είναι προστατευμένες και μένουν ανοιχτές.', 'These are protected and stay on.']); }
     if (r.kind === 'give') return r.person.limit?.on ? act(I.clock, `${r.person.name}: +${long(r.minutes)}`, t(['Για σήμερα', 'For today']), b('go', ['Δώσε', 'Give'], 'mint')) : note([`${r.person.name}: δεν έχει όριο χρόνου, οπότε δεν χρειάζεται.`, `${r.person.name} has no time limit, so there is nothing to add.`]);
+    if (r.kind === 'speed') return act(I.activity, t(['Μέτρηση ταχύτητας', 'Speed test']), t(['Έλεγχος λήψης, αποστολής και καθυστέρησης', 'Measure download, upload and latency']), b('go', ['Άνοιγμα', 'Open'], 'mint'));
     if (r.kind === 'scene') return act(I.zap, t(r.scene.name), r.scene.desc ? t(r.scene.desc) : '', b('go', ['Κάν’ το', 'Do it'], 'brick'));
     if (r.kind === 'both') return note([`Ποιον εννοείς;`, `Which one do you mean?`], pick(r.people.map(p => [swap(r.word, p.name), p.name])));
     if (r.kind === 'mine') return note(['Δεν ξέρω ποιο είναι το δικό σου. Διάλεξέ το:', 'I do not know which one is yours. Pick it:'], pick(r.ids.map(dev).filter(Boolean).slice(0, 6).map(d => [(/^\s*(ά|α)νοι|^\s*open/i.test(words) ? t(['άνοιξε ', 'open ']) : t(['κλείσε ', 'close '])) + t(d.name), t(d.name)])));
@@ -53,7 +54,7 @@ export function makeOrder(x) {
   }
   function draw(fresh) {
     const i = input(), out = box.querySelector('#sayOut'); if (!i) return; const typed = i.value.trim(), h = house(); box.querySelector('[data-order-x]').hidden = !typed;
-    now = typed ? read(typed, h) : null; let html = '';
+    now = typed ? (/^(?:speed\s*test|speedtest|τεστ\s+ταχυτητασ|μετρηση\s+ταχυτητασ|ταχυτητα(?:\s+ιντερνετ)?)$/.test(flat(typed)) ? { kind: 'speed' } : read(typed, h)) : null; let html = '';
     if (typed) html = look(now); else if (box.classList.contains('open')) html = `<div class="order-ideas">${ideas(h, x.lang()).map(s => `<button type="button" data-order-idea="${esc(s)}">${esc(s)}</button>`).join('')}</div>`;
     if (html !== sig || fresh) { if (html !== sig) { const f = out.contains(document.activeElement) && document.activeElement.dataset.order; out.innerHTML = html; if (f) out.querySelector(`[data-order="${f}"]`)?.focus(); } sig = html; }
   }
@@ -66,6 +67,7 @@ export function makeOrder(x) {
     }
     if (r.kind === 'plan') { const l = real(r, false); if (!l.length) return; done(); return x.plan({ name: t(r.label).slice(0, 40), days: r.days, start: r.start, end: r.end, target: r.whole ? { all: true } : r.person && r.ids.length === house().devices.filter(d => d.owner === r.person.id).length ? { people: [r.person.id] } : { ids: l.map(d => d.id) } }); }
     if (r.kind === 'give' && r.person.limit?.on) { done(); return x.give(r.person.id, r.minutes); }
+    if (r.kind === 'speed') { done(); return x.openSpeed?.(); }
     if (r.kind === 'scene') { done(); return x.scene(r.scene.id); }
   }
   function click(s) {

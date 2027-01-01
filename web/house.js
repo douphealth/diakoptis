@@ -27,7 +27,7 @@ export class House {
         if (rm && this.onRoom) { e.preventDefault(); this.onRoom(rm.dataset.roomBtn, rm); }
       }
     });
-    new ResizeObserver(() => { this.shown = ''; if (this.last) this.set(this.last); }).observe(el);
+    new ResizeObserver(() => { if (this.last) this.set(this.last); }).observe(el);
     // The lights run only while someone looks at the house: not behind an open sheet, not when scrolled away, not in a hidden tab.
     this.seen = true; new IntersectionObserver(l => { const on = l.at(-1).isIntersecting; if (on !== this.seen) { this.seen = on; this.#run(); } }).observe(el);
     const sheet = document.querySelector('#sheet'); if (sheet) new MutationObserver(() => this.#run()).observe(sheet, { attributes: true, attributeFilter: ['open'] });
@@ -143,6 +143,10 @@ export class House {
       this.shown = sig;
       const f = this.scene.contains(document.activeElement) && document.activeElement.dataset, at = f && (f.id ? `[data-id="${f.id}"]` : f.roomBtn ? `[data-room-btn="${f.roomBtn}"]` : '');
       this.scene.innerHTML = this.#html(list);
+      this.devNodes = new Map([...this.scene.querySelectorAll('[data-id]')].map(g => [g.dataset.id, { g, title: g.querySelector('title'), label: '' }]));
+      this.lidNodes = [...this.scene.querySelectorAll('.lid')];
+      this.lampNodes = [...this.scene.querySelectorAll('.lamp')];
+      this.roomNodes = [...this.scene.querySelectorAll('[data-room-btn]')].map(rm => ({ rm, id: rm.dataset.roomBtn, text: rm.querySelector('text'), rect: rm.querySelector('rect') }));
       if (at) this.scene.querySelector(at)?.focus({ preventScroll: true });
       this.#fit();
     }
@@ -150,7 +154,7 @@ export class House {
     let any = false;
     const now = Date.now();
     for (const d of list) {
-      const g = this.scene.querySelector(`[data-id="${d.id}"]`);
+      const ref = this.devNodes?.get(d.id);
       const on = d.online && !d.blocked && d.power?.state !== 'off';
       if (d.kind !== 'router') {
         const rm = known.has(d.room) ? d.room : spare;
@@ -160,33 +164,44 @@ export class House {
       }
       if ((on && !d.fixed) || (on && d.self)) lit[d.room] = Math.max(lit[d.room] || 0, 1);
       if (on && !d.fixed) any = true;
-      if (!g) continue;
+      if (!ref) continue;
+      const g = ref.g;
       g.classList.toggle('on', on);
       g.classList.toggle('cut', !!d.blocked);
       g.classList.toggle('timed', !!(d.blocked && d.until && d.until > now) || !!(!d.blocked && d.end?.at > now));
       g.classList.toggle('prot', !!(d.protected && !d.blocked));
       g.classList.toggle('busy', !!d.busy);
       g.classList.toggle('hot', d.down + d.up > 600);
-      g.setAttribute('aria-label', this.label(d));
-      const ti = g.querySelector('title'); if (ti) ti.textContent = this.label(d);
+      const lbl = this.label(d);
+      if (ref.label !== lbl) {
+        ref.label = lbl;
+        g.setAttribute('aria-label', lbl);
+        if (ref.title) ref.title.textContent = lbl;
+      }
     }
     this.anyOnline = any;
-    for (const l of this.scene.querySelectorAll('.lid')) l.classList.toggle('open', !!lit[l.dataset.room]);
-    for (const l of this.scene.querySelectorAll('.lamp')) l.classList.toggle('on', this.rooms.some(r => r.look === 'living' && lit[r.id]));
+    for (const l of this.lidNodes || []) l.classList.toggle('open', !!lit[l.dataset.room]);
+    const livingLit = this.rooms.some(r => r.look === 'living' && lit[r.id]);
+    for (const l of this.lampNodes || []) l.classList.toggle('on', livingLit);
     // Update room badges cleanly (label + active count + auto-width)
-    for (const rm of this.scene.querySelectorAll('[data-room-btn]')) {
-      const id = rm.dataset.roomBtn, c = counts[id] || { on: 0, cut: 0 };
+    for (const { rm, id, text: tEl, rect: rEl } of this.roomNodes || []) {
+      const c = counts[id] || { on: 0, cut: 0 };
       const txt = this.roomLabel(id) + (c.on ? ` · ${c.on}` : c.cut ? ` · 0` : '');
-      const tEl = rm.querySelector('text'), rEl = rm.querySelector('rect');
-      if (tEl && tEl.textContent !== txt) tEl.textContent = txt;
-      if (rEl) rEl.setAttribute('width', String(Math.max(76, txt.length * 7.6 + 26)));
+      if (tEl && tEl.textContent !== txt) {
+        tEl.textContent = txt;
+        if (rEl) rEl.setAttribute('width', String(Math.max(76, txt.length * 7.6 + 26)));
+      }
       rm.classList.toggle('rm-on', c.on > 0);
       rm.classList.toggle('rm-cut', c.on === 0 && c.cut > 0);
     }
     const want = new Map(list.filter(d => d.online && !d.blocked && d.kind !== 'router' && this.spots.has(d.id)).map(d => [d.id, d.down + d.up]));
     this.want = want;
   }
-  pick(id) { this.scene.querySelectorAll('.dev.picked').forEach(e => e.classList.remove('picked')); if (id) this.scene.querySelector(`[data-id="${id}"]`)?.classList.add('picked'); }
+  pick(id) {
+    if (this.pickedId && this.pickedId !== id) this.devNodes?.get(this.pickedId)?.g.classList.remove('picked');
+    this.pickedId = id || null;
+    if (id) this.devNodes?.get(id)?.g.classList.add('picked');
+  }
   #fit() { const b = this.el.getBoundingClientRect(), q = Math.min(2, devicePixelRatio || 1); this.canvas.width = b.width * q; this.canvas.height = b.height * q; const k = Math.min(b.width / this.p.W, b.height / this.p.H); this.t = { k: k * q, x: (b.width - this.p.W * k) / 2 * q, y: (b.height - this.p.H * k) * q }; }
   static flow(kb) { return kb <= 0 ? { every: 2400, time: 2600, size: 2.0 } : { every: Math.max(65, 1400 / (1 + kb / 45)), time: Math.max(850, 2400 - Math.log10(1 + kb) * 480), size: 2.2 + Math.min(2.0, Math.log10(1 + kb) * .52) }; }
   #run() {
@@ -216,20 +231,27 @@ export class House {
       }
       g.globalCompositeOperation = 'lighter';
 
-      this.beads = this.beads.filter(b => {
+      const beads = this.beads;
+      let keep = 0;
+      for (let i = 0; i < beads.length; i++) {
+        const b = beads[i];
         b.a += dt / b.time;
         const to = this.spots.get(b.id);
-        if (b.a >= 1 || !to || !this.want.has(b.id)) return false;
+        if (b.a >= 1 || !to || !this.want.has(b.id)) continue;
+        beads[keep++] = b;
+        const tx = to[0], ty = to[1];
         const e = b.a < .5 ? 2 * b.a * b.a : 1 - (2 - 2 * b.a) ** 2 / 2;
-        const cx = (sx + to[0]) / 2 + (to[0] - sx) * .22 + b.sway, cy = sy + (to[1] - sy) * .28 - 18;
-        const pt = u => [(1 - u) ** 2 * sx + 2 * u * (1 - u) * cx + u * u * to[0], (1 - u) ** 2 * sy + 2 * u * (1 - u) * cy + u * u * to[1]];
-        const [X, Y] = pt(e), [x0, y0] = pt(Math.max(0, e - .05)), al = Math.min(1, b.a * 7, (1 - b.a) * 6);
+        const e0 = e > .05 ? e - .05 : 0;
+        const cx = (sx + tx) * .5 + (tx - sx) * .22 + b.sway, cy = sy + (ty - sy) * .28 - 18;
+        const o1 = 1 - e, X = o1 * o1 * sx + 2 * e * o1 * cx + e * e * tx, Y = o1 * o1 * sy + 2 * e * o1 * cy + e * e * ty;
+        const o0 = 1 - e0, x0 = o0 * o0 * sx + 2 * e0 * o0 * cx + e0 * e0 * tx, y0 = o0 * o0 * sy + 2 * e0 * o0 * cy + e0 * e0 * ty;
+        const al = Math.min(1, b.a * 7, (1 - b.a) * 6);
         g.globalAlpha = al * .52; g.strokeStyle = b.hot ? '#8fe6ff' : '#ffc25c'; g.lineWidth = b.size * 1.15; g.lineCap = 'round';
         g.beginPath(); g.moveTo(x0, y0); g.lineTo(X, Y); g.stroke();
         g.globalAlpha = al * .24; g.fillStyle = b.hot ? '#5dd4f5' : '#ffb347'; g.beginPath(); g.arc(X, Y, b.size * 3.0, 0, 7); g.fill();
         g.globalAlpha = al; g.fillStyle = '#fff5dc'; g.beginPath(); g.arc(X, Y, b.size, 0, 7); g.fill();
-        return true;
-      });
+      }
+      beads.length = keep;
 
       // Attic Wi-Fi radio waves (brighter when devices are online, calm/dim when house is quiet)
       const waveRate = this.anyOnline ? 3200 : 6400;

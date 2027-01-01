@@ -1,4 +1,8 @@
 {
+  "2.2.2": [
+    "Πιο γρήγορη απόκριση με μόνιμες συνδέσεις στα routers, συμπίεση για ταχύτερη φόρτωση στο κινητό και ανανεωμένη, πιο καθαρή εμφάνιση με κορυφαία συσκευή στη ζωντανή χρήση, αναβαθμισμένο speed test με αξιολόγηση γραμμής και 7ήμερη προβολή στα ωράρια.",
+    "Faster router control with persistent connections, compressed mobile loading, and a refined interface with live top-device usage, an upgraded speed test with line quality rating, and 7-day pills on schedules."
+  ],
   "2.2.1": [
     "Το speed test μετράει σωστά. Μια καθυστέρηση του διακομιστή ή ένα μικρό κόλλημα δεν χαλάει πια το αποτέλεσμα, και η μέτρηση ολοκληρώνεται και στις γρήγορες γραμμές.",
     "The speed test now measures correctly. A slow answer from the test server or a brief hiccup no longer spoils the result, and the test also completes on fast lines."
