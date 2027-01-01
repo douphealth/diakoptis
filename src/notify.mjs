@@ -39,6 +39,7 @@ export class Notifier {
     const jobs = [];
     if (this.keep.d.prefs.pcNotes !== false) jobs.push(this.show(t, body?.[i] || '', this.link()));
     if (this.phone.on) jobs.push(this.post((open || title)[i], type));
+    if (this.far) jobs.push(this.far({ type, title, body })); // the owner's own app: sealed, so it may say names
     for (const r of await Promise.allSettled(jobs)) if (r.status === 'rejected') console.error('note:', r.reason?.message);
   }
   async post(text, type = '') {

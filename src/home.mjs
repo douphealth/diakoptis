@@ -1158,7 +1158,7 @@ export class Home extends EventEmitter {
 
   peek(name) { if (!this.box?.peek) throw fault('unsupported'); return this.box.peek(String(name)); }
   // One beat of the house clock.
-  async tick() { await this.#timers(); await this.later.run(); await this.runSchedules(); }
+  async tick() { await this.#timers(); await this.later.run(); await this.runSchedules(); this.family.remind(); }
   async #timers() {
     if (!this.anyReady || this.busyTimers) return;
     let due = Object.entries(this.keep.d.until).filter(([, t]) => t <= Date.now()).map(([m]) => m);
@@ -1223,6 +1223,7 @@ export class Home extends EventEmitter {
     let reconnect = false;
     if (['auto', 'day', 'night'].includes(p.theme)) this.keep.d.prefs.theme = p.theme;
     if (typeof p.alertNewDevices === 'boolean') this.keep.d.prefs.alertNewDevices = p.alertNewDevices;
+    if (typeof p.weekly === 'boolean') this.keep.d.prefs.weekly = p.weekly;
     if (typeof p.guardNewDevices === 'boolean') {
       this.keep.d.prefs.guardNewDevices = p.guardNewDevices;
       this.log('guard', p.guardNewDevices ? 'Οι άγνωστες συσκευές κλειδώνουν πλέον έξω' : 'Οι άγνωστες συσκευές μπαίνουν ελεύθερα',

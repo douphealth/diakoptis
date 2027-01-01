@@ -63,7 +63,7 @@ export class Keep {
       exportedAt: Date.now(),
       devices,
       rooms: this.d.rooms,
-      people: this.d.people,
+      people: this.d.people, tasks: this.d.tasks,
       scenes: this.d.scenes,
       schedules: this.d.schedules.map(({ overrides, ...s }) => s),
       prefs: { theme: this.d.prefs.theme, alertNewDevices: this.d.prefs.alertNewDevices, guardNewDevices: !!this.d.prefs.guardNewDevices },
@@ -94,6 +94,7 @@ export class Keep {
         kid: !!p.kid, limit: cleanLimit(p.limit),
       }));
     }
+    if (Array.isArray(data.tasks)) this.d.tasks = data.tasks.slice(0, 100).filter(x => x?.name && /^t-[0-9a-f]{8}$/.test(x.id) && this.d.people.some(p => p.id === x.pid) && Number(x.minutes) > 0).map(x => ({ id: x.id, pid: x.pid, name: String(x.name).trim().slice(0, 40), minutes: Math.min(180, Math.round(Number(x.minutes))) }));
     if (Array.isArray(data.scenes) && data.scenes.length) {
       this.d.scenes = data.scenes.slice(0, 16).filter(s => s && s.id && s.name).map(s => ({
         id: String(s.id).slice(0, 32), builtin: !!s.builtin,

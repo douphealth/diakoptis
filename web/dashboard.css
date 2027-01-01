@@ -349,3 +349,34 @@ html:is(.night,.dusk) #testAction:not(.quiet) {color:#062326}
   .usage-tools .mini-seg button {padding-inline:8px}
   .test-metrics {padding-inline:4px}
 }
+
+/* ---- phones, the app's first screen, tasks ---- */
+html[data-joining] body {min-height:100dvh;background:radial-gradient(120% 70% at 50% 0,#1c4a63 0,#0c1f33 58%,#081523 100%)}
+html[data-joining] .app {display:none}
+.join {min-height:100dvh;display:grid;place-items:center;padding:max(24px,env(safe-area-inset-top)) 20px max(24px,env(safe-area-inset-bottom))}
+.join-in {width:min(420px,100%);display:grid;gap:14px;background:var(--card);color:var(--ink);border-radius:30px;padding:30px 24px 24px;box-shadow:0 30px 80px #0007}
+.join-logo {width:76px;height:76px;border-radius:22px;background:linear-gradient(160deg,#16364d,#0c1a30);display:grid;place-items:center;justify-self:center}.join-logo svg {width:46px}
+.join h1 {font-size:26px;line-height:1.15;letter-spacing:-.02em;text-align:center}.join-in>p {color:var(--soft);font-size:16px;line-height:1.45;text-align:center}
+.join form {display:grid;gap:10px;margin-top:4px}.join label {font-weight:700;font-size:14.5px}
+.join input {font:800 22px/1.2 inherit;font-family:inherit;letter-spacing:.06em;text-align:center;text-transform:uppercase;width:100%;min-height:60px;border-radius:17px;border:2px solid var(--line);background:var(--card2);color:var(--ink);padding:0 10px}
+.join input::placeholder {color:var(--soft);opacity:.45}.join input:focus {outline:3px solid color-mix(in srgb,var(--sea) 45%,transparent);border-color:var(--sea)}
+.join ol {padding-left:22px;display:grid;gap:10px;font-size:16px;font-weight:600;line-height:1.4}.join-code {display:block;margin-top:6px;font-size:24px;letter-spacing:.06em}
+.join-more {font-size:14.5px}.join-more a {color:var(--sea);font-weight:700}
+.join-wait {width:44px;height:44px;border-radius:50%;border:5px solid var(--line);border-top-color:var(--sea);justify-self:center;animation:join-turn .9s linear infinite}@keyframes join-turn {to {transform:rotate(1turn)}}
+.ph-body {display:grid;gap:14px}
+.ph-why {list-style:none;padding:0;display:grid;gap:12px}.ph-why li {display:grid;grid-template-columns:42px 1fr;gap:13px;align-items:center;font-size:16px;font-weight:600;line-height:1.35}.ph-why svg {width:42px;height:42px;padding:10px;border-radius:14px;background:var(--sea-soft);color:var(--sea)}
+.ph-list {display:grid;border:1px solid var(--line);border-radius:20px;background:var(--card);overflow:hidden}.ph-row {display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;padding:12px 14px}.ph-row+.ph-row {border-top:1px solid var(--line)}
+.ph-row em {font-style:normal;font-size:12.5px;font-weight:700;color:var(--sea);background:var(--sea-soft);padding:2px 8px;border-radius:99px}.ph-row .mini-btn svg {width:18px;height:18px}.ph-row .dot {display:inline-block}
+.ph-code {display:grid;gap:4px;text-align:center}.ph-code b {font-size:28px;letter-spacing:.07em;font-variant-numeric:tabular-nums}.ph-code small {color:var(--soft);font-size:14.5px}
+.ph-ok {width:74px;height:74px;border-radius:50%;background:var(--sea-soft);color:var(--sea);display:grid;place-items:center;justify-self:center}.ph-ok svg {width:38px}.ph-body>h3 {text-align:center;font-size:24px}
+#phName {display:grid;gap:8px}#phName label {font-weight:700;font-size:15px}#phName input {font:inherit;font-size:18px;font-weight:700;min-height:54px;border-radius:16px;border:2px solid var(--line);background:var(--card);color:var(--ink);padding:0 15px}
+.ph-warn,.ph-state {display:grid;grid-template-columns:26px 1fr;gap:11px;align-items:center;padding:13px 15px;border-radius:16px;background:var(--gold-soft);font-weight:650;line-height:1.35}.ph-state.is-ok {background:var(--sea-soft)}.ph-state.is-bad {background:color-mix(in srgb,var(--danger) 15%,var(--card))}.ph-warn svg,.ph-state svg {width:26px}
+.ph-dns {display:inline-block;font-size:17px;background:var(--card2);border-radius:9px;padding:3px 10px;margin:4px 4px 0 0;user-select:all}
+button.link {background:none;border:0;padding:6px 2px;font:inherit;font-weight:700;color:var(--sea);text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.tip-card {border-color:color-mix(in srgb,var(--sea) 40%,var(--line))}
+.task {display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:9px 12px;border-radius:14px;background:var(--card2)}.task b {font-size:15.5px}.task small {color:var(--soft);font-weight:650}.task .mini-btn svg {width:17px;height:17px}
+@media (prefers-reduced-motion:reduce) {.join-wait {animation-duration:3s}}
+
+/* the home does not answer: what would not work looks like it */
+.panel > [inert], .stage > [inert] { opacity: .5; filter: saturate(.4); }
+.ph-links { display: flex; flex-wrap: wrap; gap: 4px 22px; margin: 0; }

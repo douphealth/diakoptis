@@ -1,6 +1,7 @@
 // Settings: everything that is not pressed every day, in groups, with the same kind of line everywhere.
 import { LOOKS, MOST } from './rooms.js';
 import { REPO } from './makes.js';
+import { APP, standalone } from './install.js';
 
 export function makeSettings(x) {
   const { t, esc, I, show, xBtn, say, wrong, clock } = x, sheet = document.querySelector('#sheet'), act = (a, b) => x.wire().act(a, b); let edit = null;
@@ -26,7 +27,7 @@ export function makeSettings(x) {
 
   function html(v, dev, ready) {
     const mine = v.local && !v.demo, p = v.prefs || {}, up = v.update, n = v.people?.length || 0, logs = v.log || [];
-    const HELP = { guard: ['Κλείδωσε έξω άγνωστες συσκευές', 'Lock unknown devices out'], alert: ['Πες μου για νέες συσκευές', 'Tell me about new devices'], pc: ['Μηνύματα στον υπολογιστή', 'Messages on this computer'], win: ['Ξεκίνα μαζί με τα Windows', 'Start with Windows'], up: ['Να κοιτάζει μόνο του για νέα έκδοση', 'Look for a new version by itself'] };
+    const HELP = { guard: ['Κλείδωσε έξω άγνωστες συσκευές', 'Lock unknown devices out'], alert: ['Πες μου για νέες συσκευές', 'Tell me about new devices'], pc: ['Μηνύματα στον υπολογιστή', 'Messages on this computer'], win: ['Ξεκίνα μαζί με τα Windows', 'Start with Windows'], here: ['Ειδοποιήσεις σε αυτή τη συσκευή', 'Messages on this device'], week: ['Η εβδομάδα των παιδιών', 'The children’s week'], up: ['Να κοιτάζει μόνο του για νέα έκδοση', 'Look for a new version by itself'] };
     return `<div class="set-page">${network(v, dev)}
     ${group(['Το σπίτι', 'The home'], [
       row(I.users, ['Μέλη οικογένειας', 'Family members'], n ? [`${n} ${n === 1 ? 'μέλος' : 'μέλη'}`, `${n} ${n === 1 ? 'member' : 'members'}`] : ['Κανένα ακόμα', 'None yet'], '', 'data-person-manage'),
@@ -39,10 +40,14 @@ export function makeSettings(x) {
       ready && row(I.shield, HELP.guard, p.guardNewDevices ? ['Ό,τι καινούριο μπει στο Wi-Fi μένει χωρίς ίντερνετ μέχρι να το εγκρίνεις.', 'Anything new on the Wi-Fi stays without internet until you approve it.'] : ['Μια κλειστή συσκευή μπορεί να ξαναμπεί σαν «καινούρια». Με αυτό δεν περνάει.', 'A closed device can come back pretending to be new. This stops it.'], sw(p.guardNewDevices, 'data-guard', HELP.guard)),
       row(I.alert, HELP.alert, null, sw(p.alertNewDevices !== false, 'data-set="alertNew"', HELP.alert)),
       mine && row(I.bell, HELP.pc, ['Όταν ένα παιδί ζητάει χρόνο, χαλάει κάτι ή πέφτει το ίντερνετ', 'When a child asks for time, something breaks or the internet goes down'], sw(p.pcNotes !== false, 'data-pcnotes', HELP.pc)),
-      mine && row(I.phone, ['Μηνύματα στο κινητό', 'Messages on the phone'], v.push?.on ? ['Ανοιχτά', 'On'] : ['Κλειστά', 'Off'], '', 'data-do="push"'),
+      APP && v.webPush && row(I.bell, HELP.here, ['Παιδιά που ζητάνε χρόνο, άγνωστες συσκευές, διακοπή του ίντερνετ', 'Children asking for time, unknown devices, internet outages'], sw(v.webPush.on, 'data-ph-notes', HELP.here)),
+      v.people?.some(p => p.kid) && !v.demo && row(I.cal, HELP.week, ['Κάθε Κυριακή βράδυ, πόση ώρα πέρασε κάθε παιδί', 'Every Sunday evening, how long each child was online'], sw(p.weekly !== false, 'data-set="weekly"', HELP.week)),
+      row(I.lock, ['Φίλτρο για ακατάλληλες σελίδες', 'Filter for adult pages'], v.shield ? { on: ['Λειτουργεί', 'Working'], pc: ['Μόνο σε αυτόν τον υπολογιστή', 'Only on this computer'], off: ['Δεν υπάρχει', 'There is none'], unknown: ['Δεν ελέγχθηκε', 'Not checked'] }[v.shield.state] : ['Δες αν το σπίτι έχει και πώς μπαίνει', 'See if the home has one and how to set it'], '', 'data-ph-filter'),
+      mine && v.push?.on && row(I.phone, ['Μηνύματα με το ntfy', 'Messages with ntfy'], v.push?.on ? ['Ανοιχτά', 'On'] : ['Κλειστά', 'Off'], '', 'data-do="push"'),
     ])}
     ${group(['Αυτή η εφαρμογή', 'This app'], [
-      mine && row(I.phone, ['Άνοιξέ το στο κινητό', 'Open it on a phone'], v.phone?.on ? ['Ανοιχτό', 'On'] : ['Με έναν κωδικό QR, μέσα στο Wi-Fi του σπιτιού', 'With a QR code, inside the home Wi-Fi'], '', 'data-do="phone"'),
+      !v.demo && (v.away?.can || mine) && row(I.phone, ['Κινητά και άλλοι υπολογιστές', 'Phones and other computers'], v.away?.phones?.length ? [`${v.away.phones.length === 1 ? '1 συσκευή ελέγχει' : `${v.away.phones.length} συσκευές ελέγχουν`} το σπίτι από παντού`, `${v.away.phones.length === 1 ? '1 device controls' : `${v.away.phones.length} devices control`} the home from anywhere`] : ['Έλεγξε το σπίτι από όπου κι αν είσαι', 'Control the home from wherever you are'], '', 'data-do="phone"'),
+      !v.demo && (APP || mine) && !standalone() && row(I.download, ['Εγκατάσταση σαν εφαρμογή', 'Install as an app'], ['Δικό της εικονίδιο και παράθυρο', 'Its own icon and window'], '', 'data-ph-setup'),
       row(I.sun, ['Εμφάνιση', 'Look'], null, seg(['Εμφάνιση', 'Look'], [['auto', ['Αυτόματα', 'Auto'], 'data-theme="auto"'], ['day', ['Μέρα', 'Day'], 'data-theme="day"'], ['night', ['Νύχτα', 'Night'], 'data-theme="night"']], x.theme())),
       row(I.globe, ['Γλώσσα', 'Language'], null, seg(['Γλώσσα', 'Language'], [[0, ['Ελληνικά', 'Ελληνικά'], 'data-lang="0"'], [1, ['English', 'English'], 'data-lang="1"']], x.lang())),
       mine && typeof v.autostart === 'boolean' && row(I.power, HELP.win, ['Χρειάζεται για προγράμματα και χρονοδιακόπτες', 'Schedules and timers need it'], sw(v.autostart, 'data-autostart', HELP.win)),
@@ -83,6 +88,7 @@ export function makeSettings(x) {
     const v = x.view(), fail = e => say(wrong(e));
     if (s.set === 'rooms') { edit = null; rooms(); }
     else if (s.set === 'alertNew') act('prefs', { alertNewDevices: v.prefs?.alertNewDevices === false }).catch(fail);
+    else if (s.set === 'weekly') act('prefs', { weekly: v.prefs?.weekly === false }).catch(fail);
     else if (s.set === 'autoUpdate') act('prefs', { updates: !v.update?.auto }).then(() => !v.update?.auto && act('checkUpdate').catch(() => {})).catch(fail);
     else if (s.set === 'check') { say(t(['Κοιτάζω…', 'Looking…']), 2000); act('checkUpdate').then(r => say(t(r.found ? [`Βγήκε η ${r.found.version}.`, `Version ${r.found.version} is out.`] : ['Έχεις την πιο καινούρια.', 'You have the newest.']))).catch(fail); }
     else if (s.set === 'install') act('applyUpdate').then(() => say(t(['Μπήκε. Η σελίδα ανοίγει ξανά μόνη της.', 'Installed. The page opens again by itself.']), 15000)).catch(fail);

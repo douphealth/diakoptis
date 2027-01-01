@@ -22,3 +22,5 @@ body{min-height:100dvh;background:var(--sky);background-attachment:fixed}
 .k-row button{min-height:54px;border-radius:17px;font-size:16px;font-weight:750;background:var(--card2);border:2.5px solid var(--line)}
 .k-row button[aria-pressed=true]{background:var(--gold-soft);border-color:var(--gold)}
 .k-ask,.k-card .btn{min-height:60px;width:100%;font-size:18px;border-radius:20px}
+.k-tasks{gap:8px}.k-task{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center;background:var(--card2);border-radius:18px;padding:11px 12px 11px 16px}.k-task b{display:block;font-size:16.5px}.k-task small{font-size:15px;font-weight:800;color:var(--soft)}
+.k-task button{min-height:48px;padding:0 17px;border-radius:15px;background:var(--gold);color:#2b1d14;font-size:16px;font-weight:800}.k-task em{font-style:normal;font-weight:800;padding:0 8px;color:var(--soft)}.k-task.yes{outline:3px solid var(--mint)}

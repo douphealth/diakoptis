@@ -30,6 +30,7 @@ export class Demo {
     ];
     this.used = { 'p-nikos': 74, 'p-anna': 95, 'p-giorgos': 41 }; this.bonus = {}; this.free = {}; this.asks = []; this.off = [];
     this.past = { 'p-nikos': [142, 95, 118, 104, 120, 88, 171], 'p-anna': [140, 80, 102, 66, 91, 72, 120], 'p-giorgos': [95, 55, 31, 48, 62, 40, 71] };
+    this.tasks = [{ id: 't1', pid: 'p-nikos', name: 'Τακτοποίηση δωματίου', minutes: 15, state: '' }, { id: 't2', pid: 'p-nikos', name: 'Διάβασμα βιβλίου', minutes: 30, state: '' }];
     this.trouble = typeof location !== 'undefined' && new URLSearchParams(location.search).get('trouble');
     // After a while the child asks for a little more: the visitor sees what a parent sees.
     if (typeof document !== 'undefined') setTimeout(() => { if (!this.asks.length) { this.asks.push({ id: 'a1', pid: 'p-nikos', minutes: 30, why: 'game', at: Date.now() }); this.#show(); } }, 9000);
@@ -97,9 +98,10 @@ export class Demo {
     return picked.filter(d => includeProtected || !d.protected || explicit.has(d.id));
   }
 
-  #limit(p) { if (!p.limit?.on) return null; const m = [0, 6].includes(weekday()) ? p.limit.weekend : p.limit.week; return m >= 1440 ? null : m; }
+  #set(p, w) { return p.limit.days ? p.limit.days[w] : [0, 6].includes(w) ? p.limit.weekend : p.limit.week; }
+  #limit(p) { if (!p.limit?.on) return null; const m = this.#set(p, weekday()); return m >= 1440 ? null : m; }
   #time(p) { const limit = this.#limit(p), used = this.used[p.id] || 0, bonus = this.bonus[p.id] || 0, free = !!this.free[p.id], left = limit === null || free ? null : Math.max(0, limit + bonus - used); return { used: Math.floor(used), limit, bonus, free, left: left === null ? null : Math.ceil(left), out: left !== null && left <= 0, active: this.d.some(d => d.owner === p.id && d.online && !d.blocked && d.down > 6), pass: 0 }; }
-  #week(p) { const old = this.past[p.id] || [], days = Array.from({ length: 7 }, (_, i) => { const t = Date.now() - (6 - i) * DAY, w = weekday(t); return { day: dayKey(t), w, min: i === 6 ? Math.floor(this.used[p.id] || 0) : old[w] || 0, limit: p.limit?.on ? ([0, 6].includes(w) ? p.limit.weekend : p.limit.week) : null, known: i === 6 || !!old.length }; }), sum = days.reduce((s, d) => s + d.min, 0); return { days, prev: old.length ? Math.round(sum * 1.14) : null, top: this.d.filter(d => d.owner === p.id).map((d, i) => ({ id: d.id, min: Math.round(sum * [.58, .37][i] || 0) })).filter(x => x.min).slice(0, 3) }; }
+  #week(p) { const old = this.past[p.id] || [], days = Array.from({ length: 7 }, (_, i) => { const t = Date.now() - (6 - i) * DAY, w = weekday(t); return { day: dayKey(t), w, min: i === 6 ? Math.floor(this.used[p.id] || 0) : old[w] || 0, limit: p.limit?.on ? this.#set(p, w) : null, known: i === 6 || !!old.length }; }), sum = days.reduce((s, d) => s + d.min, 0); return { days, prev: old.length ? Math.round(sum * 1.14) : null, top: this.d.filter(d => d.owner === p.id).map((d, i) => ({ id: d.id, min: Math.round(sum * [.58, .37][i] || 0) })).filter(x => x.min).slice(0, 3) }; }
   // Whose time is over closes, whose time came back opens.
   #clockwork() {
     for (const p of this.people) {
@@ -144,7 +146,7 @@ export class Demo {
       health: { ...this.health },
       rooms: shown(this.rooms),
       devices: this.d.map(d => ({ ...d, room: placeOf(d.room, this.rooms), name: [...d.name], power: d.power && { ...d.power }, end: d.end && { ...d.end } })),
-      people: this.people.map(p => ({ ...p, limit: p.limit && { ...p.limit }, time: this.#time(p), week: this.#week(p) })),
+      people: this.people.map(p => ({ ...p, limit: p.limit && { ...p.limit }, tasks: this.tasks.filter(x => x.pid === p.id).map(x => ({ ...x })), time: this.#time(p), week: this.#week(p) })),
       asks: this.asks.map(a => ({ ...a })), wanDown: this.trouble ? Date.now() - 24e4 : 0,
       scenes: this.scenes.map(s => ({ ...s, name: [...s.name], desc: s.desc && [...s.desc] })),
       activeScene: this.activeScene,
@@ -257,6 +259,8 @@ export class Demo {
       if (q) this.asks = this.asks.filter(x => x !== q);
       if (!q || b.yes) { const l = this.#limit(p), T = this.#time(p); if (l !== null) this.bonus[p.id] = Math.max(l + before, Math.floor(this.used[p.id] || 0)) + n - l; if (!T.out) for (const d of this.d) if (d.owner === p.id && d.blocked) this.#turn(d, true); this.#addLog('time', `${p.name}: +${n} λεπτά`, `${p.name}: +${n} minutes`); }
       this.#tick(); return { before };
+    } else if (a === 'saveTask') { const k = b.task || {}, old = this.tasks.find(x => x.id === k.id), name = String(k.name || '').trim().slice(0, 40), minutes = Math.max(0, Math.min(180, Math.round(+k.minutes || 0))); if (!name || !minutes) throw { error: 'invalid' }; if (old) Object.assign(old, { name, minutes }); else this.tasks.push({ id: 't-' + Math.random().toString(36).slice(2, 8), pid: k.pid, name, minutes, state: '' });
+    } else if (a === 'deleteTask') { this.tasks = this.tasks.filter(x => x.id !== b.id);
     } else if (a === 'setBonus') { this.bonus[b.id] = b.minutes || 0;
     } else if (a === 'freeToday') { this.free[b.id] = !!b.on;
     } else if (a === 'spotKnown') { for (const n of this.meshNodes) if (n.mac === b.mac) n.known = true;

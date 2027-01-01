@@ -14,6 +14,8 @@ import { autostart, setAutostart, canAutostart } from './autostart.mjs';
 import { standGuard } from './guard.mjs';
 import { Updater } from './update.mjs';
 import { SpeedTest } from './speed.mjs';
+import { Away } from './away.mjs';
+import { filterState } from './filter.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url)), WEB = path.join(here, '..', 'web');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2' };
@@ -34,28 +36,36 @@ function readStatic(file, cb) {
     });
   });
 }
-const SAFE = { 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store', 'Cross-Origin-Resource-Policy': 'same-origin', 'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" };
+const SAFE = { 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store', 'Cross-Origin-Resource-Policy': 'same-origin', 'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; worker-src 'none'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" };
 export const VERSION = (() => { try { return JSON.parse(fs.readFileSync(path.join(here, '..', 'package.json'), 'utf8')).version; } catch { return '0.0.0'; } })();
+// Where the home meets its phones when they are away. Set in package.json; HOME_RELAY changes it, and HOME_RELAY=off takes it out.
+const RELAY = (() => { const own = process.env.HOME_RELAY; if (own) return own === 'off' ? '' : own; try { return JSON.parse(fs.readFileSync(path.join(here, '..', 'package.json'), 'utf8')).relay || ''; } catch { return ''; } })();
 const same = (a, b) => { const x = Buffer.from(String(a || '')), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
 // The owner's own private network (Tailscale). Only its adapter counts: the same addresses are also used by some internet providers.
 const tailnet = () => Object.entries(os.networkInterfaces()).filter(([n]) => /tailscale/i.test(n)).flatMap(([, l]) => l).find(a => a.family === 'IPv4' && /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(a.address))?.address || '';
 
-export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null, notes = null, updates = null, measure = undefined, far = tailnet, lan = () => home.me?.ip } = {}) {
+export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null, notes = null, updates = null, measure = undefined, relay = RELAY, Socket = undefined, firstWait = undefined, filter = filterState, far = tailnet, lan = () => home.me?.ip } = {}) {
   const streams = new Set(); let phone = null, away = null, withWindows = null, cachedBase = null;
   const speed = new SpeedTest(() => broadcast(true), measure);
   notes ||= new Notifier(keep, { link: () => `http://127.0.0.1:${port0() || port}/` });
   updates ||= new Updater(keep, { version: VERSION });
   home.on('note', n => { notes.tell(n).catch(() => {}); });
+  const outside = new Away(keep, { relay, first: firstWait, ...(Socket ? { Socket } : {}), changed: () => home.push(), leave: me => drop(me),
+    enter: (p, { send, end }) => { const me = { send, end, ip: null, local: false, kid: p.kid || null, phone: p.id, beat: null }; streams.add(me); if (!me.kid) home.watch(1); try { me.send(see(me)); } catch { queueMicrotask(() => drop(me)); } return me; },
+    act: (p, b) => run(b, { kid: p.kid || null, phone: p.id }) });
+  notes.far = n => outside.note(n);
+  home.on('kidnote', n => { outside.note(n, n.pid).catch(() => {}); });
+  let shield = null;
   if (canAutostart) autostart().then(x => { withWindows = x; home.push(); }).catch(() => {});
   const phoneLink = () => lan() && phone ? `http://${lan()}:${phone.address().port}/#${keep.d.phoneKey}` : null;
   const at = (ip, p, page = '', key = keep.d.phoneKey) => `http://${ip}:${p}/${page}#${key}`;
   const farLink = () => away ? at(away.ip, away.srv.address().port) : null;
-  const drop = s => { clearInterval(s.beat); if (streams.delete(s) && !s.kid) home.watch(-1); try { s.res.end(); } catch {} };
+  const drop = s => { clearInterval(s.beat); if (streams.delete(s) && !s.kid) home.watch(-1); try { s.end(); } catch {} };
   const see = (s, base = null) => {
-    if (s.kid) return JSON.stringify({ ...home.family.kidView(s.kid), version: VERSION });
+    if (s.kid) return { ...home.family.kidView(s.kid), version: VERSION, ...(s.phone ? { push: outside.pushView(s.phone) } : {}) };
     const v = base || home.view(s.ip), mine = base ? (v.devices?.find(d => d.ip && d.ip === s.ip)?.id || null) : v.mine;
-    return JSON.stringify({ ...v, mine, version: VERSION, speedTest: speed.view, update: s.local ? updates.view : undefined, push: s.local ? notes.phone : undefined, far: s.local ? { found: !!(away || far()), link: farLink() } : undefined, local: s.local, autostart: s.local ? withWindows : undefined, phone: s.local ? { on: !!phone, link: phoneLink() } : undefined });
+    return { ...v, mine, version: VERSION, speedTest: speed.view, shield, away: { ...outside.view(), pairing: s.local ? outside.pairView : undefined, me: s.phone || '' }, webPush: s.phone ? outside.pushView(s.phone) : undefined, update: s.local ? updates.view : undefined, push: s.local ? notes.phone : undefined, far: s.local ? { found: !!(away || far()), link: farLink() } : undefined, local: s.local, autostart: s.local ? withWindows : undefined, phone: s.local ? { on: !!phone, link: phoneLink() } : undefined };
   };
   const broadcast = (speedOnly = false) => {
     if (!speedOnly) cachedBase = null;
@@ -64,7 +74,7 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
     const base = needFull ? (speedOnly && cachedBase ? cachedBase : (cachedBase = home.view())) : null;
     for (const s of live) {
       if (speedOnly && s.kid) continue;
-      try { s.res.write(`data: ${see(s, base)}\n\n`); } catch { drop(s); }
+      try { s.send(see(s, base)); } catch { drop(s); }
     }
   };
   home.on('change', () => broadcast(false));
@@ -93,7 +103,7 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
     saveScene: b => home.saveScene(b.scene || b),
     deleteScene: b => home.deleteScene(b.id),
     savePerson: b => home.savePerson(b.person || b),
-    deletePerson: b => home.deletePerson(b.id),
+    deletePerson: b => { const r = home.deletePerson(b.id); outside.forgetKid(b.id); return r; },
     saveSchedule: b => home.saveSchedule(b.schedule || b),
     toggleSchedule: b => home.toggleSchedule(b.id, !!b.enabled),
     deleteSchedule: b => home.deleteSchedule(b.id),
@@ -109,9 +119,19 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
     kidLink: async (b, local) => {
       if (!phone) { requireLocal(local); await setPhone(true); }
       const key = home.family.kidKey(b.id, !!b.fresh);
-      if (b.fresh) for (const s of [...streams]) if (s.kid === b.id) s.res.end();
+      if (b.fresh) for (const s of [...streams]) if (s.kid === b.id && !s.phone) s.end();
       return { link: at(lan(), phone.address().port, 'kid.html', key) };
     },
+    // Phones that reach the home from anywhere. A new parent's phone is let in only from the computer itself.
+    pairPhone: (b, local) => { const kid = b.kid ? home.family.person(String(b.kid)) : null; if (!kid) requireLocal(local); return outside.pair({ name: b.name || (kid ? kid.name : ''), kid: kid?.id || '' }); },
+    pairEnd: () => { outside.stopPair(); home.push(); return true; },
+    awayOn: (b, local) => { requireLocal(local); return outside.setOn(!!b.on); },
+    phoneName: b => outside.rename(String(b.id), b.name),
+    phoneOut: b => outside.remove(String(b.id)),
+    pushTry: (b, local, ip, phone) => outside.try(phone, keep.d.prefs.lang === 'en'),
+    filterCheck: async () => { shield = { state: await filter(home.me?.router), at: Date.now() }; home.push(); return shield; },
+    saveTask: b => home.family.saveTask(b.task || b),
+    deleteTask: b => home.family.deleteTask(b.id),
     push: async (b, local) => { requireLocal(local); const r = notes.setPhone(!!b.on, !!b.fresh); home.push(); return r; },
     pushTest: async (b, local) => { requireLocal(local); return notes.post(keep.d.prefs.lang === 'en' ? 'It works. This is how messages from home will look.' : 'Λειτουργεί. Έτσι θα έρχονται τα μηνύματα από το σπίτι.'); },
     look: () => { home.look(); return true; },
@@ -135,7 +155,7 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
     forget: (b, local) => { requireLocal(local); return home.forget(b.target === 'mesh' ? 'mesh' : 'primary').then(() => true); },
     phone: async (b, local) => {
       requireLocal(local);
-      if (b.fresh) { keep.d.phoneKey = crypto.randomBytes(16).toString('base64url'); for (const s of [...streams]) if (!s.local && !s.kid) s.res.end(); }
+      if (b.fresh) { keep.d.phoneKey = crypto.randomBytes(16).toString('base64url'); for (const s of [...streams]) if (!s.local && !s.kid && !s.phone) s.end(); }
       await setPhone(!!b.on);
       return { link: phoneLink() };
     },
@@ -146,7 +166,17 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
   home.on('moved', async () => { if (phone) { await setPhone(false); await setPhone(true).catch(e => console.error('phone:', e.code)); } });
 
   // What a child's key may do: look at its own time and ask for more. Nothing else.
-  const kidActs = { ask: (b, kid) => home.family.ask(kid, b.minutes, b.why).minutes };
+  const kidActs = { ask: (b, kid) => home.family.ask(kid, b.minutes, b.why).minutes, taskDone: (b, kid) => home.family.taskDone(kid, String(b.id)), pushTry: (b, kid, phone) => outside.try(phone, keep.d.prefs.lang === 'en') };
+  // Every order goes through here, from the computer, from the Wi-Fi and from outside.
+  async function run(b, { local = false, ip = null, kid = null, phone: from = null } = {}) {
+    try {
+      const list = kid ? kidActs : acts, f = Object.hasOwn(list, b.act) && list[b.act]; if (!f) return { code: 400, o: { error: 'act' } };
+      return { code: 200, o: { ok: true, result: kid ? await f(b, kid, from) : await f(b, local, ip, from) } };
+    } catch (e) {
+      if (!e.code) console.error(e);
+      return { code: 409, o: { error: e.code || 'failed', left: e.left, missed: e.missed, why: local && !/^(password|locked)$/.test(e.code || '') ? String(e.message || '').slice(0, 80) : undefined } };
+    }
+  }
   const handler = (local, own = () => `${lan()}:${phone?.address()?.port}`) => (q, s) => {
     const send = (c, o, h = {}) => { s.writeHead(c, { ...SAFE, 'Content-Type': 'application/json; charset=utf-8', ...h }); s.end(JSON.stringify(o)); };
     // Only our own addresses may ask: this keeps other web pages (and tricks with names) away from the switch.
@@ -162,11 +192,11 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
       if (url.pathname === '/api/version' && q.method === 'GET') return send(200, { version: VERSION });
       if (url.pathname === '/api/live' && q.method === 'GET') {
         s.writeHead(200, { ...SAFE, 'Content-Type': 'text/event-stream' });
-        const me = { res: s, ip, local, kid, beat: null }; streams.add(me); if (!kid) home.watch(1);
+        const me = { send: o => s.write(`data: ${JSON.stringify(o)}\n\n`), end: () => s.end(), ip, local, kid, beat: null }; streams.add(me); if (!kid) home.watch(1);
         me.beat = setInterval(() => { try { s.write(': \n\n'); } catch { drop(me); } }, 15000);
         me.beat.unref?.();
         s.on('close', () => drop(me));
-        try { s.write(`data: ${see(me)}\n\n`); } catch { drop(me); }
+        try { me.send(see(me)); } catch { drop(me); }
         return;
       }
       if (url.pathname === '/api/do' && q.method === 'POST') {
@@ -174,18 +204,8 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
         q.on('data', c => { if (big) return; t += c; if (t.length > 131072) { big = true; send(413, { error: 'invalid' }); q.destroy(); } });
         q.on('end', async () => {
           if (big) return;
-          try {
-            const b = JSON.parse(t), list = kid ? kidActs : acts, f = Object.hasOwn(list, b.act) && list[b.act];
-            if (!f) return send(400, { error: 'act' });
-            send(200, { ok: true, result: kid ? await f(b, kid) : await f(b, local, ip) });
-          } catch (e) {
-            send(e instanceof SyntaxError ? 400 : 409, {
-              error: e.code || 'failed',
-              left: e.left, missed: e.missed,
-              why: local && !/^(password|locked)$/.test(e.code || '') ? String(e.message || '').slice(0, 80) : undefined,
-            });
-            if (!e.code) console.error(e);
-          }
+          let b; try { b = JSON.parse(t); } catch { return send(400, { error: 'failed' }); }
+          const r = await run(b || {}, { local, ip, kid }); send(r.code, r.o);
         });
         return;
       }
@@ -209,7 +229,7 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
     if (on === !!phone) return;
     if (!on) {
       const p = phone; phone = null;
-      for (const s of [...streams]) if (!s.local) s.res.end();
+      for (const s of [...streams]) if (!s.local && !s.phone) s.end();
       p.close(); p.closeAllConnections?.(); setFar(false);
     } else {
       const ip = lan(); if (!ip) throw Object.assign(new Error('nonet'), { code: 'nonet' });
@@ -231,9 +251,9 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
   const lookNew = setInterval(() => { updates.daily().then(yes => { if (yes) { home.push(); home.notify('update', ['Νέα έκδοση του Διακόπτη', 'A new version of Homeswitch'], [`Βγήκε η ${updates.found.version}. Μπαίνει με ένα πάτημα, από τις Ρυθμίσεις.`, `Version ${updates.found.version} is out. One press in Settings installs it.`]); } }).catch(() => {}); }, 60000); lookNew.unref();
   return {
     listen: () => new Promise((ok, no) => { main.once('error', no); main.listen(port, '127.0.0.1', () => ok(main.address().port)); }),
-    setPhone, phoneLink,
+    setPhone, phoneLink, outside,
     farLink,
-    close: () => { speed.stop(); clearInterval(lookFar); clearInterval(lookNew); away?.srv.close(); away?.srv.closeAllConnections?.(); for (const s of [...streams]) drop(s); main.close(); main.closeAllConnections?.(); phone?.close(); phone?.closeAllConnections?.(); },
+    close: () => { outside.stop(); speed.stop(); clearInterval(lookFar); clearInterval(lookNew); away?.srv.close(); away?.srv.closeAllConnections?.(); for (const s of [...streams]) drop(s); main.close(); main.closeAllConnections?.(); phone?.close(); phone?.closeAllConnections?.(); },
   };
 }
 
@@ -244,6 +264,7 @@ export async function begin({ port = Number(process.env.PORT) || 8795, makersFil
   await home.start();
   if (keep.d.phone || process.env.PHONE === '1') await s.setPhone(true).catch(e => console.error('phone:', e.code));
   if (process.env.PHONE === '1' && s.phoneLink()) console.log('open on a phone of this Wi-Fi: ' + s.phoneLink());
+  s.outside.start();
   process.once('SIGINT', bye); process.once('SIGTERM', bye);
   return { home, server: s, port: p };
 }

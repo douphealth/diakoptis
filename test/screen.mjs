@@ -30,7 +30,7 @@ const probe = async (signal, report) => {
   if (tests === 1) await new Promise((ok, no) => signal.addEventListener('abort', () => no(signal.reason), { once: true }));
   return { down: 124.5, up: 20.1, ping: 18 };
 };
-const srv = serve(home, keep, { port: 0, phonePort: 0, measure: probe, lan: () => '127.0.0.1', notes: { tell: async () => {}, phone: { on: false } } }), port = await srv.listen(); await home.start(); const url = `http://127.0.0.1:${port}/`;
+const srv = serve(home, keep, { port: 0, phonePort: 0, relay: '', measure: probe, lan: () => '127.0.0.1', notes: { tell: async () => {}, phone: { on: false } } }), port = await srv.listen(); await home.start(); const url = `http://127.0.0.1:${port}/`;
 const b = await puppeteer.launch({ executablePath: chrome, headless: true, args: ['--no-first-run', '--lang=el'] }), errs = [];
 const open = async (w, h, extra = {}) => { const c = await b.createBrowserContext(), p = await c.newPage(); p.on('pageerror', e => errs.push(e.message)); p.on('console', m => { if (m.type() === 'error' && !/409/.test(m.text())) errs.push(m.text()); }); await p.setViewport({ width: w, height: h, deviceScaleFactor: 1, ...extra }); return p; };
 const p = await open(390, 844, { deviceScaleFactor: 2, isMobile: true, hasTouch: true });

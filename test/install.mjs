@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -13,6 +14,8 @@ const ver = d => JSON.parse(fs.readFileSync(path.join(d, 'package.json'), 'utf8'
 // Done when the command itself ends: the program it started stays, and may still hold the command's output open.
 const run = (f, a, env) => new Promise(k => { let out = '', err = ''; const p = spawn(f, a, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NO_OPEN: '1', ...env } }), stop = setTimeout(() => p.kill(), 50000); p.stdout.on('data', d => out += d); p.stderr.on('data', d => { out += d; err += d; }); p.on('error', e => k({ code: e.code, out, err })); p.on('exit', (code, sig) => { clearTimeout(stop); setTimeout(() => { p.stdout.destroy(); p.stderr.destroy(); k({ code: sig || code, out, err }); }, 100); }); });
 
+// Three doors nobody else on this computer uses right now.
+const DOORS = await Promise.all([0, 1, 2].map(() => new Promise(ok => { const n = net.createServer().listen(0, '127.0.0.1', () => { const { port } = n.address(); setTimeout(() => n.close(() => ok(port)), 50); }); })));
 function story(name, port) {
   const at = path.join(tmp, name), from = path.join(at, 'Λήψεις'), to = path.join(at, 'Πρόγραμμα'), icons = path.join(at, 'icons'), env = { PORT: String(port), HOME_REMOTE_DATA: path.join(at, 'data'), TEMP: at, TMP: at };
   for (const d of [from, to, icons]) fs.mkdirSync(d, { recursive: true }); for (const p of PARTS) for (const d of [from, to]) fs.cpSync(path.join(root, p), path.join(d, p), { recursive: true });
@@ -26,7 +29,7 @@ function story(name, port) {
 
 // A file the computer refuses (an antivirus, for one) must not leave half a program behind.
 async function refused() {
-  const s = story('refused', 8821), who = os.userInfo().username, was = fs.readFileSync(path.join(s.to, 'src/server.mjs'));
+  const s = story('refused', DOORS[0]), who = os.userInfo().username, was = fs.readFileSync(path.join(s.to, 'src/server.mjs'));
   await run('icacls.exe', [s.server, '/deny', `${who}:(RD)`]);
   const [no, fresh] = await Promise.all([s.install(s.to, '-NoStart'), s.install(path.join(s.at, 'fresh'), '-NoStart')]); await run('icacls.exe', [s.server, '/remove:d', who]);
   is('a refused file: says which, and the old version stays whole', [no.code, /src\\server\.mjs/.test(no.out), ver(s.to), was.equals(fs.readFileSync(path.join(s.to, 'src/server.mjs'))), fs.existsSync(s.old)], [1, true, V, true, false]);
@@ -36,7 +39,7 @@ async function refused() {
 }
 // The new version is whole but does not start: the one before it answers. The next good one takes over from it while it runs.
 async function silent() {
-  const s = story('silent', 8822), good = fs.readFileSync(s.server); fs.writeFileSync(s.server, 'throw new Error("no");\n');
+  const s = story('silent', DOORS[1]), good = fs.readFileSync(s.server); fs.writeFileSync(s.server, 'throw new Error("no");\n');
   const back = await s.install(s.to); is('a new version that does not start gives its place back', [back.code, await s.version(), ver(s.to)], [1, V, V]);
   // The same program under its other name.
   const [mine] = fs.readdirSync(s.icons), twin = mine === 'Homeswitch.lnk' ? 'Διακόπτης.lnk' : 'Homeswitch.lnk'; fs.copyFileSync(path.join(s.icons, mine), path.join(s.icons, twin));
@@ -46,9 +49,9 @@ async function silent() {
 }
 // The icon of a broken program explains itself.
 async function icon() {
-  const s = story('icon', 8823), help = path.join(s.at, 'homeswitch-help.html'), seen = [], look = async find => { const r = await s.icon(); let h = ''; try { h = fs.readFileSync(help, 'utf8'); fs.rmSync(help); } catch {} seen.push([r.code, r.err.split(':')[0], h.includes(find)]); };
+  const s = story('icon', DOORS[2]), help = path.join(s.at, 'homeswitch-help.html'), seen = [], look = async find => { const r = await s.icon(); let h = ''; try { h = fs.readFileSync(help, 'utf8'); fs.rmSync(help); } catch {} seen.push([r.code, r.err.split(':')[0], h.includes(find)]); };
   for (const f of ['server.mjs', 'home.mjs']) { const p = path.join(s.to, 'src', f); fs.renameSync(p, p + '.x'); await look(`<b>${f}</b>`); fs.renameSync(p + '.x', p); }
-  const o = http.createServer((q, a) => a.end('another program')); await new Promise(k => o.listen(8823, '127.0.0.1', k)); await look('8823'); o.closeAllConnections(); await new Promise(k => o.close(k));
+  const o = http.createServer((q, a) => a.end('another program')); await new Promise(k => o.listen(DOORS[2], '127.0.0.1', k)); await look(String(DOORS[2])); o.closeAllConnections(); await new Promise(k => o.close(k));
   is('the icon says what is wrong: a missing file, a missing part, a taken port', seen, [[1, 'lost', true], [1, 'lost', true], [1, 'busy', true]]);
 }
 if (process.platform === 'win32') await Promise.all([refused(), silent(), icon()].map(p => p.catch(e => is('no surprise: ' + e.message, false))));

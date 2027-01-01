@@ -89,6 +89,13 @@ assert.equal(kid().time.left, 30, 'a gift after the end counts from now');
 assert.ok(lastView.devices.filter(d => d.owner === 'p-nikos' && d.online).every(d => !d.blocked), 'and opens the devices again');
 assert.match((await demo.act('kidLink', { id: 'p-nikos' })).link, /^kid\.html/);
 
+await demo.act('saveTask', { task: { pid: 'p-nikos', name: 'Σκύλος βόλτα', minutes: 20 } });
+const nikos = () => lastView.people.find(p => p.id === 'p-nikos');
+assert.equal(nikos().tasks.length, 3); await demo.act('deleteTask', { id: nikos().tasks[2].id }); assert.equal(nikos().tasks.length, 2);
+await demo.act('savePerson', { person: { id: 'p-nikos', name: 'Νίκος', limit: { on: true, week: 120, weekend: 180, days: [10, 11, 12, 13, 14, 15, 16] } } });
+assert.ok(nikos().week.days.every(x => x.limit === 10 + x.w), 'every day has its own limit');
+await demo.act('savePerson', { person: { id: 'p-nikos', name: 'Νίκος', limit: { on: true, week: 120, weekend: 180 } } });
+
 const h = await demo.act('health');
 assert.equal(h.routerOk, true);
 const b = await demo.act('exportBackup');
@@ -111,7 +118,7 @@ for (const r of ROOM_ORDER) {
 }
 
 // 4. Verify all relative ES imports in web/*.js resolve and all $('#id') targets exist in HTML or app.js
-for (const f of ['app.js', 'house.js', 'draw.js', 'demo.js', 'link.js', 'family.js', 'guide.js', 'kid.js', 'days.js', 'order.js', 'say.js', 'rooms.js', 'makes.js', 'settings.js', 'next.js', 'when.js', 'traffic.js', 'planner.js']) {
+for (const f of ['app.js', 'house.js', 'draw.js', 'demo.js', 'link.js', 'family.js', 'guide.js', 'kid.js', 'days.js', 'order.js', 'say.js', 'rooms.js', 'makes.js', 'settings.js', 'next.js', 'when.js', 'traffic.js', 'planner.js', 'phones.js', 'install.js', 'join.js', 'remote.js', 'seal.js']) {
   const src = fs.readFileSync(new URL(`../web/${f}`, import.meta.url), 'utf8');
   for (const m of src.matchAll(/(?:from|import\()\s*['"](\.\/[^'"]+)['"]/g)) {
     assert.ok(fs.existsSync(new URL(`../web/${m[1].slice(2)}`, import.meta.url)), `${f} imports missing file: ${m[1]}`);

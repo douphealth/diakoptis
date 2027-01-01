@@ -1,6 +1,6 @@
 # Homeswitch (Διακόπτης)
 
-**Close and open the internet of any device at home, from one screen.** See who is on the Wi-Fi, switch a device, a room or the whole house, give each child a daily time, set schedules. It runs on your own computer and talks straight to your router. No account, no cloud, no subscription.
+**Close and open the internet of any device at home, from one screen.** See who is on the Wi-Fi, switch a device, a room or the whole house, give each child a daily time, set schedules. Control it from your phone wherever you are. It runs on your own computer and talks straight to your router. No account, no subscription.
 
 [Ελληνικά](README.el.md) · [Website](https://diakoptis.pages.dev/en/) · [Try it in the browser](https://diakoptis.pages.dev/demo/) with an invented house
 
@@ -19,6 +19,16 @@ You need a computer that stays on, connected to the home network.
 **If the antivirus stops the installation**, the version you had stays as it was and you are told which file was refused. Restart and open `Start` again. If it happens again, allow only the folder `%LOCALAPPDATA%\Programs\Diakoptis` in the antivirus. Do not turn it off, and do not add an exception for PowerShell or Node.
 
 It opens in the browser, finds your router and tells you where its password is. You type it once. There is nothing to `npm install`.
+
+## On your phone, from anywhere
+
+1. On the home computer press **On phone** and then **New phone**.
+2. Scan the QR code with the phone. On an iPhone, first add the page to the Home Screen, then type the 12-character code in the new icon.
+3. It opens in its own window, like any app. The same works on another Windows or Mac computer: open <https://diakoptis.pages.dev/app/> and type a code.
+
+Each code works once, for ten minutes, for one device. You can remove a phone at any moment. A child's phone gets only the child's page. There is nothing in the app stores; it installs from the browser. On iPhone, notifications need iOS 16.4 or newer and the icon on the Home Screen.
+
+The home computer has to be on and online. If it is not, the app says so, and what is closed in the router stays closed.
 
 ## Which routers
 
@@ -48,7 +58,10 @@ TVs: Android TV and Google TV on and off, Samsung of 2014 and 2015 off (both tri
 - **Only for a while**: open something closed for one hour, or close it in ten minutes. Every press can be undone.
 - **Write what you want** (`Ctrl K`): "close the tablet in 10 minutes", "Nick +30", "close the TV every night from 10 until 7". It shows what it understood first. A word it does not know stops it; it never guesses.
 - **Your rooms**: up to twelve, with your own names and pictures.
-- **Time for each child**: different on weekdays and weekends, with a page where the child sees what is left and asks for more.
+- **Time for each child**: for weekdays and weekends or for each day, with a page where the child sees what is left and asks for more. A warning comes ten minutes before the end.
+- **Tasks that earn time**: the child presses “Done”, you say yes, the minutes are added. Once a day each.
+- **Notifications** on your phone when a child asks, a stranger joins or the internet drops, and a family summary on Sunday evening.
+- **Adult-site filter**: checks whether your network has one and shows how to set it in the router (Cloudflare 1.1.1.1 for Families).
 - **One-tap scenes, schedules, a week in plain words, messages** when the internet drops or a stranger joins.
 - **It notices habits**: the same device closed by hand around the same hour on three days, and it offers to do it by itself. It decides this on your computer.
 - **Why is this closed?** Every device says who or what closed it, since when, and when it opens, with its last seven days.
@@ -73,6 +86,10 @@ TVs: Android TV and Google TV on and off, Samsung of 2014 and 2015 off (both tri
 - The saved password of the router is sent only inside a home the program knows. With a laptop in another place it asks you first.
 - On OpenWrt, a wired device that is in the middle of a video may play on for a little after you close it, unless the package `conntrack` is installed.
 
+## What it does not do
+
+It works at the router, so it sees devices, not apps. It cannot close one specific app, approve app downloads or show where a phone is. For those on an Android phone use Google Family Link next to it; Google does not let other programs control Family Link.
+
 ## Privacy
 
 Passwords, names and devices stay on your computer. On Windows the passwords are locked with your Windows account. Nothing goes out unless you switch it on:
@@ -80,9 +97,12 @@ Passwords, names and devices stay on your computer. On Windows the passwords are
 | Option, off at first | What goes out |
 |---|---|
 | Speed test | Only when initiated, up to 60 MB of test payload exchanged with [Cloudflare](https://speed.cloudflare.com/), which sees your public IP. The demo uses a simulation. |
-| Messages on the phone | Short messages through [ntfy.sh](https://ntfy.sh), without names of people or devices |
+| A phone connected from anywhere | What you see and press, encrypted end to end between your home and your phone, through a relay at Cloudflare. The relay sees the public IP addresses, the times and the sizes, and cannot read the content. Keys stay on the two devices. |
+| Filter check | When you press it, one DNS question for a test name, through the DNS of your home |
+| Notifications of the app | Encrypted for your phone, through the push service of its browser (Google, Apple, Mozilla or Microsoft) |
+| Messages with ntfy | Short messages through [ntfy.sh](https://ntfy.sh), without names of people or devices |
 | Look for a new version by itself | Once a day, one request for `version.json` on the website |
-| Control from outside | Through your own [Tailscale](https://tailscale.com). No port is opened on the router |
+| Control through Tailscale, instead of the relay | Through your own [Tailscale](https://tailscale.com). No port is opened on the router |
 
 ## For developers
 
@@ -91,8 +111,10 @@ Passwords, names and devices stay on your computer. On Windows the passwords are
 | `node start.mjs` | Starts the program at `http://127.0.0.1:8795/` (`?demo=1` for the invented house) |
 | `npm test` | Every test that needs no browser |
 | `node test/screen.mjs <pictures> <folder with puppeteer-core>` | A walk through the real screen with invented routers |
+| `node test/app-screen.mjs <pictures> <folder with puppeteer-core> <ws relay>` | The same for the installed app, through a relay that runs locally |
+| `npx wrangler deploy -c relay/wrangler.jsonc` | Puts your own relay online. Write its address as `relay` in `package.json` and build the site again. `HOME_RELAY=off` turns the relay off |
 | `node build.mjs` | Makes `dist/`: the website, the demo and the Windows zip |
 
-`src/` is the program, `web/` its screen, `site/` the website. Plain JavaScript, no dependencies. See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/ROUTERS.md](docs/ROUTERS.md).
+`src/` is the program, `web/` its screen, `relay/` the relay, `site/` the website. Plain JavaScript, no dependencies. See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/ROUTERS.md](docs/ROUTERS.md).
 
 Parts by others: [NOTICE.md](NOTICE.md). An independent program, not connected with the companies that make the routers and TVs.

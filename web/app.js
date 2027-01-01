@@ -4,10 +4,14 @@ import { House } from './house.js';
 import { makeTraffic, available, mbps } from './traffic.js';
 import { makePlanner } from './planner.js';
 import { Link } from './link.js';
+import { Remote, forgetHome } from './remote.js';
+import { welcome } from './join.js';
 import { makeFamily, COLORS } from './family.js';
 import { makeGuide } from './guide.js';
 import { makeOrder } from './order.js';
 import { makeSettings } from './settings.js';
+import { makePhones } from './phones.js';
+import { APP } from './install.js';
 import { LOOKS } from './rooms.js';
 import { comes, LINE, why } from './next.js';
 import { flat } from './say.js';
@@ -147,6 +151,8 @@ const WRONG = {
   update: ['Η νέα έκδοση δεν κατέβηκε σωστά, οπότε δεν άλλαξα τίποτα. Δοκίμασε ξανά αργότερα.', 'The new version did not arrive properly, so I changed nothing. Try again later.'],
   newest: ['Έχεις ήδη την πιο καινούρια.', 'You already have the newest.'],
   busy2: ['Μπαίνει ήδη.', 'Already installing.'],
+  act: ['Το πρόγραμμα στον υπολογιστή είναι παλιότερο. Βάλε τη νέα έκδοση από τις Ρυθμίσεις του.', 'The program on the computer is older. Install the new version from its Settings.'],
+  phones: ['Υπάρχουν ήδη 20 κινητά. Βγάλε πρώτα κάποιο.', 'There are already 20 phones. Remove one first.'],
   failed: ['Κάτι πήγε στραβά. Δοκίμασε ξανά.', 'Something went wrong. Try again.'],
 };
 const wrong = e => t(WRONG[e?.error] || WRONG.failed);
@@ -601,6 +607,9 @@ function paintNow() {
   const prog = $('#progress');
   put1(prog, v.progress ? `<div class="prog-bar"><div class="prog-top"><span>${esc(v.progress.label || t(v.progress.on ? ['Ανοίγω συσκευές…', 'Opening devices…'] : ['Κλείνω συσκευές…', 'Closing devices…']))}</span><span>${v.progress.done} / ${v.progress.total}</span></div><div class="prog-track"><div class="prog-fill" style="width:${Math.max(8, Math.round(v.progress.done / Math.max(1, v.progress.total) * 100))}%"></div></div></div>` : '');
 
+  // Away from a home that does not answer, the switches rest: nothing here pretends to work.
+  if (APP) for (const s of ['master', 'scenes', 'rooms', 'groups', 'who', 'family', 'order', 'next', 'house']) { const el = $('#' + s); if (el && el.inert !== !!down) el.inert = !!down; }
+
   // Router login / dual-router / error notice
   const no = $('#notice');
   const meshNeedsLogin = !!(v.mesh?.found && !v.mesh.ready && v.local !== false && !v.demo);
@@ -640,8 +649,9 @@ function paintNow() {
       nonet: box(['Ο υπολογιστής δεν είναι στο Wi-Fi', 'This computer is not on the Wi-Fi'], ['Σύνδεσέ τον στο δίκτυο του σπιτιού και άνοιξε ξανά τον Διακόπτη.', 'Connect it to the home network and open Homeswitch again.']),
       noblock: box(['Το router δεν δέχεται να κλείσει συσκευές', 'The router does not cut devices'], ['Βλέπω ποιος είναι στο σπίτι, αλλά δεν βρήκα λίστα αποκλεισμού σε αυτό το router.', 'I can see who is home, but found no block list on this router.']),
       behind: !/deco/i.test(v.router.between || 'deco') ? box([`Το ${v.router.between} κρύβει τις συσκευές`, `${v.router.between} hides the devices`], ['Συνδέθηκα στο κεντρικό router, αλλά ανάμεσα υπάρχει δεύτερο. Στη σελίδα του βάλε το σε λειτουργία Access Point (ή Bridge), και θα φανούν όλες.', 'I am connected to the main router, but there is a second one in between. On its page switch it to Access Point (or Bridge) mode and every device will show up.']) : box([`Το ${v.router.between || 'δεύτερο router'} κρύβει τις συσκευές`, `The ${v.router.between || 'second router'} hides the devices`], ['Συνδέθηκα στο κεντρικό router. Για να κλείνει κάθε συσκευή, βάλε το Deco σε λειτουργία Access Point:', 'Connected to the main router. Switch your Deco to Access Point mode so every device is visible:'], `<ol class="why"><li>${esc(t(['Άνοιξε την εφαρμογή Deco στο κινητό.', 'Open the Deco app on your phone.']))}</li><li>${esc(t(['Πάτα', 'Tap']))} <b>More</b> → <b>Advanced</b> → <b>Operation Mode</b>.</li><li>${esc(t(['Διάλεξε', 'Choose']))} <b>Access Point</b> ${esc(t(['και πάτα', 'and tap']))} <b>Save</b>.</li></ol>`),
-      'down-away': box(['Χάθηκε η σύνδεση με το σπίτι', 'Lost connection to the house'], ['Ξαναδοκιμάζω αυτόματα. Ο υπολογιστής πρέπει να είναι ανοιχτός και το κινητό στο Wi-Fi.', 'Reconnecting automatically. Keep the computer on and your phone on home Wi-Fi.']),
-      'down-key': box(['Αυτό το κινητό δεν έχει άδεια', 'This phone has no permission'], ['Σκάναρε ξανά τον κωδικό QR από τον υπολογιστή, στο κουμπί «Στο κινητό».', 'Scan the QR code on the computer again under “On phone”.']),
+      'down-home': box(['Το σπίτι δεν απαντά', 'The home is not answering'], ['Ο υπολογιστής του σπιτιού είναι κλειστός ή χωρίς ίντερνετ. Μόλις γυρίσει, συνδέομαι μόνος μου. Ό,τι είναι κλειστό στο router μένει κλειστό.', 'The home computer is off or has no internet. I connect by myself as soon as it is back. What is closed on the router stays closed.']),
+      'down-away': APP ? box(['Δεν έχω σύνδεση', 'No connection'], ['Έλεγξε το ίντερνετ του κινητού. Ξαναδοκιμάζω μόνος μου.', 'Check the internet of this phone. I keep trying by myself.']) : box(['Χάθηκε η σύνδεση με το σπίτι', 'Lost connection to the house'], ['Ξαναδοκιμάζω αυτόματα. Ο υπολογιστής πρέπει να είναι ανοιχτός και το κινητό στο Wi-Fi.', 'Reconnecting automatically. Keep the computer on and your phone on home Wi-Fi.']),
+      'down-key': APP ? box(['Αυτό το κινητό αφαιρέθηκε', 'This phone was removed'], ['Για να ξαναμπεί, πάτα «Στο κινητό» στον υπολογιστή του σπιτιού και γράψε τον νέο κωδικό.', 'To come back, press “On phone” on the home computer and type the new code.'], `<button class="btn" type="button" data-rejoin>${esc(t(['Γράψε κωδικό', 'Type a code']))}</button>`) : box(['Αυτό το κινητό δεν έχει άδεια', 'This phone has no permission'], ['Σκάναρε ξανά τον κωδικό QR από τον υπολογιστή, στο κουμπί «Στο κινητό».', 'Scan the QR code on the computer again under “On phone”.']),
     }[kind] || '';
     if (['password', 'login-mesh-first', 'login-mesh-extra', 'login-primary-extra'].includes(kind)) {
       const target = $('#login').dataset.target || 'primary';
@@ -677,7 +687,7 @@ function paintNow() {
   const nat = v.mesh?.natDetected;
   const extraNew = newDevs.length > 1 && !paint.showUnknown;
   const alertsHtml = [
-    ...fam.alerts(),
+    ...fam.alerts(), down ? '' : phones.card(),
     newDevs.length > 1 ? `<button type="button" class="new-summary" aria-expanded="${!extraNew}" data-show-new>${I.shield}<span>${esc(t([`${newDevs.length} νέες συσκευές`, `${newDevs.length} new devices`]))}</span>${esc(t(extraNew ? ['Έλεγχος', 'Review'] : ['Κλείσιμο', 'Hide']))} ${I.next}</button>` : '',
     ...(extraNew ? [] : newDevs).map(d => `<div class="alert-card new-dev"><div class="alert-head"><span class="alert-ico">${d.guardBlocked ? I.shield : I.alert}</span><div><b>${esc(t(d.guardBlocked ? ['Άγνωστη συσκευή, κλειδώθηκε έξω', 'Unknown device, locked out'] : ['Νέα συσκευή στο Wi-Fi!', 'New device joined Wi-Fi!']))}</b><small>${esc(t(d.name))}${d.maker && !t(d.name).toLowerCase().includes(d.maker.toLowerCase()) ? ` · ${esc(d.maker)}` : ''}${d.ip ? ` · ${esc(d.ip)}` : ''}</small></div></div><div class="alert-btns">${d.guardBlocked ? `<button class="mini-btn mint" type="button" data-ack-allow="${d.id}">${esc(t(['Επίτρεψε & Άνοιξε', 'Allow & Unblock']))}</button>` : (whole && usable(d) ? `<button class="mini-btn brick" type="button" data-new-cut="${d.id}">${esc(t(['Κλείσε τώρα', 'Block now']))}</button>` : '')}<button class="mini-btn" type="button" data-card="${d.id}">${esc(t(['Ονόμασέ την', 'Name it']))}</button>${d.guardBlocked ? '' : `<button class="mini-btn mint" type="button" data-ack="${d.id}">${esc(t(['Εμπιστεύομαι', 'Trust']))}</button>`}</div></div>`),
     nat && whole ? `<div class="alert-card" id="away"><div class="alert-head"><span class="alert-ico">${I.wifi}</span><div><b>${esc(t(['Ο υπολογιστής είναι σε άλλο Wi-Fi', 'This computer is on another Wi-Fi']))}</b><small>${esc(t([`Από εδώ δεν βλέπω ούτε κλείνω τις ${nat.hiddenCount > 1 ? nat.hiddenCount + ' ' : ''}συσκευές του Deco. Χρειάζεται το Wi-Fi του Deco.`, `From here I cannot see or close the ${nat.hiddenCount > 1 ? nat.hiddenCount + ' ' : ''}devices of the Deco. It needs the Wi-Fi of the Deco.`]))}</small></div></div>${v.local && nat.back?.length ? `<div class="alert-btns">${nat.back.map(n => `<button class="btn" type="button" data-join="${esc(n)}">${esc(t([`Σύνδεση στο «${n}»`, `Join “${n}”`]))}</button>`).join('')}</div>` : ''}${nat.mac ? `<details class="away"><summary>${esc(t(nat.blocked ? ['Το Deco είναι κλειστό', 'The Deco is closed'] : ['Ή κλείσε ολόκληρο το Deco από εδώ', 'Or close the whole Deco from here']))}</summary><div class="alert-btns">${nat.blocked ? `<button class="mini-btn mint" type="button" data-mesh-gw="1">${esc(t(['Άνοιξε το Deco', 'Open the Deco']))}</button>` : `<button class="mini-btn" type="button" data-mesh-gw-m="60">${esc(t(['Για 1 ώρα', 'For 1 hour']))}</button><button class="mini-btn brick" type="button" data-mesh-gw="0">${esc(t(['Μέχρι να το ανοίξω', 'Until I open it']))}</button>`}</div></details>` : ''}</div>` : '',
@@ -934,7 +944,7 @@ const whyWrong = (target = 'primary') => {
 const sheet = $('#sheet'), shut = () => { if (sheet.open) sheet.close(); };
 sheet.addEventListener('close', () => {
   if (sheet.__pair) { wire.act('pairStop', { id: sheet.__pair }).catch(() => {}); sheet.__pair = null; }
-  if ($('#toast').parentNode === sheet) document.body.append($('#toast')); openId = null; hunt = null; house.pick(null); fam.closed(); guide.closed(); settings.closed();
+  if ($('#toast').parentNode === sheet) document.body.append($('#toast')); openId = null; hunt = null; house.pick(null); fam.closed(); guide.closed(); settings.closed(); phones.closed();
 });
 sheet.addEventListener('click', e => { if (e.target === sheet || e.target.closest('[data-x]')) shut(); });
 const show = html => {
@@ -950,7 +960,8 @@ const show = html => {
 $('#toast').addEventListener('click', e => { if (!e.target.closest('button')) $('#toast').hidden = true; });
 addEventListener('scroll', () => { tip.hidden = true; }, { passive: true });
 const xBtn = () => `<button class="x" type="button" data-x aria-label="${esc(t(T.close))}">${I.x}</button>`;
-const tools = { t, esc, I, art, ROOM, KIND, show: h => show(h), xBtn, say, toast, wrong, toggle, put1, usable, isOn, lives, clock, status, view: () => view, wire: () => wire };
+const tools = { t, esc, I, art, ROOM, KIND, show: h => show(h), xBtn, say, toast, wrong, toggle, put1, usable, isOn, lives, clock, status, view: () => view, wire: () => wire, wifiOnly: () => phone(), repaint: () => { if (view) paint(); } };
+const phones = makePhones(tools); tools.phones = phones;
 Object.assign(tools, { lang: () => L, theme: () => themeMode, put: (...a) => put(...a), openFor: (...a) => openFor(...a), closeIn: (...a) => closeIn(...a), plan: s => plan(s), remText, scene: id => runScene(id), give: (id, m) => fam.give(id, m), openSpeed: () => traffic.open() });
 const traffic = makeTraffic(tools);
 const fam = makeFamily(tools), guide = makeGuide(tools), order = makeOrder(tools), settings = makeSettings(tools);
@@ -1323,7 +1334,7 @@ async function pair(id) {
   };
 }
 
-/* ---- Phone Remote QR ---- */
+/* ---- Phone Remote QR, only inside the home Wi-Fi ---- */
 async function phone() {
   const p = view.phone || {};
   const head = `<header class="plain"><div><h2>${esc(t(['Άνοιξέ το στο κινητό', 'Open on your phone']))}</h2></div>${xBtn()}</header>`;
@@ -1397,7 +1408,9 @@ document.addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b || b.disabled) return;
   const s = b.dataset;
 
-  if (fam.click(s) || guide.click(s) || order.click(s) || settings.click(s)) return;
+  if (s.phNo) return phones.no(s.phNo);
+  if ('rejoin' in s) { forgetHome(); return location.reload(); }
+  if (phones.click(s) || fam.click(s) || guide.click(s) || order.click(s) || settings.click(s)) return;
   if (b.id === 'mapBtn') { expandedMap = !expandedMap; return paint(); }
   if ('showNew' in s) { paint.showUnknown = !paint.showUnknown; return paint(); }
   if ('speed' in s) return traffic.open();
@@ -1540,7 +1553,7 @@ document.addEventListener('click', async e => {
   if (s.do === 'health') { say(t(['Έλεγχος σύνδεσης…', 'Checking connection…']), 2500); wire.act('health').then(() => say(t(['Ο έλεγχος ολοκληρώθηκε.', 'Health check complete.']))).catch(x => say(wrong(x))); return; }
   if (s.do === 'forget') return wire.act('forget', { target: 'primary' }).catch(x => say(wrong(x)));
   if (s.do === 'forget-mesh') return wire.act('forget', { target: 'mesh' }).catch(x => say(wrong(x)));
-  if (s.do === 'phone') return phone();
+  if (s.do === 'phone') return phones.open();
   if (s.do === 'push') return pushModal();
   if (s.do === 'router-ip') return routerIpModal();
   if (s.do === 'export') return exportBackup();
@@ -1578,7 +1591,7 @@ function setLang(to) {
   house.shown = ''; // Refresh room labels cleanly
   paint();
 }
-$('#phoneBtn').onclick = phone;
+$('#phoneBtn').onclick = () => phones.open();
 
 // Live countdown ticker (ticks every second when visible, zero work in background tabs)
 setInterval(() => {
@@ -1598,7 +1611,7 @@ const got = v => {
     if (d.kind === 'console' && !/nintendo|switch/i.test(d.name.join() + d.maker)) d.art = 'gamepad';
   }
   traffic.track(v);
-  paint();
+  paint(); phones.live();
   hunting();
 };
 
@@ -1607,9 +1620,10 @@ if (DEMO) {
   const { Demo } = await import('./demo.js');
   wire = new Demo(got);
 } else {
-  wire = new Link(got, why => {
+  const lost = why => {
     down = why;
-    if (!view) view = { router: { ready: false, name: '' }, devices: [], people: [], scenes: [], schedules: [], log: [], down: 0, up: 0, local: !why || why !== 'key' };
+    if (!view || APP && why === 'key') view = { router: { ready: false, name: '' }, devices: [], people: [], scenes: [], schedules: [], log: [], down: 0, up: 0, local: !APP && (!why || why !== 'key') };
     paint();
-  });
+  };
+  if (APP) { const home = await welcome(); if (home.kid) location.replace('kid'); else wire = new Remote(got, lost); } else wire = new Link(got, lost);
 }

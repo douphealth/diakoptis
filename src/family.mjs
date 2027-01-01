@@ -12,26 +12,26 @@ const minutes = (n, top = FREE) => Math.max(0, Math.min(top, Math.round(Number(n
 // What was typed for a person becomes a clean limit, or nothing.
 export function cleanLimit(l) {
   if (!l || typeof l !== 'object') return undefined;
-  return { on: !!l.on, week: minutes(l.week ?? 120), weekend: minutes(l.weekend ?? 180) };
+  return { on: !!l.on, week: minutes(l.week ?? 120), weekend: minutes(l.weekend ?? 180), ...(Array.isArray(l.days) && l.days.length === 7 ? { days: l.days.map(n => minutes(n)) } : {}) }; // days: Sunday first, when every day has its own
 }
 
 export class Family {
   constructor(home) {
     this.home = home; this.hits = new Map(); this.busy = new Set(); this.last = 0;
     const d = home.keep.d;
-    for (const k of ['time', 'pass', 'kidKeys']) if (!d[k] || typeof d[k] !== 'object') d[k] = {};
-    if (!Array.isArray(d.asks)) d.asks = [];
+    for (const k of ['time', 'pass', 'kidKeys', 'warned']) if (!d[k] || typeof d[k] !== 'object') d[k] = {};
+    for (const k of ['asks', 'tasks']) if (!Array.isArray(d[k])) d[k] = [];
   }
   get d() { return this.home.keep.d; }
   get now() { return this.home.getNow().getTime(); }
   person(id) { const p = this.d.people.find(x => x.id === id); if (!p) throw fault('notfound'); return p; }
-  #day(key = dayKey(this.now)) { const r = this.d.time[key] ||= {}; for (const k of ['p', 'd', 'bonus', 'free', 'lim']) r[k] ||= {}; return r; }
+  #day(key = dayKey(this.now)) { const r = this.d.time[key] ||= {}; for (const k of ['p', 'd', 'bonus', 'free', 'lim', 'done']) r[k] ||= {}; return r; }
   // Someone has a limit today: then the house is looked at more often, so that the minutes are right.
   get counts() { return this.d.people.some(p => this.limitOf(p) !== null); }
 
   limitOf(p, t = this.now) {
     if (!p.limit?.on) return null;
-    const m = [0, 6].includes(weekday(t)) ? p.limit.weekend : p.limit.week;
+    const w = weekday(t), m = p.limit.days ? p.limit.days[w] : [0, 6].includes(w) ? p.limit.weekend : p.limit.week;
     return m >= FREE ? null : m;
   }
 
@@ -117,11 +117,44 @@ export class Family {
     this.home.keep.saveNow(); this.home.push();
     return a;
   }
-  lastAsk(pid) { const key = dayKey(this.now); return this.d.asks.find(a => a.pid === pid && a.day === key); }
+  lastAsk(pid) { const key = dayKey(this.now); return this.d.asks.find(a => a.pid === pid && a.day === key && !a.task); }
+
+  /* ---- small jobs that earn time: the parent writes them, the child says "done", the parent agrees ---- */
+  tasksOf(pid) { const done = this.#day().done; return this.d.tasks.filter(x => x.pid === pid).map(x => ({ id: x.id, name: x.name, minutes: x.minutes, state: done[x.id] || '' })); }
+  saveTask(b) {
+    const p = this.person(b?.pid), name = String(b.name || '').trim().slice(0, 40), n = minutes(b.minutes, 180), old = this.d.tasks.find(x => x.id === b.id && x.pid === p.id);
+    if (!name || !n || (!old && this.d.tasks.filter(x => x.pid === p.id).length >= 12)) throw fault('invalid');
+    const x = old || { id: 't-' + crypto.randomBytes(4).toString('hex'), pid: p.id }; Object.assign(x, { name, minutes: n }); if (!old) this.d.tasks.push(x);
+    this.home.keep.saveNow(); this.home.push(); return { id: x.id };
+  }
+  deleteTask(id) { const n = this.d.tasks.length; this.d.tasks = this.d.tasks.filter(x => x.id !== id); if (n === this.d.tasks.length) throw fault('notfound'); this.d.asks = this.d.asks.filter(a => a.task !== id || a.answer); this.home.keep.saveNow(); this.home.push(); return true; }
+  taskDone(pid, id) {
+    const p = this.person(pid), x = this.d.tasks.find(o => o.id === id && o.pid === pid), done = this.#day().done; if (!x) throw fault('notfound'); if (done[id] === 'ask' || done[id] === 'yes') throw fault('asked');
+    done[id] = 'ask'; this.d.asks.unshift({ id: 'a-' + crypto.randomBytes(5).toString('hex'), pid, task: id, name: x.name, minutes: x.minutes, why: 'task', at: Date.now(), day: dayKey(this.now) }); this.d.asks.length = Math.min(60, this.d.asks.length);
+    this.home.log('ask', `${p.name}: έκανε «${x.name}»`, `${p.name}: did “${x.name}”`);
+    this.home.notify('ask', [`${p.name}: έκανε «${x.name}»`, `${p.name} did “${x.name}”`], [`Να πάρει ${x.minutes} λεπτά;`, `Give ${x.minutes} minutes?`], ['Ένα παιδί τελείωσε μια δουλειά.', 'A child finished a task.']);
+    this.home.keep.saveNow(); this.home.push(); return true;
+  }
+
+  /* ---- a word before it is over, and the week on Sunday evening ---- */
+  #once(pid, tag) { if (this.d.warned[pid] === tag) return false; this.d.warned[pid] = tag; this.home.keep.save(); return true; }
+  remind() {
+    const key = dayKey(this.now), h = this.home;
+    for (const p of this.d.people) {
+      if (!p.kid) continue; const T = this.today(p), bed = h.bedtime(p.id);
+      if (T.active && T.left !== null && T.left > 0 && T.left <= 10 && this.#once(p.id, `${key}:${T.limit + T.bonus}`)) h.emit('kidnote', { pid: p.id, type: 'soon', title: [`Μένουν ${T.left} λεπτά`, `${T.left} minutes left`], body: ['Τελείωσε αυτό που κάνεις, ή ζήτα λίγο ακόμα.', 'Finish what you are doing, or ask for a little more.'] });
+      if (bed) { const [hh, mm] = bed.split(':').map(Number), d = new Date(this.now), left = hh * 60 + mm - d.getHours() * 60 - d.getMinutes(); if (left > 0 && left <= 10 && T.left !== 0 && this.#once(p.id + ':bed', `${key}:${bed}`)) h.emit('kidnote', { pid: p.id, type: 'soon', title: [`Στις ${bed} κλείνει για τη νύχτα`, `It closes for the night at ${bed}`], body: [`Σε ${left} λεπτά.`, `In ${left} minutes.`] }); }
+    }
+    const d = new Date(this.now); if (d.getDay() !== 0 || d.getHours() < 19 || this.d.prefs.weekly === false || this.d.reported === key) return; this.d.reported = key; h.keep.save();
+    const say = (m, i) => `${Math.floor(m / 60)}${i ? 'h' : 'ω'} ${m % 60}${i ? 'm' : 'λ'}`, l = this.d.people.filter(p => p.kid).map(p => { const w = this.week(p), sum = w.days.reduce((s, x) => s + x.min, 0); return { p, sum, diff: w.prev === null ? 0 : sum - w.prev }; }).filter(x => x.sum > 0); if (!l.length) return;
+    const line = i => l.map(({ p, sum, diff }) => `${p.name}: ${say(sum, i)}${Math.abs(diff) > 20 ? (diff < 0 ? [` (${say(-diff, 0)} λιγότερο)`, ` (${say(-diff, 1)} less)`] : [` (${say(diff, 0)} περισσότερο)`, ` (${say(diff, 1)} more)`])[i] : ''}`).join(' · ');
+    h.notify('week', ['Η εβδομάδα των παιδιών', 'The children’s week'], [line(0), line(1)], ['Η εβδομάδα της οικογένειας είναι έτοιμη.', 'The family’s week is ready.']);
+  }
   async answer(id, yes, mins) {
     const a = this.d.asks.find(x => x.id === id); if (!a) throw fault('notfound'); if (a.answer) return a;
     if (yes) { a.given = minutes(mins || a.minutes, 240); await this.give(a.pid, a.given); }
-    a.answer = yes ? 'yes' : 'no'; a.answered = Date.now();
+    a.answer = yes ? 'yes' : 'no'; a.answered = Date.now(); if (a.task) this.#day().done[a.task] = a.answer;
+    this.home.emit('kidnote', { pid: a.pid, type: 'answer', title: yes ? [`Ναι! +${a.given} λεπτά`, `Yes! +${a.given} minutes`] : ['Όχι τώρα', 'Not now'], body: a.task ? [`Για: ${a.name}`, `For: ${a.name}`] : yes ? ['Καλή διασκέδαση!', 'Have fun!'] : ['Μπορείς να ξαναρωτήσεις σε λίγο.', 'You can ask again in a while.'] });
     if (!yes) { const p = this.person(a.pid); this.home.log('time', `${p.name}: όχι άλλος χρόνος για τώρα`, `${p.name}: no more time for now`); }
     this.home.keep.saveNow(); this.home.push();
     return a;
@@ -133,7 +166,7 @@ export class Family {
   kidView(pid) {
     const p = this.person(pid), a = this.lastAsk(pid), shut = this.devicesOf(pid);
     return { v: 2, kid: true, lang: this.d.prefs?.lang || '', name: p.name, color: p.color, time: this.today(p), closed: !!shut.length && shut.every(m => this.home.isCut(m)), bed: this.home.bedtime(pid), soon: shut.map(m => this.d.ends[m] ? this.home.later.at(m) : 0).filter(t => t > Date.now()).sort((a, b) => a - b)[0] || 0,
-      ask: a && { minutes: a.minutes, answer: a.answer || '', given: a.given || 0, at: a.at, answered: a.answered || 0 }, week: this.week(p).days, at: Date.now() };
+      ask: a && { minutes: a.minutes, answer: a.answer || '', given: a.given || 0, at: a.at, answered: a.answered || 0 }, tasks: this.limitOf(p) === null ? [] : this.tasksOf(pid), week: this.week(p).days, at: Date.now() };
   }
 
   /* ---- the week, in plain numbers ---- */
@@ -148,6 +181,6 @@ export class Family {
     }
     return { days, prev: prevDays >= 5 ? prev : null, top: Object.entries(top).map(([id, s]) => ({ id, min: Math.round(s / 60) })).filter(x => x.min > 0).sort((a, b) => b.min - a.min).slice(0, 3) };
   }
-  view() { return this.d.people.map(p => ({ ...p, time: this.today(p), week: this.week(p) })); }
-  forget(pid) { for (const [m, e] of Object.entries(this.d.ends)) if (e.pid === pid) delete this.d.ends[m]; delete this.d.kidKeys[pid]; delete this.d.pass[pid]; this.d.asks = this.d.asks.filter(a => a.pid !== pid); }
+  view() { return this.d.people.map(p => ({ ...p, tasks: this.tasksOf(p.id), time: this.today(p), week: this.week(p) })); }
+  forget(pid) { for (const [m, e] of Object.entries(this.d.ends)) if (e.pid === pid) delete this.d.ends[m]; delete this.d.kidKeys[pid]; delete this.d.pass[pid]; this.d.tasks = this.d.tasks.filter(x => x.pid !== pid); this.d.asks = this.d.asks.filter(a => a.pid !== pid); }
 }

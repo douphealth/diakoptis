@@ -1,9 +1,10 @@
 {
   "name": "diakoptis",
-  "version": "2.2.3",
+  "version": "2.3.0",
   "description": "Close and open the internet of any device at home, from one screen.",
   "homepage": "https://diakoptis.pages.dev",
   "repository": "github:douphealth/diakoptis",
+  "relay": "wss://diakoptis-relay.papalexios.workers.dev",
   "private": true,
   "license": "UNLICENSED",
   "type": "module",

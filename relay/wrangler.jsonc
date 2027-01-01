@@ -1,0 +1,13 @@
+{
+  // npx wrangler deploy -c relay/wrangler.jsonc
+  "name": "diakoptis-relay",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "vars": { "PAGES": "https://diakoptis.pages.dev" },
+  "durable_objects": { "bindings": [{ "name": "HOUSE", "class_name": "House" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["House"] }],
+  "ratelimits": [{ "name": "PACE", "namespace_id": "8795", "simple": { "limit": 60, "period": 60 } }]
+}
