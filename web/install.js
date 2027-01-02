@@ -13,12 +13,39 @@ export const how = () => IOS ? [['Πάτα το κουμπί Κοινοποίη�
   : [['Άνοιξε αυτή τη σελίδα στον Chrome ή στον Edge.', 'Open this page in Chrome or Edge.'], ['Πάτα το εικονίδιο εγκατάστασης δεξιά στη γραμμή διεύθυνσης.', 'Press the install icon at the right of the address bar.']];
 export const phoneName = () => IOS ? (/iPad|Macintosh/.test(ua) ? 'iPad' : 'iPhone') : ANDROID ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Macintosh/.test(ua) ? 'Mac' : 'Linux';
 
-// The page keeps itself ready for a start without a network, and takes a new version when nobody is in the middle of something.
-export function keepReady() {
-  if (!APP || !navigator.serviceWorker) return; const had = !!navigator.serviceWorker.controller; let due = false;
-  const go = () => { if (due && (document.hidden || !document.querySelector('dialog[open]'))) { due = false; location.reload(); } };
-  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => { const look = () => { if (!document.hidden) r.update().catch(() => {}); }; document.addEventListener('visibilitychange', () => { look(); go(); }); setInterval(look, 36e5); }).catch(() => {});
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) { due = true; go(); } });
+// True while a dialog or form has active / unsaved user input, even when the tab moves to the background.
+export function hasUnsavedWork(doc = typeof document !== 'undefined' ? document : null) {
+  if (!doc) return false;
+  if (doc.querySelector('dialog[open]')) return true;
+  const active = doc.activeElement;
+  if (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return true;
+  if (doc.querySelector('#login input#pw')?.value) return true;
+  if (doc.querySelector('#order input#say')?.value?.trim()) return true;
+  return false;
+}
+
+export function createUpdateGuard({ hasUnsaved = () => hasUnsavedWork(), reload = () => location.reload() } = {}) {
+  let due = false;
+  const go = () => {
+    if (!due || hasUnsaved()) return false;
+    due = false; reload(); return true;
+  };
+  return { markDue: () => { due = true; return go(); }, check: go, isDue: () => due };
+}
+
+// The page keeps itself ready for a start without a network, and takes a new version only when no dialog or unsaved form is open.
+export function keepReady(reload = () => location.reload()) {
+  const guard = createUpdateGuard({ reload });
+  if (!APP || !navigator.serviceWorker) return guard;
+  const had = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => {
+    const look = () => { if (!document.hidden) r.update().catch(() => {}); };
+    document.addEventListener('visibilitychange', () => { look(); guard.check(); });
+    setInterval(look, 36e5);
+  }).catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) guard.markDue(); });
+  document.querySelector('#sheet')?.addEventListener('close', () => setTimeout(() => guard.check(), 0));
+  return guard;
 }
 export const canNotes = () => APP && 'PushManager' in window && 'Notification' in window && !!navigator.serviceWorker;
 export async function notesOn(wire, key) {

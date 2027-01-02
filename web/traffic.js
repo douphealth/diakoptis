@@ -31,13 +31,45 @@ function graph(samples, width, height, gid) {
   </svg>`;
 }
 
-function quality(s) {
-  if (s?.stage !== 'done' || s.down == null) return null;
-  const d = s.down, p = s.ping ?? 50;
-  if (d >= 100 && p <= 35) return { cls: 'v-great', text: ['Εξαιρετική γραμμή · 4K, κλήσεις & gaming', 'Excellent line · 4K, calls & gaming'] };
-  if (d >= 40 && p <= 65) return { cls: 'v-good', text: ['Πολύ καλή · Άνετη για όλο το σπίτι', 'Very good · Smooth for the whole home'] };
-  if (d >= 15) return { cls: 'v-ok', text: ['Καλή · Άνετη για βίντεο HD & περιήγηση', 'Good · Smooth for HD video & browsing'] };
-  return { cls: 'v-slow', text: ['Αργή · Μπορεί να κολλάει σε βίντεο ή κλήσεις', 'Slow · Video or calls may stutter'] };
+export function quality(s) {
+  if (s?.stage !== 'done' || !Number.isFinite(s.down)) return null;
+  const d = s.down, u = Number.isFinite(s.up) ? s.up : null, p = Number.isFinite(s.ping) ? s.ping : null;
+  const video = d >= 50 ? { level: 'great', text: ['Βίντεο 4K', '4K video'] }
+    : d >= 15 ? { level: 'good', text: ['Βίντεο HD', 'HD video'] }
+    : d >= 5 ? { level: 'ok', text: ['Βασικό βίντεο', 'Basic video'] }
+    : { level: 'poor', text: ['Αργό βίντεο', 'Slow video'] };
+  const calls = u === null ? { level: 'unknown', text: ['Κλήσεις: άγνωστο (χωρίς αποστολή)', 'Calls: unknown (no upload)'] }
+    : u < 1.5 || d < 3 || (p !== null && p > 150) ? { level: 'poor', text: ['Πρόβλημα σε κλήσεις', 'Poor for calls'] }
+    : u < 5 || d < 10 || (p !== null && p > 80) ? { level: 'ok', text: ['Βασικές κλήσεις', 'Basic calls'] }
+    : p === null ? { level: 'unknown', text: ['Κλήσεις: άγνωστη καθυστέρηση', 'Calls: latency unknown'] }
+    : d >= 25 && u >= 10 && p <= 50 ? { level: 'great', text: ['Άνετες κλήσεις', 'Smooth calls'] }
+    : { level: 'good', text: ['Καλές κλήσεις', 'Good calls'] };
+  const gaming = p === null ? { level: 'unknown', text: ['Gaming: άγνωστη καθυστέρηση', 'Gaming: latency unknown'] }
+    : u === null ? { level: 'unknown', text: ['Gaming: άγνωστη αποστολή', 'Gaming: upload unknown'] }
+    : p <= 35 && d >= 25 && u >= 5 ? { level: 'great', text: ['Άνετο gaming', 'Smooth gaming'] }
+    : p <= 65 && d >= 10 && u >= 2 ? { level: 'good', text: ['Καλό gaming', 'Good gaming'] }
+    : p <= 100 && d >= 5 && u >= 1 ? { level: 'ok', text: ['Βασικό gaming', 'Basic gaming'] }
+    : { level: 'poor', text: ['Δύσκολο gaming', 'Poor for gaming'] };
+  const uses = { video, calls, gaming };
+  if (d >= 100 && u !== null && u >= 20 && p !== null && p <= 35) {
+    return { cls: 'v-great', text: ['Εξαιρετική γραμμή · 4K, κλήσεις & gaming', 'Excellent line · 4K, calls & gaming'], uses };
+  }
+  if (d >= 40 && u !== null && u >= 10 && p !== null && p <= 65) {
+    return { cls: 'v-good', text: ['Πολύ καλή · Άνετη για όλο το σπίτι', 'Very good · Smooth for the whole home'], uses };
+  }
+  if (u !== null && u < 1.5 && d >= 15) {
+    return { cls: 'v-ok', text: ['Πολύ χαμηλή αποστολή · Καλή για βίντεο, δύσκολη για κλήσεις', 'Very low upload · Fine for video, poor for calls'], uses };
+  }
+  if (p === null && d >= 15) {
+    return { cls: 'v-ok', text: ['Καλή ταχύτητα · άγνωστη καθυστέρηση', 'Good speed · latency unknown'], uses };
+  }
+  if (u === null && d >= 15) {
+    return { cls: 'v-ok', text: ['Καλή λήψη · άγνωστη αποστολή', 'Good download · upload unknown'], uses };
+  }
+  if (d >= 15) {
+    return { cls: 'v-ok', text: ['Καλή · Άνετη για βίντεο HD & περιήγηση', 'Good · Smooth for HD video & browsing'], uses };
+  }
+  return { cls: 'v-slow', text: ['Αργή · Μπορεί να κολλάει σε βίντεο ή κλήσεις', 'Slow · Video or calls may stutter'], uses };
 }
 
 export function makeTraffic({ t, esc, lang, put1, show, xBtn, wire, view, wrong, say, I, clock }) {
@@ -127,7 +159,8 @@ export function makeTraffic({ t, esc, lang, put1, show, xBtn, wire, view, wrong,
     document.getElementById('speedFace')?.classList.toggle('is-running', active);
     put1(document.getElementById('testNow'), value != null ? `<strong>${esc(format(value, value < 100 ? 1 : 0))}</strong><small>${done ? esc(t(labels.down)) + ' · ' : ''}Mbps</small>` : dial);
     put1(document.getElementById('testStage'), esc(stage));
-    put1(document.getElementById('testVerdict'), q ? `<p class="test-verdict ${q.cls}">${esc(t(q.text))}</p>` : '');
+    const useHtml = q?.uses ? `<div class="test-uses">${Object.values(q.uses).map(u => `<span class="use-chip is-${u.level}">${esc(t(u.text))}</span>`).join('')}</div>` : '';
+    put1(document.getElementById('testVerdict'), q ? `<p class="test-verdict ${q.cls}">${esc(t(q.text))}</p>${useHtml}` : '');
     put1(document.getElementById('testMetrics'), metrics);
     put1(document.getElementById('testWrong'), error);
     const btn = document.getElementById('testAction');
@@ -141,7 +174,7 @@ export function makeTraffic({ t, esc, lang, put1, show, xBtn, wire, view, wrong,
     };
     const earlier = s.history.slice(done ? 1 : 0);
     put1(document.getElementById('testHistory'), earlier.length ? `<h3>${esc(t(['Προηγούμενες μετρήσεις · Mbps', 'Earlier tests · Mbps']))}</h3>
-      ${earlier.map(x => `<div class="test-entry"><time>${esc(time(x.at))}</time>${val(x.down, 'down')}${val(x.up, 'up')}<span>${x.ping} ms</span></div>`).join('')}` : '');
+      ${earlier.map(x => `<div class="test-entry"><time>${esc(time(x.at))}</time>${val(x.down, 'down')}${val(x.up, 'up')}<span>${x.ping != null ? `${x.ping} ms` : '—'}</span></div>`).join('')}` : '');
   }
   return { track, home, row, card, open, paintTest };
 }

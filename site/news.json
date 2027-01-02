@@ -1,4 +1,8 @@
 {
+  "2.3.1": [
+    "Αξιόπιστη αναίρεση και χρόνος οικογένειας: μια αναίρεση δεν ακυρώνει πια νεότερη απόφαση άλλου γονέα, οι εγκρίσεις χρόνου πιστώνονται μία φορά ακόμα και με δύο γονείς ή αποτυχία router, και η αναίρεση μπόνους αφαιρεί μόνο τη συγκεκριμένη πίστωση. Πιο ακριβείς έλεγχοι φίλτρου, ταχύτητας, ενημερώσεων και εγκατάστασης Windows.",
+    "Reliable undo and family time: an undo no longer overrides another parent’s newer decision, time approvals are credited once even with concurrent parents or router retries, and undoing extra time removes only that grant. More honest adult-filter checks, speed ratings, updates and Windows installer consent."
+  ],
   "2.3.0": [
     "Το σπίτι στο κινητό σου, όπου κι αν είσαι. Πάτα «Στο κινητό», σκάναρε τον κωδικό και ο Διακόπτης γίνεται εφαρμογή σε Android, iPhone ή άλλον υπολογιστή, με ειδοποιήσεις. Για τα παιδιά: άλλος χρόνος για κάθε μέρα, δουλειές που δίνουν χρόνο και προειδοποίηση πριν τελειώσει.",
     "Your home on your phone, wherever you are. Press “On phone”, scan the code and Homeswitch becomes an app on Android, iPhone or another computer, with notifications. For children: a different time for each day, tasks that earn time and a warning before it runs out."

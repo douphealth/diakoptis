@@ -70,23 +70,27 @@ export class Away {
   /* ---- a new phone ---- */
   async pair({ name = '', kid = '' } = {}) {
     if (!this.can) throw fault('unsupported'); if (this.d.phones.length >= MOST) throw fault('phones'); if (!this.d.on) this.setOn(true);
-    this.stopPair(); const code = newCode(), { secret, key } = await fromCode(code), me = this.pairing = { code, name: String(name).trim().slice(0, 30), kid, until: Date.now() + PAIR, talk: new Map() };
+    this.stopPair(); const id = fresh(6), code = newCode(), { secret, key } = await fromCode(code), me = this.pairing = { id, code, name: String(name).trim().slice(0, 30), kid, until: Date.now() + PAIR, talk: new Map() };
     me.line = this.#line(secret, me.talk, id => id === 'pair' && Date.now() < me.until ? key : null, (s, m) => this.#welcome(me, s, m), () => {});
     me.t = setTimeout(() => { if (this.pairing === me) { this.stopPair(); this.changed(); } }, PAIR); me.t.unref?.(); this.changed();
     return this.pairView;
   }
-  get pairView() { const p = this.pairing; return p && !p.used ? { code: p.code, link: `${this.page}#p=${p.code}`, until: p.until, kid: p.kid } : null; }
+  get pairView() { const p = this.pairing; return p && !p.used ? { id: p.id, code: p.code, link: `${this.page}#p=${p.code}`, until: p.until, kid: p.kid } : null; }
   async #welcome(me, s, m) {
     if (m?.k !== 'pair' || me.used || this.pairing !== me) return; me.used = true;
     const p = { id: fresh(9), key: fresh(), name: me.name || String(m.name || '').replace(/[^\p{L}\p{N} .,'’()-]/gu, '').trim().slice(0, 30) || 'Κινητό', ...(me.kid ? { kid: me.kid } : {}), at: Date.now() };
     this.d.phones.push(p); this.keep.saveNow(); await this.#tell(s, { k: 'paired', room: await roomOf(this.d.secret), id: p.id, key: p.key, kid: !!me.kid });
-    this.last = p.id; const t = setTimeout(() => { if (this.pairing === me) this.stopPair(); }, 4000); t.unref?.(); this.changed();
+    this.last = p.id; this.lastPair = { id: me.id, phoneId: p.id, at: Date.now() }; const t = setTimeout(() => { if (this.pairing === me) this.stopPair(); }, 4000); t.unref?.(); this.changed();
   }
   stopPair() { const p = this.pairing; this.pairing = null; if (!p) return true; clearTimeout(p.t); p.line.stop(); return true; }
   #out(id) { for (const [c, s] of [...this.talk]) if (s.id === id) { this.#end(this.talk, c); s.line.send(c, NO); s.line.drop(c); } }
   remove(id) { const n = this.d.phones.length; this.d.phones = this.d.phones.filter(p => p.id !== id); if (n === this.d.phones.length) throw fault('notfound'); this.keep.saveNow(); this.#out(id); this.changed(); return true; }
   rename(id, name) { const p = this.d.phones.find(x => x.id === id), n = String(name || '').trim().slice(0, 30); if (!p) throw fault('notfound'); if (!n) throw fault('invalid'); p.name = n; this.keep.saveNow(); this.changed(); return true; }
   forgetKid(pid) { for (const p of this.d.phones.filter(x => x.kid === pid)) this.remove(p.id); }
-  view() { const live = new Set([...this.talk.values()].filter(s => s.place).map(s => s.id)); return { can: this.can, on: !!this.d.on, up: !!this.line?.up, phones: this.d.phones.map(p => ({ id: p.id, name: p.name, kid: p.kid || '', at: p.at, seen: p.seen || 0, live: live.has(p.id), push: !!p.push })) }; }
+  view() {
+    const live = new Set([...this.talk.values()].filter(s => s.place).map(s => s.id));
+    const p = this.pairing && !this.pairing.used ? { id: this.pairing.id, until: this.pairing.until, kid: this.pairing.kid } : null;
+    return { can: this.can, on: !!this.d.on, up: !!this.line?.up, pairStatus: p, paired: this.lastPair || null, phones: this.d.phones.map(p => ({ id: p.id, name: p.name, kid: p.kid || '', at: p.at, seen: p.seen || 0, live: live.has(p.id), push: !!p.push })) };
+  }
 }
 export { cleanCode };

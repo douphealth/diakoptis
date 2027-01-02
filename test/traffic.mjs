@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { setTimeout as wait } from 'node:timers/promises';
 import { measure, steady, SpeedTest } from '../src/speed.mjs';
 import { serve } from '../src/server.mjs';
-import { available, mbps } from '../web/traffic.js';
+import { available, mbps, quality } from '../web/traffic.js';
 import { affected, overlaps } from '../web/planner.js';
 import { Box } from '../src/router/web.mjs';
 
@@ -11,6 +11,25 @@ assert.equal(mbps(125), 1);
 assert.equal(available({ kind: 'tv', measured: true, online: true, down: 0, up: 0 }), true);
 assert.equal(available({ kind: 'tv', measured: false, online: true }), false);
 assert.equal(available({ kind: 'tv', measured: true, online: true, blocked: true }), false);
+// Connection quality: respects upload and keeps unknown latency unknown.
+{
+  const lowUp = quality({ stage: 'done', down: 120, up: 0.05, ping: 12 });
+  assert.notEqual(lowUp.cls, 'v-great', '0.05 Mbps upload is never an excellent line');
+  assert.notEqual(lowUp.cls, 'v-good');
+  assert.equal(lowUp.uses.video.level, 'great');
+  assert.equal(lowUp.uses.calls.level, 'poor');
+  assert.equal(lowUp.uses.gaming.level, 'poor');
+  const noPing = quality({ stage: 'done', down: 120, up: 30 });
+  assert.notEqual(noPing.cls, 'v-great', 'missing latency is never assumed to be 50 ms');
+  assert.equal(noPing.uses.gaming.level, 'unknown');
+  assert.equal(noPing.uses.calls.level, 'unknown');
+  assert.match(noPing.uses.gaming.text[0], /άγνωστη/);
+  const great = quality({ stage: 'done', down: 120, up: 30, ping: 12 });
+  assert.equal(great.cls, 'v-great');
+  assert.deepEqual([great.uses.video.level, great.uses.calls.level, great.uses.gaming.level], ['great', 'great', 'great']);
+  const slow = quality({ stage: 'done', down: 8, up: 1, ping: 90 });
+  assert.equal(slow.cls, 'v-slow');
+}
 const box = new Box('127.0.0.1');
 assert.equal(box.rate('a', 0, 0).rates, false);
 box.last.get('a').at -= 3000;

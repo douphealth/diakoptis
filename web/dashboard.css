@@ -200,11 +200,18 @@ html:is(.night,.dusk) :is(.mini-btn.mint,.pop-btn.open-act) {color:#08261f}
 .speed-face small,.speed-about {font-size:14px;color:var(--soft)}
 .test-stage {display:block;text-align:center;margin:10px 0 8px;font-weight:680;font-size:16px}
 #testVerdict:empty {display:none}
-.test-verdict {margin:0 auto 14px;padding:7px 14px;border-radius:999px;font-size:13.5px;font-weight:680;text-align:center;width:fit-content;max-width:100%}
+.test-verdict {margin:0 auto 10px;padding:7px 14px;border-radius:999px;font-size:13.5px;font-weight:680;text-align:center;width:fit-content;max-width:100%}
 .test-verdict.v-great {background:var(--mint-soft);color:var(--mint)}
 .test-verdict.v-good {background:var(--sea-soft);color:var(--sea)}
 .test-verdict.v-ok {background:var(--gold-soft);color:var(--ink)}
 .test-verdict.v-slow {background:var(--danger-soft);color:var(--danger)}
+.test-uses {display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin:0 auto 14px}
+.use-chip {font-size:13px;font-weight:650;padding:5px 10px;border-radius:999px;background:var(--card2);color:var(--ink);border:1px solid var(--line)}
+.use-chip.is-great {background:var(--mint-soft);color:var(--mint);border-color:transparent}
+.use-chip.is-good {background:var(--sea-soft);color:var(--sea);border-color:transparent}
+.use-chip.is-ok {background:var(--gold-soft);color:var(--ink);border-color:transparent}
+.use-chip.is-poor {background:var(--danger-soft);color:var(--danger);border-color:transparent}
+.use-chip.is-unknown {background:var(--card2);color:var(--soft)}
 .test-metrics {grid-template-columns:repeat(3,minmax(0,1fr));padding:16px 8px;border:1px solid var(--line);border-radius:18px;background:var(--card);text-align:center;gap:2px;box-shadow:var(--shadow)}
 .test-metrics dt {margin-bottom:5px}
 .test-metrics>div+div {border-left:1px solid var(--line)}
@@ -371,6 +378,13 @@ html[data-joining] .app {display:none}
 .ph-ok {width:74px;height:74px;border-radius:50%;background:var(--sea-soft);color:var(--sea);display:grid;place-items:center;justify-self:center}.ph-ok svg {width:38px}.ph-body>h3 {text-align:center;font-size:24px}
 #phName {display:grid;gap:8px}#phName label {font-weight:700;font-size:15px}#phName input {font:inherit;font-size:18px;font-weight:700;min-height:54px;border-radius:16px;border:2px solid var(--line);background:var(--card);color:var(--ink);padding:0 15px}
 .ph-warn,.ph-state {display:grid;grid-template-columns:26px 1fr;gap:11px;align-items:center;padding:13px 15px;border-radius:16px;background:var(--gold-soft);font-weight:650;line-height:1.35}.ph-state.is-ok {background:var(--sea-soft)}.ph-state.is-bad {background:color-mix(in srgb,var(--danger) 15%,var(--card))}.ph-warn svg,.ph-state svg {width:26px}
+.ph-checks {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0}
+.ph-checks>div {background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px}
+.ph-checks dt {font-size:13px;color:var(--soft);font-weight:600;margin-bottom:4px}
+.ph-checks dd {margin:0;font-size:15px;font-weight:750}
+.ph-checks dd.is-ok {color:var(--mint)}
+.ph-checks dd.is-bad {color:var(--danger)}
+.ph-checks dd.is-mid {color:var(--soft)}
 .ph-dns {display:inline-block;font-size:17px;background:var(--card2);border-radius:9px;padding:3px 10px;margin:4px 4px 0 0;user-select:all}
 button.link {background:none;border:0;padding:6px 2px;font:inherit;font-weight:700;color:var(--sea);text-decoration:underline;text-underline-offset:3px;cursor:pointer}
 .tip-card {border-color:color-mix(in srgb,var(--sea) 40%,var(--line))}

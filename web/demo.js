@@ -7,7 +7,7 @@ const D = (id, kind, name, room, down, today, more = {}) => ({
   id, kind, name: Array.isArray(name) ? name : [name, name], room, base: down, today,
   maker: '', model: '', said: '', owner: '', protected: false, note: '', isNew: false, guardBlocked: false,
   sorted: true, guess: false, online: true, blocked: false, dropMode: '', via: 'mesh', meshNode: 'Deco Σαλόνι', meshGateway: false,
-  until: 0, schedBy: '', cutAt: 0, end: null, uncounted: false, seen: Date.now(), ip: '', wired: false, band: '5g', power: null, fixed: false, behind: false, self: false, main: false, ...more,
+  until: 0, schedBy: '', cutAt: 0, end: null, uncounted: false, seen: Date.now(), ip: '', wired: false, band: '5g', power: null, fixed: false, behind: false, self: false, main: false, rev: 0, prevRev: 0, actionId: '', ...more,
 });
 
 const DEFAULT_SCENES = () => ([
@@ -17,18 +17,18 @@ const DEFAULT_SCENES = () => ([
   { id: 'bedtime', builtin: true, name: ['Καληνύχτα', 'Goodnight'], desc: ['Κλείνει όλα εκτός προστατευμένων ως 07:00', 'Quiet house until 07:00 (keeps protected)'], icon: 'moon', color: 'indigo', mode: 'cut', target: { all: true }, untilHour: 7, minutes: 0, shutTvs: true },
 ]);
 
-const minutesUntilHour = h => { const d = new Date(); d.setHours(h, 0, 0, 0); if (d <= new Date()) d.setDate(d.getDate() + 1); return Math.max(1, Math.round((d - Date.now()) / 60000)); };
+const minutesUntilHour = (h, now = new Date()) => { const d = new Date(now); d.setHours(h, 0, 0, 0); if (d <= now) d.setDate(d.getDate() + 1); return Math.max(1, Math.round((d - now) / 60000)); };
 
 export class Demo {
-  constructor(onView) {
-    this.onView = onView;
+  constructor(onView, { clock = () => new Date(), autoTick = true, delay = 220 } = {}) {
+    this.onView = onView; this.getNow = clock; this.delay = delay;
     const tv = s => ({ way: 'demo', paired: true, state: s });
     this.people = [
       { id: 'p-nikos', name: 'Νίκος', color: 'gold', icon: 'user', kid: true, limit: { on: true, week: 120, weekend: 180 } },
       { id: 'p-anna', name: 'Άννα', color: 'sea', icon: 'user', kid: false },
       { id: 'p-giorgos', name: 'Γιώργος', color: 'indigo', icon: 'user', kid: false },
     ];
-    this.used = { 'p-nikos': 74, 'p-anna': 95, 'p-giorgos': 41 }; this.bonus = {}; this.free = {}; this.asks = []; this.off = [];
+    this.used = { 'p-nikos': 74, 'p-anna': 95, 'p-giorgos': 41 }; this.bonus = {}; this.baseBonus = {}; this.grants = []; this.free = {}; this.asks = []; this.off = [];
     this.past = { 'p-nikos': [142, 95, 118, 104, 120, 88, 171], 'p-anna': [140, 80, 102, 66, 91, 72, 120], 'p-giorgos': [95, 55, 31, 48, 62, 40, 71] };
     this.tasks = [{ id: 't1', pid: 'p-nikos', name: 'Τακτοποίηση δωματίου', minutes: 15, state: '' }, { id: 't2', pid: 'p-nikos', name: 'Διάβασμα βιβλίου', minutes: 30, state: '' }];
     this.trouble = typeof location !== 'undefined' && new URLSearchParams(location.search).get('trouble');
@@ -68,17 +68,29 @@ export class Demo {
       D('cam', 'camera', ['Κάμερα εισόδου', 'Front door camera'], 'hall', 120, 1.6 * GB, { maker: 'Reolink', protected: true, ip: '192.168.68.109', via: 'mesh', meshNode: 'Deco Σαλόνι', band: '2.4g' }),
       D('old', 'phone', ['Κινητό φίλου', 'A friend’s phone'], 'hall', 0, 0, { online: false, seen: Date.now() - 864e5 * 2, ip: '192.168.68.120', via: 'mesh', band: '5g' }),
     ];
-    this.#tick();
-    setInterval(() => this.#tick(), 2000);
+    this.tick();
+    if (autoTick) { this.timer = setInterval(() => this.tick(), 2000); this.timer.unref?.(); }
+  }
+  stop() { clearInterval(this.timer); clearInterval(this.speedTimer); }
+  #stamp(devices, actionId = 'act-' + Math.random().toString(36).slice(2, 10)) {
+    const revs = {};
+    for (const d of devices) { const prev = Number(d.rev) || 0; d.prevRev = prev; d.rev = prev + 1; d.actionId = actionId; revs[d.id] = d.rev; }
+    return { actionId, revs };
+  }
+  #recalcBonus(pid) {
+    const p = this.people.find(x => x.id === pid), l = p ? this.#limit(p) : null;
+    let bonus = Number(this.baseBonus[pid]) || 0;
+    if (l !== null) for (const g of this.grants) if (g.pid === pid && !g.revoked) bonus = Math.max(l + bonus, g.usedAt ?? 0) + g.minutes - l;
+    this.bonus[pid] = bonus; return bonus;
   }
 
   // Who was out when the switch was closed is still out when it opens.
-  #turn(d, on) { if (on) { d.online = d.was ?? true; } else { if (!d.blocked) d.was = d.online; d.online = false; } if (!on && !d.blocked) d.cutAt = Date.now(); d.blocked = !on; if (on) { d.schedBy = ''; d.until = 0; } }
+  #turn(d, on) { if (on) { d.online = d.was ?? true; } else { if (!d.blocked) d.was = d.online; d.online = false; } if (!on && !d.blocked) d.cutAt = this.getNow().getTime(); d.blocked = !on; if (on) { d.schedBy = ''; d.until = 0; } }
 
   // Opened by hand while a schedule says closed: it stays open until that schedule ends.
   #allow(d) { for (const s of this.schedules) { const n = this.#next(s); if (n?.active) this.over.add(n.key + s.id + d.id); } }
   #addLog(type, el, en, ids) {
-    this.log.unshift({ at: Date.now(), type, text: [el, en], ids });
+    this.log.unshift({ at: this.getNow().getTime(), type, text: [el, en], ids });
     if (this.log.length > 40) this.log.length = 40;
   }
 
@@ -99,36 +111,62 @@ export class Demo {
   }
 
   #set(p, w) { return p.limit.days ? p.limit.days[w] : [0, 6].includes(w) ? p.limit.weekend : p.limit.week; }
-  #limit(p) { if (!p.limit?.on) return null; const m = this.#set(p, weekday()); return m >= 1440 ? null : m; }
+  #limit(p) { if (!p.limit?.on) return null; const m = this.#set(p, weekday(this.getNow().getTime())); return m >= 1440 ? null : m; }
   #time(p) { const limit = this.#limit(p), used = this.used[p.id] || 0, bonus = this.bonus[p.id] || 0, free = !!this.free[p.id], left = limit === null || free ? null : Math.max(0, limit + bonus - used); return { used: Math.floor(used), limit, bonus, free, left: left === null ? null : Math.ceil(left), out: left !== null && left <= 0, active: this.d.some(d => d.owner === p.id && d.online && !d.blocked && d.down > 6), pass: 0 }; }
-  #week(p) { const old = this.past[p.id] || [], days = Array.from({ length: 7 }, (_, i) => { const t = Date.now() - (6 - i) * DAY, w = weekday(t); return { day: dayKey(t), w, min: i === 6 ? Math.floor(this.used[p.id] || 0) : old[w] || 0, limit: p.limit?.on ? this.#set(p, w) : null, known: i === 6 || !!old.length }; }), sum = days.reduce((s, d) => s + d.min, 0); return { days, prev: old.length ? Math.round(sum * 1.14) : null, top: this.d.filter(d => d.owner === p.id).map((d, i) => ({ id: d.id, min: Math.round(sum * [.58, .37][i] || 0) })).filter(x => x.min).slice(0, 3) }; }
-  // Whose time is over closes, whose time came back opens.
-  #clockwork() {
+  #week(p) { const now = this.getNow().getTime(), old = this.past[p.id] || [], days = Array.from({ length: 7 }, (_, i) => { const t = now - (6 - i) * DAY, w = weekday(t); return { day: dayKey(t), w, min: i === 6 ? Math.floor(this.used[p.id] || 0) : old[w] || 0, limit: p.limit?.on ? this.#set(p, w) : null, known: i === 6 || !!old.length }; }), sum = days.reduce((s, d) => s + d.min, 0); return { days, prev: old.length ? Math.round(sum * 1.14) : null, top: this.d.filter(d => d.owner === p.id).map((d, i) => ({ id: d.id, min: Math.round(sum * [.58, .37][i] || 0) })).filter(x => x.min).slice(0, 3) }; }
+
+  // Schedules and timers run here with the exact same handover rules as the real controller.
+  #next(s) { return scheduleNext(s, this.getNow(), this.exc[s.id]); }
+  #due() {
+    const due = new Map();
+    for (const s of this.schedules) {
+      const n = this.#next(s);
+      if (n?.active) for (const d of this.#resolveTarget(s.target, { includeOffline: true })) if (!this.over.has(n.key + s.id + d.id) && !due.has(d)) due.set(d, s);
+    }
     for (const p of this.people) {
       const T = this.#time(p), key = 'limit:' + p.id;
-      for (const d of this.d) {
-        if (d.owner === p.id && T.out && !d.uncounted && !d.blocked && !d.protected && !d.byHand) { this.#turn(d, false); d.schedBy = key; d.dropMode = 'mesh'; if (!this.said) { this.said = true; this.#addLog('time', `${p.name}: τελείωσε ο χρόνος για σήμερα`, `${p.name}: time is up for today`); } }
-        else if (d.schedBy === key && (!T.out || d.owner !== p.id || d.uncounted)) { this.#turn(d, true); d.schedBy = ''; this.said = false; }
+      if (!T.out) continue;
+      for (const d of this.d) if (d.owner === p.id && !d.uncounted && !d.protected && !d.byHand && !due.has(d)) due.set(d, { id: key, name: p.name, limit: true, shutTvs: true });
+    }
+    return due;
+  }
+  tick() {
+    const now = this.getNow().getTime();
+    for (const p of this.people) if (this.#time(p).active) this.used[p.id] = (this.used[p.id] || 0) + 2 / 60;
+    const due = this.#due();
+    // 1. Expired manual timers: hand over quietly to an active schedule/limit without opening for a cycle.
+    for (const d of this.d) {
+      if (d.blocked && d.until && d.until <= now) {
+        if (due.has(d)) { d.until = 0; d.schedBy = due.get(d).id; this.#stamp([d]); }
+        else { this.#turn(d, true); d.dropMode = ''; d.until = 0; this.#stamp([d]); }
       }
     }
-  }
-
-  // Schedules and timers run here as they do in the real program.
-  #next(s) { return scheduleNext(s, new Date(), this.exc[s.id]); }
-  #plans(now) {
-    const due = new Map(); for (const s of this.schedules) { const n = this.#next(s); if (n?.active) for (const d of this.#resolveTarget(s.target, { includeOffline: true })) if (!this.over.has(n.key + s.id + d.id)) due.set(d, s); }
-    for (const [d, s] of due) if (!d.blocked && !d.end?.free) { this.#turn(d, false); d.schedBy = s.id; d.dropMode = d.via === 'both' ? 'dual' : d.via; if (s.shutTvs && d.power) d.power.state = 'off'; }
-    for (const d of this.d) {
-      if (d.blocked && this.schedules.concat(this.gone || []).some(s => s.id === d.schedBy) && !due.has(d)) { this.#turn(d, true); d.dropMode = ''; }
-      if (d.end && d.end.at <= now) { const e = d.end; d.end = null; if (!d.blocked) { this.#turn(d, false); d.dropMode = d.via === 'both' ? 'dual' : d.via; d.until = e.until > now ? e.until : e.minutes ? now + e.minutes * 60000 : 0; this.#addLog('cut', `${d.name[0]}: έκλεισε, όπως είχες ορίσει`, `${d.name[1]}: closed, as you had set`, [d.id]); } }
+    // 2. Apply active schedules / daily limits and release ended ones.
+    for (const [d, s] of due) {
+      if (!d.blocked && !d.end?.free) {
+        this.#turn(d, false); d.schedBy = s.id; d.dropMode = d.via === 'both' ? 'dual' : d.via;
+        if (s.shutTvs && d.power) d.power.state = 'off';
+        if (s.limit && !this.said) { this.said = true; this.#addLog('time', `${s.name}: τελείωσε ο χρόνος για σήμερα`, `${s.name}: time is up for today`); }
+        this.#stamp([d]);
+      }
     }
-  }
-  #tick() {
-    const now = Date.now();
-    for (const p of this.people) if (this.#time(p).active) this.used[p.id] = (this.used[p.id] || 0) + 2 / 60;
-    this.#clockwork(); this.#plans(now);
     for (const d of this.d) {
-      if (d.blocked && d.until && d.until <= now) { this.#turn(d, true); d.dropMode = ''; d.until = 0; }
+      const ownedByPlan = d.schedBy && (String(d.schedBy).startsWith('limit:') || this.schedules.concat(this.gone || []).some(s => s.id === d.schedBy));
+      if (d.blocked && ownedByPlan && !d.until && !due.has(d)) {
+        if (String(d.schedBy).startsWith('limit:')) this.said = false;
+        this.#turn(d, true); d.dropMode = ''; this.#stamp([d]);
+      }
+      if (d.end && d.end.at <= now) {
+        const e = d.end; d.end = null;
+        if (e.free && due.has(d) && !d.blocked) {
+          this.#turn(d, false); d.schedBy = due.get(d).id; d.dropMode = d.via === 'both' ? 'dual' : d.via; this.#stamp([d]);
+        } else if (!d.blocked && !(e.free && e.until && e.until <= now)) {
+          this.#turn(d, false); d.dropMode = d.via === 'both' ? 'dual' : d.via; d.until = e.until > now ? e.until : e.minutes ? now + e.minutes * 60000 : 0; this.#stamp([d]);
+          this.#addLog('cut', `${d.name[0]}: έκλεισε, όπως είχες ορίσει`, `${d.name[1]}: closed, as you had set`, [d.id]);
+        } else this.#stamp([d]);
+      }
+    }
+    for (const d of this.d) {
       d.measured = d.online && !d.blocked && d.via !== 'main' && d.kind !== 'router';
       const run = d.measured && d.power?.state !== 'off';
       d.down = run ? Math.max(0, Math.round(d.base * (.55 + Math.random() * .9))) : d.measured ? 1 : 0;
@@ -150,19 +188,20 @@ export class Demo {
       asks: this.asks.map(a => ({ ...a })), wanDown: this.trouble ? Date.now() - 24e4 : 0,
       scenes: this.scenes.map(s => ({ ...s, name: [...s.name], desc: s.desc && [...s.desc] })),
       activeScene: this.activeScene,
-      schedules: this.schedules.map(s => { const n = this.#next(s); return { ...s, activeNow: !!n?.active, next: n && { start: n.start, end: n.end, shift: n.shift, skip: n.skip, today: new Date(n.first).toDateString() === new Date().toDateString() } }; }),
+      schedules: this.schedules.map(s => { const n = this.#next(s); return { ...s, activeNow: !!n?.active, next: n && { start: n.start, end: n.end, shift: n.shift, skip: n.skip, today: new Date(n.first).toDateString() === this.getNow().toDateString() } }; }),
       hint: this.hint, log: this.log.slice(0, 40),
       prefs: { ...this.prefs },
       mine: null,
       down: this.d.reduce((s, d) => s + d.down, 0),
       up: this.d.reduce((s, d) => s + d.up, 0),
-      at: Date.now(),
+      at: this.getNow().getTime(),
       phone: { on: false, link: null },
     });
   }
 
   async act(a, b = {}) {
-    await new Promise(r => setTimeout(r, 220));
+    if (this.delay) await new Promise(r => setTimeout(r, this.delay));
+    const now = this.getNow().getTime();
     if (a === 'startSpeed' || a === 'stopSpeed') {
       const { history } = this.speedTest;
       if (a === 'stopSpeed') {
@@ -198,70 +237,119 @@ export class Demo {
     if (a === 'net' || a === 'close') {
       const on = a === 'net' && b.on;
       if (!some.length) throw { error: 'self' };
-      const end = !on && b.minutes ? Date.now() + b.minutes * 60000 : 0;
+      const end = !on && b.minutes ? now + b.minutes * 60000 : 0, changed = [];
       for (const d of some) {
-        if (end && some.length > 1 && d.blocked && !d.schedBy && (!d.until || d.until > end)) continue; // closed for longer: left as it is
+        if (end && some.length > 1 && d.blocked && !d.schedBy && (!d.until || d.until >= end)) continue; // closed for longer: left as it is
         d.end = null; if (on) this.#allow(d);
         if (a === 'close' && d.power) d.power.state = 'off';
         this.#turn(d, on); d.schedBy = ''; d.byHand = on;
         d.dropMode = on ? '' : (d.via === 'both' ? 'dual' : d.via || 'mesh');
-        d.until = !on && b.minutes ? Date.now() + b.minutes * 60000 : 0;
-        d.seen = Date.now();
+        d.until = !on && b.minutes ? now + b.minutes * 60000 : 0;
+        d.seen = now;
         if (on) d.guardBlocked = false;
+        changed.push(d);
       }
+      const stamped = changed.length ? this.#stamp(changed) : { actionId: '', revs: {} };
       this.activeScene = null;
       this.#addLog(on ? 'open' : 'cut',
         some.length === 1 ? `${some[0].name[0]}: ${on ? 'άνοιξε' : 'έκλεισε'}` : `${on ? 'Άνοιξαν' : 'Έκλεισαν'} ${some.length} συσκευές`,
         some.length === 1 ? `${some[0].name[1]}: ${on ? 'opened' : 'closed'}` : `${on ? 'Opened' : 'Closed'} ${some.length} devices`, some.map(d => d.id));
+      this.tick(); return { ok: true, ids: changed.map(d => d.id), actionId: stamped.actionId, revs: stamped.revs };
     } else if (a === 'openFor') {
-      if (!some.length) throw { error: 'self' }; const at = Date.now() + b.minutes * 60000;
+      if (!some.length) throw { error: 'self' }; const at = now + b.minutes * 60000;
       for (const d of some) { const until = d.blocked ? d.until : 0; this.#turn(d, true); d.dropMode = ''; d.byHand = true; d.end = { at, free: true, minutes: 0, until }; }
+      const stamped = this.#stamp(some);
       this.#addLog('open', `${some.length === 1 ? some[0].name[0] : some.length + ' συσκευές'}: ίντερνετ για ${b.minutes}λ`, `${some.length === 1 ? some[0].name[1] : some.length + ' devices'}: internet for ${b.minutes}m`, some.map(d => d.id));
+      this.tick(); return { at, count: some.length, actionId: stamped.actionId, revs: stamped.revs };
     } else if (a === 'closeIn') {
       some = some.filter(d => !d.blocked); if (!some.length) throw { error: 'already' };
-      for (const d of some) d.end = { at: Date.now() + b.wait * 60000, free: false, minutes: b.minutes || 0 };
+      const at = now + b.wait * 60000;
+      for (const d of some) d.end = { at, free: false, minutes: b.minutes || 0 };
+      const stamped = this.#stamp(some);
+      this.tick(); return { at, count: some.length, actionId: stamped.actionId, revs: stamped.revs };
     } else if (a === 'restore') {
-      for (const o of b.list || []) { const d = this.d.find(x => x.id === o.id); if (!d || d.fixed) continue; if (d.blocked !== o.blocked) this.#turn(d, !o.blocked); if (!o.blocked) this.#allow(d); d.dropMode = o.blocked ? (d.via === 'both' ? 'dual' : d.via) : ''; d.until = o.blocked ? o.until || 0 : 0; d.schedBy = o.blocked ? o.schedBy || '' : ''; d.end = o.end || null; d.byHand = !o.blocked; }
+      const topAct = String(b.actionId || ''), restored = [], skipped = [];
+      for (const o of b.list || []) {
+        const d = this.d.find(x => x.id === o?.id); if (!d || d.fixed) continue;
+        const expAct = String(o.expectedActionId || o.afterActionId || topAct || '');
+        const expRev = o.expectedRev != null ? Number(o.expectedRev) : o.afterRev != null ? Number(o.afterRev) : null;
+        const preRev = o.rev != null ? Number(o.rev) : null;
+        if (expAct || expRev !== null) {
+          if ((expAct && d.actionId !== expAct) || (expRev !== null && d.rev !== expRev)) { skipped.push(d.id); continue; }
+        } else if (preRev !== null && d.rev !== preRev && d.prevRev !== preRev) { skipped.push(d.id); continue; }
+        if (d.blocked !== o.blocked) this.#turn(d, !o.blocked);
+        if (!o.blocked) this.#allow(d);
+        d.dropMode = o.blocked ? (d.via === 'both' ? 'dual' : d.via) : '';
+        d.until = o.blocked ? o.until || 0 : 0; d.schedBy = o.blocked ? o.schedBy || '' : ''; d.end = o.end || null; d.byHand = !o.blocked;
+        restored.push(d);
+      }
+      const stamped = restored.length ? this.#stamp(restored) : { actionId: '', revs: {} };
+      this.tick(); return { ok: true, restored: restored.map(d => d.id), skipped, actionId: stamped.actionId, revs: stamped.revs };
     } else if (a === 'tonight') {
       const s = this.schedules.find(x => x.id === b.id), n = s && this.#next(s); if (!n) throw { error: 'invalid' };
-      if (b.clear) delete this.exc[s.id]; else { const start = Math.max(Date.now(), n.skip ? n.first : n.start) + (b.more || 0) * 60000, out = b.skip || start >= n.end; this.exc[s.id] = out ? { day: n.day, shift: 0, skip: true } : { day: n.day, shift: Math.round((start - n.first) / 60000), skip: false }; }
-      this.#tick(); return this.#next(s);
+      if (b.clear) delete this.exc[s.id]; else { const start = Math.max(now, n.skip ? n.first : n.start) + (b.more || 0) * 60000, out = b.skip || start >= n.end; this.exc[s.id] = out ? { day: n.day, shift: 0, skip: true } : { day: n.day, shift: Math.round((start - n.first) / 60000), skip: false }; }
+      this.tick(); return this.#next(s);
     } else if (a === 'story') {
       const d = this.d.find(x => x.id === b.id), base = [38, 52, 21, 64, 45, 80, 57], own = d?.kind === 'router' ? 0 : { ps: 1.3, tv1: 1.8, tab: 1.1 }[b.id] || .6;
-      return { id: b.id, first: 0, days: Array.from({ length: 7 }, (_, i) => { const t = Date.now() - (6 - i) * DAY; return { day: dayKey(t), w: weekday(t), kb: 0, min: d?.online || d?.blocked ? Math.round(base[weekday(t)] * own) : 0 }; }), events: this.log.filter(e => e.ids?.includes(b.id)).slice(0, 8) };
+      return { id: b.id, first: 0, days: Array.from({ length: 7 }, (_, i) => { const t = now - (6 - i) * DAY; return { day: dayKey(t), w: weekday(t), kb: 0, min: d?.online || d?.blocked ? Math.round(base[weekday(t)] * own) : 0 }; }), events: this.log.filter(e => e.ids?.includes(b.id)).slice(0, 8) };
     } else if (a === 'habitNo') { this.hint = null;
     } else if (a === 'extendTimer') {
-      const delta = Number(b.minutes) || 0;
+      const delta = Number(b.minutes) || 0, changed = [];
       for (const d of some) {
-        if (!d.blocked && d.end) { if (delta) d.end = { ...d.end, at: Math.max(Date.now(), d.end.at) + delta * 60000 }; else d.end = null; continue; }
+        if (!d.blocked && d.end) { if (delta) d.end = { ...d.end, at: Math.max(now, d.end.at) + delta * 60000 }; else d.end = null; changed.push(d); continue; }
         if (!d.blocked) continue;
-        d.until = delta === 0 ? 0 : Math.max(Date.now(), d.until || Date.now()) + delta * 60000;
+        d.until = delta === 0 ? 0 : Math.max(now, d.until || now) + delta * 60000;
+        changed.push(d);
       }
+      const stamped = changed.length ? this.#stamp(changed) : { actionId: '', revs: {} };
+      this.tick(); return { ok: true, ids: changed.map(d => d.id), actionId: stamped.actionId, revs: stamped.revs };
     } else if (a === 'runScene') {
       const sc = this.scenes.find(s => s.id === b.id);
       if (!sc) throw { error: 'failed' };
       const on = sc.mode === 'open';
+      const mins = !on ? (sc.untilHour != null ? minutesUntilHour(sc.untilHour, this.getNow()) : Number(sc.minutes) || 0) : 0;
+      const end = !on && mins ? now + mins * 60000 : 0;
+      const named = new Set(sc.target?.ids || []);
+      const longer = d => d.blocked && !d.schedBy && (!d.until || (end > 0 && d.until >= end));
       const targets = this.#resolveTarget(sc.target, { includeProtected: on, includeOffline: on })
-        .filter(d => on ? d.blocked : !d.blocked || (d.until && !d.schedBy));
-      const mins = !on ? (sc.untilHour != null ? minutesUntilHour(sc.untilHour) : sc.minutes || 0) : 0;
+        .filter(d => on ? d.blocked && (!d.guardBlocked || named.has(d.id)) : !longer(d));
+      if (!targets.length) { this.activeScene = sc.id; this.tick(); return { ids: [], count: 0, already: true }; }
       for (const d of targets) {
         if (!on && sc.shutTvs && d.power) d.power.state = 'off';
         this.#turn(d, on); d.end = null; if (on) this.#allow(d);
         d.dropMode = on ? '' : (d.via === 'both' ? 'dual' : d.via || 'mesh');
-        d.until = !on && mins ? Date.now() + mins * 60000 : 0;
+        d.until = !on && mins ? now + mins * 60000 : 0;
       }
+      const stamped = this.#stamp(targets);
       this.activeScene = sc.id;
       this.#addLog('scene', `Σενάριο «${sc.name[0]}» (${targets.length})`, `Scene “${sc.name[1]}” (${targets.length})`, targets.map(d => d.id));
-      this.#tick();
-      return { ids: targets.map(d => d.id), count: targets.length, on, minutes: mins };
+      this.tick();
+      return { ids: targets.map(d => d.id), count: targets.length, on, minutes: mins, actionId: stamped.actionId, revs: stamped.revs };
     } else if (a === 'giveTime' || a === 'answerAsk') {
-      const q = a === 'answerAsk' && this.asks.find(x => x.id === b.id), p = this.people.find(x => x.id === (q ? q.pid : b.id)), n = Number(b.minutes) || q?.minutes || 30, before = this.bonus[p?.id] || 0; if (!p) throw { error: 'failed' };
+      const q = a === 'answerAsk' && this.asks.find(x => x.id === b.id), p = this.people.find(x => x.id === (q ? q.pid : b.id)), n = Number(b.minutes) || q?.minutes || 30, before = this.bonus[p?.id] || 0;
+      if (a === 'answerAsk' && !q) { const done = this.grants.find(g => g.askId === b.id && !g.revoked); if (done) return { grantId: done.id, before: done.before, repeated: true }; }
+      if (!p) throw { error: 'failed' };
       if (q) this.asks = this.asks.filter(x => x !== q);
-      if (!q || b.yes) { const l = this.#limit(p), T = this.#time(p); if (l !== null) this.bonus[p.id] = Math.max(l + before, Math.floor(this.used[p.id] || 0)) + n - l; if (!T.out) for (const d of this.d) if (d.owner === p.id && d.blocked) this.#turn(d, true); this.#addLog('time', `${p.name}: +${n} λεπτά`, `${p.name}: +${n} minutes`); }
-      this.#tick(); return { before };
+      let grantId = '';
+      if (!q || b.yes) {
+        const dup = (q && this.grants.find(g => g.askId === q.id && !g.revoked)) || (b.requestId && this.grants.find(g => g.requestId === b.requestId && !g.revoked));
+        if (dup) { grantId = dup.id; }
+        else {
+          if (this.baseBonus[p.id] === undefined && !this.grants.some(g => g.pid === p.id)) this.baseBonus[p.id] = this.bonus[p.id] || 0;
+          const g = { id: 'g-' + Math.random().toString(36).slice(2, 10), pid: p.id, minutes: n, usedAt: Math.floor(this.used[p.id] || 0), before, askId: q?.id || '', requestId: b.requestId || '', revoked: false };
+          this.grants.push(g); grantId = g.id;
+          this.#recalcBonus(p.id);
+          this.#addLog('time', `${p.name}: +${n} λεπτά`, `${p.name}: +${n} minutes`);
+        }
+        const T = this.#time(p); if (!T.out) for (const d of this.d) if (d.owner === p.id && d.blocked) this.#turn(d, true);
+      }
+      this.tick(); return { grantId, before };
+    } else if (a === 'undoTime') {
+      const g = this.grants.find(x => x.id === (b.grantId || b.id)); if (!g) throw { error: 'notfound' };
+      g.revoked = true; const bonus = this.#recalcBonus(g.pid); this.tick(); return { ok: true, grantId: g.id, bonus };
     } else if (a === 'saveTask') { const k = b.task || {}, old = this.tasks.find(x => x.id === k.id), name = String(k.name || '').trim().slice(0, 40), minutes = Math.max(0, Math.min(180, Math.round(+k.minutes || 0))); if (!name || !minutes) throw { error: 'invalid' }; if (old) Object.assign(old, { name, minutes }); else this.tasks.push({ id: 't-' + Math.random().toString(36).slice(2, 8), pid: k.pid, name, minutes, state: '' });
     } else if (a === 'deleteTask') { this.tasks = this.tasks.filter(x => x.id !== b.id);
-    } else if (a === 'setBonus') { this.bonus[b.id] = b.minutes || 0;
+    } else if (a === 'setBonus') { for (const g of this.grants) if (g.pid === b.id) g.revoked = true; this.baseBonus[b.id] = b.minutes || 0; this.bonus[b.id] = b.minutes || 0;
     } else if (a === 'freeToday') { this.free[b.id] = !!b.on;
     } else if (a === 'spotKnown') { for (const n of this.meshNodes) if (n.mac === b.mac) n.known = true;
     } else if (a === 'kidLink') { return { link: 'kid.html?demo' };
@@ -287,7 +375,7 @@ export class Demo {
         const want = new Set(p.deviceIds);
         for (const d of this.d) { if (want.has(d.id)) d.owner = id; else if (d.owner === id) d.owner = ''; }
       }
-      this.#tick(); return { ...item };
+      this.tick(); return { ...item };
     } else if (a === 'deletePerson') {
       this.people = this.people.filter(p => p.id !== b.id);
       for (const d of this.d) if (d.owner === b.id) d.owner = '';
@@ -296,7 +384,7 @@ export class Demo {
       const id = s.id || 'sch-' + Math.random().toString(36).slice(2, 8);
       const item = { id, name: s.name, enabled: s.enabled !== false, days: s.days, start: s.start, end: s.end, target: s.target || { all: true }, shutTvs: !!s.shutTvs }; if (this.hint && item.target.ids?.includes(this.hint.ids[0])) this.hint = null;
       const i = this.schedules.findIndex(x => x.id === id);
-      if (i >= 0) this.schedules[i] = item; else this.schedules.push(item); this.#tick(); return item;
+      if (i >= 0) this.schedules[i] = item; else this.schedules.push(item); this.tick(); return item;
     } else if (a === 'toggleSchedule') {
       const s = this.schedules.find(x => x.id === b.id);
       if (s) s.enabled = !!b.enabled;
@@ -344,7 +432,7 @@ export class Demo {
     } else if (['login', 'forget', 'phone', 'restartRouter', 'checkUpdate', 'applyUpdate', 'pairStart', 'pairCode', 'cutMeshGateway'].includes(a)) {
       throw { error: 'demo' };
     }
-    this.#tick();
+    this.tick();
     return true;
   }
 }

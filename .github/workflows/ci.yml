@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run unit and controller test suite
+        run: npm test
+      - name: Build dist package and verify ZIP manifest
+        run: node build.mjs
+      - name: Install puppeteer-core in temp dir for browser tests
+        run: |
+          mkdir -p /tmp/pup-tools
+          npm --prefix /tmp/pup-tools install --no-save puppeteer-core
+      - name: Run site and demo browser tests
+        run: node test/site.mjs /tmp/shots-site /tmp/pup-tools/node_modules
+      - name: Run full app screen browser tests
+        run: node test/screen.mjs /tmp/shots-screen /tmp/pup-tools/node_modules
+
+  test-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run full test suite including Windows installer, consent & ZIP verification
+        run: npm test

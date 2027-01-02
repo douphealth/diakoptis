@@ -5,11 +5,11 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), dist = path.join(root, 'dist'), [out, tools] = process.argv.slice(2), puppeteer = createRequire(tools + '/')('puppeteer-core'), chrome = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe'].find(f => fs.existsSync(f)); fs.mkdirSync(out, { recursive: true });
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), dist = path.join(root, 'dist'), [out, tools] = process.argv.slice(2), puppeteer = createRequire(tools + '/')('puppeteer-core'), chrome = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find(f => fs.existsSync(f)); fs.mkdirSync(out, { recursive: true });
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', woff2: 'font/woff2', zip: 'application/zip', webmanifest: 'application/manifest+json', txt: 'text/plain; charset=utf-8', jpg: 'image/jpeg' }, csp = /Content-Security-Policy: (.*)/.exec(fs.readFileSync(path.join(dist, '_headers'), 'utf8'))[1];
 export const srv = http.createServer((q, s) => { let p = path.join(dist, decodeURIComponent(new URL(q.url, 'http://x').pathname)); if (p.startsWith(dist) && fs.existsSync(p) && fs.statSync(p).isDirectory()) p = path.join(p, 'index.html'); if (!p.startsWith(dist) || !fs.existsSync(p)) { s.writeHead(404); return s.end(); } s.writeHead(200, { 'Content-Type': TYPES[p.split('.').pop()] || 'application/octet-stream', 'Content-Security-Policy': csp }); fs.createReadStream(p).pipe(s); }); await new Promise(r => srv.listen(0, '127.0.0.1', r)); const base = `http://127.0.0.1:${srv.address().port}/`;
 let bad = 0; const is = (n, a, b = true) => { const ok = JSON.stringify(a) === JSON.stringify(b); if (!ok) bad++; console.log((ok ? 'ok   ' : 'FAIL ') + n + (ok ? '' : `  got ${JSON.stringify(a)?.slice(0, 300)}  want ${JSON.stringify(b)?.slice(0, 200)}`)); }, wait = ms => new Promise(r => setTimeout(r, ms));
-const b = await puppeteer.launch({ executablePath: chrome, headless: true, args: ['--no-first-run', '--lang=el'] }), p = await b.newPage(), errs = []; p.on('pageerror', e => errs.push(e.message)); p.on('console', m => { if (m.type() === 'error') errs.push(m.text()); }); const shot = n => p.screenshot({ path: `${out}/${n}.png` });
+const b = await puppeteer.launch({ executablePath: chrome, headless: true, args: ['--no-first-run', '--lang=el', ...(process.env.CI ? ['--no-sandbox'] : [])] }), p = await b.newPage(), errs = []; p.on('pageerror', e => errs.push(e.message)); p.on('console', m => { if (m.type() === 'error') errs.push(m.text()); }); const shot = n => p.screenshot({ path: `${out}/${n}.png` });
 const to = async s => { await p.evaluate(s => { const e = document.querySelector(s), r = e.getBoundingClientRect(); scrollTo({ top: scrollY + r.top + r.height / 2 - innerHeight / 2, behavior: 'instant' }); }, s); await wait(1500); };
 
 await p.setViewport({ width: 1366, height: 768 }); await p.goto(base, { waitUntil: 'networkidle0' }); await wait(700); await shot('s1-day'); const count = () => p.$eval('#count', e => e.textContent);
@@ -26,6 +26,22 @@ await p.goto(base + 'demo/', { waitUntil: 'networkidle0' }); is('the remote open
   await p.type('#batchSearch', 'play'); await p.keyboard.press('Enter'); await wait(900);
   is('Enter in the search closes nothing', [!!await p.$('dialog[open] #batchForm'), await cut() - was], [true, 0]);
   is('and says how many are out of sight', /\d/.test(await p.$eval('#batchInfo', e => e.textContent)));
+  await p.keyboard.press('Escape'); await wait(200);
+  is('Escape from batch dialog restores focus to trigger button', await p.evaluate(() => document.activeElement?.hasAttribute('data-batch')), true);
+}
+{ // Esc from the person dialog (+15m/+30m) restores keyboard focus to the trigger button.
+  await p.evaluate(() => { const b = document.querySelector('[data-person="p-nikos"]'); b.focus(); b.click(); });
+  await p.waitForSelector('dialog[open] [data-give="p-nikos"][data-min="15"]', { visible: true });
+  await p.keyboard.press('Escape'); await wait(200);
+  is('Escape from person (+15m) dialog restores focus', await p.evaluate(() => document.activeElement?.getAttribute('data-person')), 'p-nikos');
+}
+{ // Greek landing page in an English-preference browser still opens Greek demo.
+  const ctx = await b.createBrowserContext(), enP = await ctx.newPage();
+  await enP.evaluateOnNewDocument(() => { Object.defineProperty(navigator, 'language', { get: () => 'en-US' }); });
+  await enP.goto(base, { waitUntil: 'networkidle0' });
+  await Promise.all([enP.waitForNavigation({ waitUntil: 'networkidle0' }), enP.click('.s-go a.quiet')]);
+  is('Greek landing opens Greek demo even on English browser', await enP.evaluate(() => document.documentElement.lang), 'el');
+  await ctx.close();
 }
 { // The same numbers give the same picture, so nothing is drawn again for no reason.
   const { makeTraffic } = await import('../web/traffic.js'), id = x => x, x = makeTraffic({ t: a => a[0], esc: id, lang: () => 0, I: {}, clock: id }), v = { at: 1, down: 300, up: 20, devices: [{ id: 'a', name: ['A'], online: true, measured: true, down: 300, up: 20 }] };

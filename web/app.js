@@ -11,9 +11,9 @@ import { makeGuide } from './guide.js';
 import { makeOrder } from './order.js';
 import { makeSettings } from './settings.js';
 import { makePhones } from './phones.js';
-import { APP } from './install.js';
+import { APP, hasUnsavedWork } from './install.js';
 import { LOOKS } from './rooms.js';
-import { comes, LINE, why } from './next.js';
+import { comes, groupResume, LINE, why } from './next.js';
 import { flat } from './say.js';
 import { makeOf, nearly, SUPPORTED, REPO } from './makes.js';
 
@@ -25,7 +25,11 @@ const store = {
 };
 const q = new URLSearchParams(location.search), DEMO = q.has('demo') || document.documentElement.hasAttribute('data-demo');
 
-let L = store.get('lang') === 'en' || (!store.get('lang') && !/^el/i.test(navigator.language || 'el') && DEMO) ? 1 : 0;
+const qLang = q.get('lang');
+let L = qLang === 'en' ? 1 : qLang === 'el' ? 0
+  : store.get('lang') === 'en' ? 1 : store.get('lang') === 'el' ? 0
+  : (!/^el/i.test(navigator.language || 'el') && DEMO) ? 1 : 0;
+if (qLang === 'el' || qLang === 'en') store.set('lang', qLang);
 let themeMode = store.get('theme') || 'auto'; // 'auto' | 'day' | 'night'
 let activeTab = 'home'; // 'home' | 'devices' | 'schedules' | 'router' (the settings)
 let by = store.get('by') || 'room'; // 'room' | 'people' | 'use'
@@ -269,7 +273,7 @@ function roomState(r) {
 }
 const toRoom = r => { closePop(); by = 'room'; filterStatus = 'all'; searchTerm = ''; tabTo('devices'); document.querySelector(`[data-h="${r}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
 const shutN = n => [n === 1 ? '1 κλειστή' : `${n} κλειστές`, `${n} closed`];
-const roomText = R => R.can.length && !R.open ? (R.until ? [`Κλειστό ως ${clock(R.until)}`, `Closed until ${clock(R.until)}`] : ['Κλειστό μέχρι να το ανοίξεις', 'Closed until you open it'])
+const roomText = R => R.can.length && !R.open ? (groupResume(R.cut, view, clock) || ['Κλειστό μέχρι να το ανοίξεις', 'Closed until you open it'])
   : [R.here ? (R.here === 1 ? '1 συσκευή ανοιχτή' : `${R.here} συσκευές ανοιχτές`) + (R.cut.length ? `, ${shutN(R.cut.length)[0]}` : '') : R.cut.length ? shutN(R.cut.length)[0] : 'Κανείς τώρα', R.here ? (R.here === 1 ? '1 device on' : `${R.here} devices on`) + (R.cut.length ? `, ${R.cut.length} closed` : '') : R.cut.length ? `${R.cut.length} closed` : 'Nobody now'];
 
 function renderPop() {
@@ -329,16 +333,41 @@ $('#house').addEventListener('focusout', () => { tip.hidden = true; });
 /* ---- actions & toasts ---- */
 let toastT;
 const toast = (html, ms = 9000) => {
-  const el = $('#toast'), home = $('#sheet').open ? $('#sheet') : document.body; if (el.parentNode !== home) home.append(el); el.hidden = true; el.innerHTML = html; void el.offsetWidth; el.hidden = false;
+  const el = $('#toast'), home = $('#sheet').open ? $('#sheet') : document.body;
+  const active = document.activeElement;
+  if (active && active !== document.body && !el.contains(active)) { el.__backEl = active; el.__backSel = markOf(active); }
+  if (el.parentNode !== home) home.append(el); el.hidden = true; el.innerHTML = html; void el.offsetWidth; el.hidden = false;
   clearTimeout(toastT); toastT = setTimeout(() => { el.hidden = true; }, ms); return el;
 };
 // Deleted, with a way back.
 const gone = (name, back) => { const el = toast(`<div class="top"><span>${esc(t([`Διαγράφηκε: ${name}`, `Deleted: ${name}`]))}</span>${undoBtn()}</div>`); el.querySelector('.undo').onclick = () => { el.hidden = true; back().catch(e => say(wrong(e))); }; };
 const say = (m, ms) => toast(`<div class="top"><span>${esc(m)}</span></div>`, ms || 5500);
 
-// How things are at this moment, so that one press on Undo brings back exactly that: also the timers and the schedules.
-const snap = ids => ids.map(i => view.devices.find(d => d.id === i)).filter(Boolean).map(d => ({ id: d.id, blocked: d.blocked, until: d.until, schedBy: d.schedBy, end: d.end || null }));
-const undo = (el, was) => { const b = el.querySelector('.undo'); if (b) b.onclick = async () => { el.hidden = true; for (const x of was) busy.set(x.id, !x.blocked); paint(); try { await wire.act('restore', { list: was }); } catch (e) { say(wrong(e)); } for (const x of was) busy.delete(x.id); paint(); }; };
+// How things are at this moment, so that one press on Undo brings back only what was not changed by a newer decision.
+const snap = ids => ids.map(i => view.devices.find(d => d.id === i)).filter(Boolean).map(d => ({ id: d.id, blocked: d.blocked, until: d.until, schedBy: d.schedBy, end: d.end || null, rev: d.rev }));
+const undo = (el, was, meta = null) => {
+  const b = el.querySelector('.undo'); if (!b) return;
+  const entries = was.map(x => ({
+    ...x,
+    ...(meta?.actionId ? { expectedActionId: meta.actionId } : {}),
+    ...(meta?.revs && meta.revs[x.id] != null ? { expectedRev: meta.revs[x.id] } : {}),
+  }));
+  b.onclick = async () => {
+    el.hidden = true;
+    for (const x of entries) busy.set(x.id, !x.blocked);
+    paint();
+    let res = null;
+    try { res = await wire.act('restore', { list: entries, ...(meta?.actionId ? { actionId: meta.actionId } : {}) }); } catch (e) { say(wrong(e)); }
+    for (const x of entries) busy.delete(x.id);
+    paint();
+    if (res?.skipped?.length) {
+      const done = res.restored?.length || 0, sk = res.skipped.length;
+      say(done
+        ? t([`Αναιρέθηκε για ${done === 1 ? '1 συσκευή' : `${done} συσκευές`} (${sk === 1 ? '1 είχε νεότερη αλλαγή' : `${sk} είχαν νεότερη αλλαγή`}).`, `Undone for ${done === 1 ? '1 device' : `${done} devices`} (${sk} had a newer change).`])
+        : t(['Υπήρξε νεότερη αλλαγή — δεν έγινε αναίρεση.', 'A newer change was made — nothing was undone.']));
+    }
+  };
+};
 const nameOf = ids => ids.length === 1 ? [0, 1].map(i => view.devices.find(d => d.id === ids[0])?.name[i] || '') : [`${ids.length} συσκευές`, `${ids.length} devices`];
 const undoBtn = () => `<button class="undo" type="button">${esc(t(T.undo))}</button>`;
 
@@ -361,8 +390,8 @@ async function put(ids, on, { minutes = 0, shut = false, quiet = false, force = 
   for (const i of list) busy.set(i, on);
   if (navigator.vibrate) navigator.vibrate(12);
   paint();
-  let bad = null;
-  try { await wire.act(shut && !on ? 'close' : 'net', { ids: list, on, minutes, force: force || list.length === 1 }); } catch (e) { bad = e; }
+  let bad = null, res = null;
+  try { res = await wire.act(shut && !on ? 'close' : 'net', { ids: list, on, minutes, force: force || list.length === 1 }); } catch (e) { bad = e; }
   const missed = new Set(bad ? bad.missed || list : []);
   for (const i of list) {
     busy.delete(i);
@@ -382,7 +411,7 @@ async function put(ids, on, { minutes = 0, shut = false, quiet = false, force = 
     (minutes ? '' : on ? `<div class="later"><span>${esc(t(['Ή μόνο για λίγο:', 'Or only for a while:']))}</span>${LATER.slice(0, 3).map((l, i) => `<button type="button" data-o="${i}">${esc(t(l[0]))}</button>`).join('')}</div>` : `<div class="later"><span>${esc(t(['Ή να ανοίξει μόνο του:', 'Or open by itself:']))}</span>${LATER.map((l, i) => `<button type="button" data-l="${i}">${esc(t(l[2]))}</button>`).join('')}</div>`),
     on ? 9000 : 12000
   );
-  undo(el, was);
+  undo(el, was, res);
   el.querySelectorAll('[data-l]').forEach(b => {
     b.onclick = async () => {
       const m = LATER[b.dataset.l][1](); el.hidden = true;
@@ -397,18 +426,19 @@ async function put(ids, on, { minutes = 0, shut = false, quiet = false, force = 
 async function openFor(ids, minutes, before = null) {
   if (!ready()) { gate(); return false; }
   const list = ids.filter(i => { const d = view.devices.find(x => x.id === i); return d && usable(d); }), was = before || snap(list), shut = list.filter(i => view.devices.find(d => d.id === i).blocked), at = Date.now() + minutes * 60000; if (!list.length) return false;
-  for (const i of shut) busy.set(i, true); if (navigator.vibrate) navigator.vibrate(12); paint(); let bad = null;
-  try { await wire.act('openFor', { ids: list, minutes }); } catch (e) { bad = e; }
+  for (const i of shut) busy.set(i, true); if (navigator.vibrate) navigator.vibrate(12); paint(); let bad = null, res = null;
+  try { res = await wire.act('openFor', { ids: list, minutes }); } catch (e) { bad = e; }
   for (const i of shut) busy.delete(i); paint(); if (bad) { say(wrong(bad)); return false; }
-  const n = nameOf(list); undo(toast(`<div class="top"><span>${esc(t([`${n[0]}: ίντερνετ ως τις ${clock(at)}, μετά κλείνει πάλι`, `${n[1]}: internet until ${clock(at)}, then closed again`]))}</span>${undoBtn()}</div>`), was); return true;
+  const n = nameOf(list); undo(toast(`<div class="top"><span>${esc(t([`${n[0]}: ίντερνετ ως τις ${clock(at)}, μετά κλείνει πάλι`, `${n[1]}: internet until ${clock(at)}, then closed again`]))}</span>${undoBtn()}</div>`), was, res); return true;
 }
 // Close in a while: whoever is in the middle of something has time to finish.
 async function closeIn(ids, wait, minutes = 0) {
   if (!ready()) { gate(); return false; }
   const list = ids.filter(i => { const d = view.devices.find(x => x.id === i); return d && usable(d) && !d.blocked; }), was = snap(list), at = Date.now() + wait * 60000; if (!list.length) { say(t(WRONG.already)); return false; }
-  try { await wire.act('closeIn', { ids: list, wait, minutes }); } catch (e) { say(wrong(e)); return false; }
+  let res = null;
+  try { res = await wire.act('closeIn', { ids: list, wait, minutes }); } catch (e) { say(wrong(e)); return false; }
   const n = nameOf(list); if (navigator.vibrate) navigator.vibrate(12);
-  undo(toast(`<div class="top"><span>${esc(t([`${n[0]}: κλείνει στις ${clock(at)}${minutes ? `, ως τις ${clock(at + minutes * 60000)}` : ''}`, `${n[1]}: closes at ${clock(at)}${minutes ? `, until ${clock(at + minutes * 60000)}` : ''}`]))}</span>${undoBtn()}</div>`), was); return true;
+  undo(toast(`<div class="top"><span>${esc(t([`${n[0]}: κλείνει στις ${clock(at)}${minutes ? `, ως τις ${clock(at + minutes * 60000)}` : ''}`, `${n[1]}: closes at ${clock(at)}${minutes ? `, until ${clock(at + minutes * 60000)}` : ''}`]))}</span>${undoBtn()}</div>`), was, res); return true;
 }
 async function plan(s) {
   try {
@@ -433,7 +463,7 @@ async function runScene(id) {
       `<div class="top"><span>${esc(t([`${t(sc.name)}: ${(res.on ? 'άνοιξ' : 'έκλεισ') + (res.count === 1 ? 'ε 1 συσκευή' : `αν ${res.count} συσκευές`)}${res.minutes ? ` (ως ${clock(Date.now() + res.minutes * 60000)})` : ''}`, `${t(sc.name)}: ${res.on ? 'opened' : 'closed'} ${res.count === 1 ? '1 device' : res.count + ' devices'}${res.minutes ? ` (until ${clock(Date.now() + res.minutes * 60000)})` : ''}`]))}</span><button class="undo" type="button">${esc(t(T.undo))}</button></div>`,
       9000
     );
-    undo(el, was.filter(x => res.ids.includes(x.id)));
+    undo(el, was.filter(x => res.ids.includes(x.id)), res);
   } catch (e) { say(wrong(e)); }
 }
 
@@ -942,12 +972,31 @@ const whyWrong = (target = 'primary') => {
 
 /* ---- modal sheet & editors ---- */
 const sheet = $('#sheet'), shut = () => { if (sheet.open) sheet.close(); };
+let pendingReload = false, lastTrigger = null;
+const restoreFocus = (el, sel) => {
+  requestAnimationFrame(() => {
+    if (sheet.open) return;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const target = (el && el.isConnected && el.offsetParent !== null) ? el : (sel ? document.querySelector(sel) : null);
+    target?.focus?.({ preventScroll: true });
+  });
+};
 sheet.addEventListener('close', () => {
   if (sheet.__pair) { wire.act('pairStop', { id: sheet.__pair }).catch(() => {}); sheet.__pair = null; }
   if ($('#toast').parentNode === sheet) document.body.append($('#toast')); openId = null; hunt = null; house.pick(null); fam.closed(); guide.closed(); settings.closed(); phones.closed();
+  const backEl = sheet.__backEl, backSel = sheet.__backSel; sheet.__backEl = null; sheet.__backSel = '';
+  restoreFocus(backEl, backSel);
+  if (pendingReload) setTimeout(() => { if (pendingReload && !hasUnsavedWork()) { pendingReload = false; location.reload(); } }, 0);
 });
 sheet.addEventListener('click', e => { if (e.target === sheet || e.target.closest('[data-x]')) shut(); });
 const show = html => {
+  if (!sheet.open) {
+    const fromPop = !pop.hidden && popTarget && $(`#house [data-id="${popTarget.id}"], #house [data-room-btn="${popTarget.id}"]`);
+    const active = document.activeElement && document.activeElement !== document.body && !sheet.contains(document.activeElement) ? document.activeElement : null;
+    const opener = fromPop || active || (lastTrigger && lastTrigger.isConnected && !sheet.contains(lastTrigger) ? lastTrigger : null);
+    sheet.__backEl = opener;
+    sheet.__backSel = markOf(opener);
+  }
   closePop(); tip.hidden = true; fam.closed();
   const el = $('#toast'), on = el.parentNode === sheet;
   // A way back stays within reach, in one line. A plain message has been read by now.
@@ -1406,6 +1455,7 @@ document.addEventListener('click', async e => {
   if (scBtn) return runScene(scBtn.dataset.scene);
 
   const b = e.target.closest('button'); if (!b || b.disabled) return;
+  if (!sheet.open && !pop.contains(b)) lastTrigger = b;
   const s = b.dataset;
 
   if (s.phNo) return phones.no(s.phNo);
@@ -1435,7 +1485,7 @@ document.addEventListener('click', async e => {
 
   if (s.net) return put([s.net], !isOn(view.devices.find(d => d.id === s.net)), { force: true });
   if (s.pw) { const d = view.devices.find(x => x.id === s.pw); return power(s.pw, d.blocked || d.power.state !== 'on'); }
-  if (s.card) { closePop(); return card(s.card); }
+  if (s.card) { if (!pop.hidden) closePop(true); return card(s.card); }
   if (s.prot) {
     const d = view.devices.find(x => x.id === s.prot);
     await wire.act('edit', { id: s.prot, protected: !d.protected }).catch(x => say(wrong(x)));
@@ -1563,6 +1613,12 @@ document.addEventListener('click', async e => {
 // Keyboard accessibility for scene divs & shortcuts
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !pop.hidden) { closePop(true); return; }
+  if (e.key === 'Escape' && !sheet.open && !$('#toast').hidden) {
+    const el = $('#toast'), wasInside = el.contains(document.activeElement);
+    el.hidden = true;
+    if (wasInside) restoreFocus(el.__backEl, el.__backSel);
+    return;
+  }
   if ((e.key === 'Enter' || e.key === ' ') && e.target?.matches?.('[data-scene]')) {
     e.preventDefault(); runScene(e.target.dataset.scene); return;
   }
@@ -1602,8 +1658,11 @@ setInterval(() => {
 
 /* ---- wire up live SSE or Demo ---- */
 const got = v => {
-  // The program was updated underneath an open page: take the new page too.
-  if (v.version && got.version && v.version !== got.version) return location.reload();
+  // The program was updated underneath an open page: take the new page too, once no dialog or unsaved form is open.
+  if (v.version && got.version && v.version !== got.version) {
+    if (!hasUnsavedWork()) return location.reload();
+    pendingReload = true;
+  }
   got.version = v.version; down = null; view = v; takeRooms(v.rooms);
   if (v.prefs?.theme && !store.get('theme')) { themeMode = v.prefs.theme; sky(); }
   if (v.prefs?.lang && !store.get('lang') && !DEMO) L = v.prefs.lang === 'en' ? 1 : 0;

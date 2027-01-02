@@ -9,7 +9,7 @@ import { Home } from '../src/home.mjs';
 import { serve } from '../src/server.mjs';
 import { Notifier } from '../src/notify.mjs';
 import { cleanSub, newVapid, pass, seal } from '../src/webpush.mjs';
-import { filterState } from '../src/filter.mjs';
+import { filterReport, filterState } from '../src/filter.mjs';
 import { answer, cleanCode, fresh, greet, newCode, roomOf, showCode } from '../web/seal.js';
 import { cleanLimit } from '../src/family.mjs';
 import { fakeRelay } from './fake-relay.mjs';
@@ -45,14 +45,19 @@ const relay = fakeRelay(); globalThis.WebSocket = relay.Socket; const { Remote, 
   for (const endpoint of ['http://fcm.googleapis.com/x', 'https://192.168.1.1/x', 'https://evil.example/fcm.googleapis.com', 'https://fcm.googleapis.com.evil.example/x', 'https://a@fcm.googleapis.com/x', 'https://fcm.googleapis.com:8443/x']) assert.equal(cleanSub({ ...sub, endpoint }), null, endpoint);
   ok('messages are sealed the way phones expect, and go nowhere else');
 }
-assert.deepEqual(await Promise.all([['on', 'on'], ['off', 'on'], ['off', 'off'], ['unknown', 'unknown'], ['unknown', 'off']].map(([h, p]) => filterState('10.0.0.1', async s => s ? h : p))), ['on', 'pc', 'off', 'unknown', 'off']); ok('the filter says what it found');
+assert.deepEqual(
+  await Promise.all([['on', 'on'], ['on', 'off'], ['on', 'unknown'], ['off', 'on'], ['off', 'off'], ['unknown', 'unknown'], ['unknown', 'off']].map(([h, p]) => filterState('10.0.0.1', async s => s ? h : p))),
+  ['on', 'partial', 'partial', 'pc', 'off', 'unknown', 'off'],
+);
+assert.deepEqual(await filterReport('10.0.0.1', async s => s ? 'on' : 'off'), { state: 'partial', router: 'on', pc: 'off' });
+ok('the filter reports router and computer separately and never overstates coverage');
 
 /* ---- a whole house ---- */
 const PC = '10:00:00:00:00:01', TAB = '6A:00:00:00:00:03', MUM = '6A:00:00:00:00:04';
 class Box { constructor(list) { Object.assign(this, { kind: 'deco', host: '192.168.68.1', name: 'Deco', list, bl: new Set() }); this.constructor = { flow: true }; } async login() { return true; } async clients() { return this.list.filter(c => !this.bl.has(c.mac)).map(c => ({ online: true, down: 0, up: 0, ...c })); } async blocked() { return [...this.bl].map(mac => ({ mac, name: '', type: '' })); } async nodes() { return []; } async setBlocked(want, on) { for (const d of want) on ? this.bl.add(d.mac) : this.bl.delete(d.mac); return { blocked: new Set(this.bl), missed: [] }; } }
 const keep = new Keep(dir), t = { now: new Date('2027-01-03T15:00:00').getTime() }, box = new Box([{ mac: PC, ip: '192.168.68.10' }, { mac: TAB, ip: '192.168.68.21', name: 'iPad' }, { mac: MUM, ip: '192.168.68.22', name: 'iPhone' }]); // a Sunday
 const home = new Home(keep, { router: box, clock: () => new Date(t.now), where: async () => ({ ip: '127.0.0.1', mac: PC, router: '192.168.68.1' }), scan: async () => new Map(), table: async () => new Map(), ping: async () => 3, poke: async () => {}, ports: async () => [] });
-const notes = new Notifier(keep, { show: async () => true }), srv = serve(home, keep, { port: 0, phonePort: 0, notes, relay: 'wss://relay', Socket: relay.Socket, firstWait: 20, filter: async () => 'off', lan: () => '127.0.0.1' }), port = await srv.listen(), sent = []; srv.outside.post = async (v, sub, note) => { sent.push({ to: sub.endpoint.split('/').at(-1), ...note }); return sub.endpoint.endsWith('old') ? 'gone' : 'sent'; };
+const notes = new Notifier(keep, { show: async () => true }), srv = serve(home, keep, { port: 0, phonePort: 0, notes, relay: 'wss://relay', Socket: relay.Socket, firstWait: 20, filter: async () => ({ state: 'partial', router: 'on', pc: 'off' }), lan: () => '127.0.0.1' }), port = await srv.listen(), sent = []; srv.outside.post = async (v, sub, note) => { sent.push({ to: sub.endpoint.split('/').at(-1), ...note }); return sub.endpoint.endsWith('old') ? 'gone' : 'sent'; };
 const pc = async (act, b = {}) => { const r = await fetch(`http://127.0.0.1:${port}/api/do`, { method: 'POST', headers: { 'X-Home': '1' }, body: JSON.stringify({ act, ...b }) }), j = await r.json(); if (!r.ok) throw j; return j.result; };
 const fails = async (p, code) => { const e = await p.then(() => null, x => x); assert.equal(e?.error, code); };
 const phone = () => { const p = { views: [], down: [] }; p.wire = new Remote(v => p.views.push(v), w => p.down.push(w)); Object.defineProperty(p, 'v', { get: () => p.views.at(-1) }); return p; };
@@ -66,8 +71,15 @@ try {
   await mum.wire.act('phoneName', { id: me.id, name: 'Μαμά' }); await mum.wire.act('net', { ids: [TAB], on: false, force: true }); assert.ok(box.bl.has(TAB)); await until(() => mum.v.devices.find(d => d.id === TAB).blocked, 'the phone to see it'); await mum.wire.act('net', { ids: [TAB], on: true, force: true }); assert.ok(!box.bl.has(TAB)); ok('a phone far away closes and opens');
   for (const a of ['login', 'quit', 'applyUpdate', 'exportBackup', 'pairPhone', 'awayOn', 'phone']) await fails(mum.wire.act(a, { on: true }), 'computer'); await fails(mum.wire.act('constructor'), 'act');
   const flat = Buffer.concat(relay.seen.slice(before)).toString('latin1'); for (const w of ['iPad', 'devices', Buffer.from('Νίκος').toString('latin1'), TAB, keep.d.away.secret, me.key]) assert.ok(!flat.includes(w), 'the relay could read ' + w); ok('the relay reads nothing');
-  /* the child's phone */
-  const mine = localStorage.getItem('diakoptis.home'), k = await mum.wire.act('pairPhone', { kid: nikos.id }); await until(() => srv.outside.pairing.line.up, 'the second pairing line'); const kidKeys = await join(k.code, 'Android'); assert.equal(kidKeys.kid, true); const kid = phone(); await until(() => kid.v, 'the child’s page');
+  /* the child's phone: remote parent sees pairing session lifecycle & expiry without secret code leak */
+  const mine = localStorage.getItem('diakoptis.home');
+  const kExp = await mum.wire.act('pairPhone', { kid: nikos.id });
+  await until(() => mum.v.away.pairStatus?.id === kExp.id, 'remote parent sees active pairStatus');
+  assert.equal(mum.v.away.pairing, undefined, 'secret code is never broadcast to remote phones');
+  srv.outside.stopPair(); srv.outside.changed();
+  await until(() => mum.v.away.pairStatus === null, 'remote parent sees expired/stopped pairing');
+  const k = await mum.wire.act('pairPhone', { kid: nikos.id }); await until(() => srv.outside.pairing.line.up, 'the second pairing line'); const kidKeys = await join(k.code, 'Android'); assert.equal(kidKeys.kid, true); const kid = phone(); await until(() => kid.v, 'the child’s page');
+  await until(() => mum.v.away.paired?.id === k.id && mum.v.away.paired.phoneId === kidKeys.id, 'remote parent gets exact pairing confirmation');
   assert.deepEqual([kid.v.kid, kid.v.name, 'devices' in kid.v], [true, 'Νίκος', false]); for (const a of ['net', 'phoneOut', 'giveTime', 'pairPhone']) await fails(kid.wire.act(a, { ids: [TAB], on: true, id: me.id }), 'act'); ok('a child’s phone can only look and ask');
   const { id: task } = await mum.wire.act('saveTask', { task: { pid: nikos.id, name: 'Δωμάτιο', minutes: 15 } }); await until(() => kid.v.tasks.length, 'the task'); await fails(mum.wire.act('saveTask', { task: { pid: nikos.id, name: ' ', minutes: 15 } }), 'invalid');
   const sub = n => ({ endpoint: 'https://fcm.googleapis.com/fcm/send/' + n, keys: { p256dh: newVapid().pub, auth: crypto.randomBytes(16).toString('base64url') } }); await mum.wire.push(sub('mum')); await kid.wire.push(sub('kid')); await fails(kid.wire.push({ endpoint: 'https://192.168.68.1/', keys: {} }), 'invalid'); await kid.wire.act('pushTry'); assert.equal(sent.pop().to, 'kid');
@@ -77,7 +89,7 @@ try {
   const days = [90, 10, 20, 30, 40, 50, 60]; await mum.wire.act('savePerson', { person: { id: nikos.id, name: 'Νίκος', limit: { on: true, week: 60, weekend: 120, days } } }); const P = keep.d.people[0]; assert.deepEqual([0, 1, 6].map(i => home.family.limitOf(P, t.now + i * 864e5)), [90, 10, 60]); assert.equal(cleanLimit({ on: true, days: [1, 2] }).days, undefined); assert.equal(cleanLimit({ days: [-5, 9999, 'x', 1, 1, 1, 1] }).days[1], 1440);
   home.family.using = new Set([nikos.id]); const key = '2027-01-03'; keep.d.time[key].p[nikos.id] = (90 + 15 - 7) * 60; sent.length = 0; home.family.remind(); home.family.remind(); await wait(20); assert.deepEqual(sent.map(s => [s.to, s.title]), [['kid', 'Μένουν 7 λεπτά']]); ok('every day has its own limit, and the child hears before the end');
   t.now = new Date('2027-01-03T19:05:00').getTime(); home.family.remind(); home.family.remind(); await wait(20); assert.deepEqual(sent.filter(s => s.tag === 'week').map(s => [s.to, s.body]), [['mum', 'Νίκος: 1ω 38λ']]); ok('the week arrives on Sunday evening, once');
-  assert.equal((await mum.wire.act('filterCheck')).state, 'off');
+  const fc = await mum.wire.act('filterCheck'); assert.deepEqual([fc.state, fc.router, fc.pc], ['partial', 'on', 'off']);
   /* trouble on the way */
   const n = mum.views.length; relay.kill(); await until(() => srv.outside.line?.up, 'the home to call again'); await until(() => mum.views.length > n, 'the phone to come back', 8000); await until(() => kid.wire.up, 'the child’s phone too', 8000); ok('the line comes back by itself');
   relay.tamper = c => { const b = new Uint8Array(c.slice(0)); if (b[0] === 1 || b[4] === 1) b[b.length - 1] ^= 1; return b.buffer; }; await fails(mum.wire.act('net', { ids: [MUM], on: false, force: true }), 'program'); relay.tamper = null; assert.ok(!box.bl.has(MUM), 'a changed order does nothing'); await until(() => mum.wire.up, 'after the trouble', 8000); ok('a changed message does nothing');

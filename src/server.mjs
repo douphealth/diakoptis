@@ -15,7 +15,7 @@ import { standGuard } from './guard.mjs';
 import { Updater } from './update.mjs';
 import { SpeedTest } from './speed.mjs';
 import { Away } from './away.mjs';
-import { filterState } from './filter.mjs';
+import { filterReport } from './filter.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url)), WEB = path.join(here, '..', 'web');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2' };
@@ -45,11 +45,11 @@ const same = (a, b) => { const x = Buffer.from(String(a || '')), y = Buffer.from
 // The owner's own private network (Tailscale). Only its adapter counts: the same addresses are also used by some internet providers.
 const tailnet = () => Object.entries(os.networkInterfaces()).filter(([n]) => /tailscale/i.test(n)).flatMap(([, l]) => l).find(a => a.family === 'IPv4' && /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(a.address))?.address || '';
 
-export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null, notes = null, updates = null, measure = undefined, relay = RELAY, Socket = undefined, firstWait = undefined, filter = filterState, far = tailnet, lan = () => home.me?.ip } = {}) {
+export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null, notes = null, updates = null, measure = undefined, relay = RELAY, Socket = undefined, firstWait = undefined, filter = filterReport, far = tailnet, lan = () => home.me?.ip } = {}) {
   const streams = new Set(); let phone = null, away = null, withWindows = null, cachedBase = null;
   const speed = new SpeedTest(() => broadcast(true), measure);
   notes ||= new Notifier(keep, { link: () => `http://127.0.0.1:${port0() || port}/` });
-  updates ||= new Updater(keep, { version: VERSION });
+  updates ||= new Updater(keep, { version: VERSION, onChange: () => home.push() });
   home.on('note', n => { notes.tell(n).catch(() => {}); });
   const outside = new Away(keep, { relay, first: firstWait, ...(Socket ? { Socket } : {}), changed: () => home.push(), leave: me => drop(me),
     enter: (p, { send, end }) => { const me = { send, end, ip: null, local: false, kid: p.kid || null, phone: p.id, beat: null }; streams.add(me); if (!me.kid) home.watch(1); try { me.send(see(me)); } catch { queueMicrotask(() => drop(me)); } return me; },
@@ -85,7 +85,7 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
     close: b => home.close(b.ids || [], Number(b.minutes) || 0, { force: !!b.force }),
     openFor: b => home.later.openFor(b.ids, b.minutes),
     closeIn: b => home.later.closeIn(b.ids, b.wait, b.minutes, !!b.tv),
-    restore: b => home.restore(b.list),
+    restore: b => home.restore(b.list, { actionId: b.actionId }),
     tonight: b => home.tonight(b.id, { more: b.more, skip: !!b.skip, clear: !!b.clear }),
     story: b => home.story(b.id),
     habitNo: b => home.habit.no((Array.isArray(b.ids) ? b.ids : []).slice(0, 20).map(String)),
@@ -111,7 +111,8 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
     restartRouter: b => home.restartRouter(b.target === 'mesh' ? 'mesh' : 'primary'),
     checkUpdate: async (b, local) => { requireLocal(local); try { return await updates.check(); } finally { home.push(); } },
     applyUpdate: async (b, local) => { requireLocal(local); home.push(); try { return await updates.apply(); } finally { home.push(); } },
-    giveTime: b => home.family.give(b.id, b.minutes),
+    giveTime: b => home.family.give(b.id, b.minutes, { requestId: b.requestId ? String(b.requestId).slice(0, 64) : '' }),
+    undoTime: b => home.family.undoGrant(String(b.grantId || b.id || '')),
     setBonus: b => home.family.setBonus(b.id, b.minutes),
     freeToday: b => home.family.freeToday(b.id, !!b.on),
     answerAsk: b => home.family.answer(b.id, !!b.yes, b.minutes),
@@ -129,7 +130,13 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
     phoneName: b => outside.rename(String(b.id), b.name),
     phoneOut: b => outside.remove(String(b.id)),
     pushTry: (b, local, ip, phone) => outside.try(phone, keep.d.prefs.lang === 'en'),
-    filterCheck: async () => { shield = { state: await filter(home.me?.router), at: Date.now() }; home.push(); return shield; },
+    filterCheck: async () => {
+      const res = await filter(home.me?.router);
+      shield = typeof res === 'string'
+        ? { state: res, router: 'unknown', pc: 'unknown', at: Date.now() }
+        : { state: res.state, router: res.router, pc: res.pc, at: Date.now() };
+      home.push(); return shield;
+    },
     saveTask: b => home.family.saveTask(b.task || b),
     deleteTask: b => home.family.deleteTask(b.id),
     push: async (b, local) => { requireLocal(local); const r = notes.setPhone(!!b.on, !!b.fresh); home.push(); return r; },

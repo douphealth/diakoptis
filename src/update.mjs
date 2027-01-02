@@ -37,14 +37,31 @@ export function unzip(b) {
 }
 
 export class Updater {
-  constructor(keep, { version, site = null, dir = root, get = fetch, restart = null } = {}) {
+  constructor(keep, { version, site = null, dir = root, get = fetch, restart = null, onChange = null } = {}) {
     let home = ''; try { home = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).homepage || ''; } catch {}
-    Object.assign(this, { keep, version, site: (site ?? home).replace(/\/+$/, ''), dir, get, found: null, checked: 0, busy: '' });
+    Object.assign(this, { keep, version, site: (site ?? home).replace(/\/+$/, ''), dir, get, found: null, checked: 0, busy: '', state: '', target: '', onChange: onChange || (() => {}) });
     this.restart = restart || (() => spawn(process.execPath, [path.join(dir, 'start.mjs'), '--quiet'], { cwd: dir, detached: true, stdio: 'ignore', windowsHide: true }).unref());
+    this.#readResult();
+  }
+  #stateFile() { return path.join(this.dir, '.update-state.json'); }
+  #readResult() {
+    const f = this.#stateFile();
+    try {
+      if (!fs.existsSync(f)) return;
+      const st = JSON.parse(fs.readFileSync(f, 'utf8'));
+      fs.rmSync(f, { force: true });
+      if (!st || Date.now() - (st.at || 0) > 1800000) return;
+      if (st.state === 'verified' && st.version === this.version) { this.state = 'verified'; this.target = this.version; }
+      else if (st.state === 'rolled_back') { this.state = 'rolled_back'; this.target = st.target || ''; }
+      else if (st.state === 'restarting') {
+        this.state = st.target && this.version === st.target ? 'verified' : 'rolled_back';
+        this.target = st.target || this.version;
+      }
+    } catch {}
   }
   // A copy that is worked on, or a sealed box, is updated by whoever keeps it.
   get can() { if (!this.site || fs.existsSync(path.join(this.dir, '.git'))) return false; try { fs.accessSync(path.join(this.dir, 'src'), fs.constants.W_OK); return true; } catch { return false; } }
-  get view() { return { can: this.can, auto: !!this.keep.d.prefs.updates, found: this.found && { version: this.found.version, notes: this.found.notes }, checked: this.checked, busy: this.busy }; }
+  get view() { return { can: this.can, auto: !!this.keep.d.prefs.updates, found: this.found && { version: this.found.version, notes: this.found.notes }, checked: this.checked, busy: this.busy, state: this.state, target: this.target }; }
   async #fetch(p, most) {
     const r = await this.get(`${this.site}/${p}`, { signal: AbortSignal.timeout(60000), redirect: 'error', cache: 'no-store' }).catch(() => null);
     if (!r?.ok) throw bad('offline', 'no answer');
@@ -63,15 +80,18 @@ export class Updater {
   async apply() {
     if (this.busy) throw bad('busy2');
     if (!this.can) throw bad('unsupported', 'updated by hand');
-    this.busy = 'load';
+    this.busy = 'load'; this.state = 'downloading'; this.target = this.found?.version || ''; this.onChange();
+    let restarting = false;
     try {
       await this.check(); if (!this.found) throw bad('newest');
-      const f = this.found, b = await this.#fetch(f.file, 4e7);
+      const f = this.found; this.target = f.version; this.onChange();
+      const b = await this.#fetch(f.file, 4e7);
       if (crypto.createHash('sha256').update(b).digest('hex') !== f.sha256) throw bad('update', 'the file is not the right one');
       const files = unzip(b); for (const need of ['package.json', 'start.mjs', 'src/server.mjs', 'web/index.html']) if (!files.has(need)) throw bad('update', 'missing ' + need);
       if (JSON.parse(files.get('package.json').toString()).version !== f.version) throw bad('update', 'other version');
-      // Everything is written next to the old files first; only then do they change places. The old ones stay until all is well.
-      this.busy = 'place'; const next = path.join(this.dir, '.next'), old = path.join(this.dir, '.old'), tops = [...new Set([...files.keys()].map(n => n.split('/')[0]))];
+      // Everything is verified and downloaded; now stage next to old files and swap atomically.
+      this.state = 'downloaded'; this.busy = 'place'; this.onChange();
+      const next = path.join(this.dir, '.next'), old = path.join(this.dir, '.old'), tops = [...new Set([...files.keys()].map(n => n.split('/')[0]))];
       for (const d of [next, old]) fs.rmSync(d, { recursive: true, force: true, maxRetries: 3 });
       for (const [n, body] of files) { const p = path.join(next, ...n.split('/')); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, body); }
       fs.mkdirSync(old); const moved = [];
@@ -82,8 +102,15 @@ export class Updater {
         throw bad('update', e.code || e.message);
       } finally { try { fs.rmSync(next, { recursive: true, force: true }); } catch {} }
       // The old files wait in .old. start.mjs throws them away once the new version has answered, or puts them back if it does not.
+      try { fs.writeFileSync(this.#stateFile(), JSON.stringify({ state: 'restarting', target: f.version, from: this.version, at: Date.now() })); } catch {}
+      this.state = 'restarting'; this.busy = 'restart'; restarting = true; this.onChange();
       setTimeout(() => this.restart(), 300);
-      return { version: f.version };
-    } finally { this.busy = ''; }
+      return { version: f.version, state: 'restarting' };
+    } catch (e) {
+      this.state = 'failed'; this.onChange();
+      throw e;
+    } finally {
+      if (!restarting) this.busy = '';
+    }
   }
 }

@@ -6,8 +6,16 @@ async function one(server) {
   try { const l = await r.resolve4(TEST); return l.length && l.every(a => NULLS.test(a)) ? 'on' : 'off'; } catch (e) { if (!/^(ENOTFOUND|ENODATA|EREFUSED)$/.test(e.code)) return 'unknown'; }
   try { await r.resolve4(PLAIN); return 'on'; } catch { return 'unknown'; } // other filters say "no such page"
 }
-// on: for the whole home · pc: only this computer · off · unknown
+// on: confirmed on both router and this computer · partial: router blocks, computer not confirmed · pc: only this computer · off · unknown
+export async function filterReport(router, ask = one) {
+  const [routerRes, pcRes] = await Promise.all([router ? ask(router) : 'unknown', ask('')]);
+  const state = routerRes === 'on' && pcRes === 'on' ? 'on'
+    : routerRes === 'on' ? 'partial'
+    : pcRes === 'on' ? 'pc'
+    : routerRes === 'off' || pcRes === 'off' ? 'off'
+    : 'unknown';
+  return { state, router: routerRes, pc: pcRes };
+}
 export async function filterState(router, ask = one) {
-  const [home, here] = await Promise.all([router ? ask(router) : 'unknown', ask('')]);
-  return home === 'on' ? 'on' : here === 'on' ? 'pc' : home === 'off' || here === 'off' ? 'off' : 'unknown';
+  return (await filterReport(router, ask)).state;
 }

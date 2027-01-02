@@ -13,7 +13,7 @@ import { Keep } from '../src/keep.mjs';
 import { serve } from '../src/server.mjs';
 
 const [out, tools] = process.argv.slice(2), puppeteer = createRequire(path.resolve(tools) + '/')('puppeteer-core');
-const chrome = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(f => fs.existsSync(f)); fs.mkdirSync(out, { recursive: true });
+const chrome = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find(f => fs.existsSync(f)); fs.mkdirSync(out, { recursive: true });
 let bad = 0; const is = (n, a, b = true) => { const ok = JSON.stringify(a) === JSON.stringify(b); if (!ok) bad++; console.log((ok ? 'ok   ' : 'FAIL ') + n + (ok ? '' : `  got ${JSON.stringify(a)?.slice(0, 220)}  want ${JSON.stringify(b)?.slice(0, 220)}`)); };
 const wait = ms => new Promise(r => setTimeout(r, ms)), NS = 'BC:CE:25:10:20:25', TV = '60:35:73:10:20:3B', PC = '02:11:22:33:44:55', X14 = 'A2:00:00:00:00:02', AWAY = 'A2:00:00:00:00:09', dash = m => m.replace(/:/g, '-');
 const sp = await fakeSpeedport({ hosts: [{ mac: '84:D8:1B:10:20:6D', ip: '192.168.1.244', name: 'decoMeshM4R' }, { mac: X14, ip: '192.168.1.6', name: 'Xiaomi-14T' }] });
@@ -30,8 +30,8 @@ const probe = async (signal, report) => {
   if (tests === 1) await new Promise((ok, no) => signal.addEventListener('abort', () => no(signal.reason), { once: true }));
   return { down: 124.5, up: 20.1, ping: 18 };
 };
-const srv = serve(home, keep, { port: 0, phonePort: 0, relay: '', measure: probe, lan: () => '127.0.0.1', notes: { tell: async () => {}, phone: { on: false } } }), port = await srv.listen(); await home.start(); const url = `http://127.0.0.1:${port}/`;
-const b = await puppeteer.launch({ executablePath: chrome, headless: true, args: ['--no-first-run', '--lang=el'] }), errs = [];
+const srv = serve(home, keep, { port: 0, phonePort: 0, relay: '', measure: probe, filter: async () => ({ state: 'partial', router: 'on', pc: 'off' }), lan: () => '127.0.0.1', notes: { tell: async () => {}, phone: { on: false } } }), port = await srv.listen(); await home.start(); const url = `http://127.0.0.1:${port}/`;
+const b = await puppeteer.launch({ executablePath: chrome, headless: true, args: ['--no-first-run', '--lang=el', ...(process.env.CI ? ['--no-sandbox'] : [])] }), errs = [];
 const open = async (w, h, extra = {}) => { const c = await b.createBrowserContext(), p = await c.newPage(); p.on('pageerror', e => errs.push(e.message)); p.on('console', m => { if (m.type() === 'error' && !/409/.test(m.text())) errs.push(m.text()); }); await p.setViewport({ width: w, height: h, deviceScaleFactor: 1, ...extra }); return p; };
 const p = await open(390, 844, { deviceScaleFactor: 2, isMobile: true, hasTouch: true });
 const txt = s => p.$eval(s, e => e.textContent.trim()).catch(() => null), until = async (f, a, ms = 8000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await p.evaluate(f, a).catch(() => false)) return true; await wait(60); } return false; };
@@ -127,11 +127,27 @@ is('every device once', steps, 4); is('then the time', await until(() => !!docum
 const kidP = keep.d.people[0]; is('kept by the program', [kidP.name, kidP.kid, kidP.limit, keep.d.devices[NS].owner === kidP.id, keep.d.prefs.guideDone, keep.d.devices[TV].sorted], ['Νίκος', true, { on: true, week: 90, weekend: 180 }, true, true, true]); is('the guide leaves', await until(() => !document.querySelector('#guide').firstChild));
 await p.$eval('#family', e => e.scrollIntoView({ block: 'center' })); await shot('9-family'); await tap('[data-person]'); await until(() => !!document.querySelector('#pfNow .now')); await shot('10-person');
 await tap('[data-kid-link]'); const klink = await (async () => { await until(() => !!document.querySelector('.qr svg')); return txt('dialog .ltr'); })().catch(() => ''); is('a link for the child', /\/kid\.html#[\w-]{16,}$/.test(klink || ''), true); await shot('11-kid-link'); await tap('dialog [data-x]');
-const kid = await open(390, 844, { isMobile: true, hasTouch: true }), kUntil = async (f, ms = 6000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await kid.evaluate(f).catch(() => false)) return true; await wait(60); } return false; }; await kid.goto(klink, { waitUntil: 'domcontentloaded' }); is('the child sees the time', await kUntil(() => /ακόμα για σήμερα/.test(document.querySelector('#kid').textContent)));
+const kid = await open(390, 844, { isMobile: true, hasTouch: true }), kUntil = async (f, a, ms = 6000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await kid.evaluate(f, a).catch(() => false)) return true; await wait(60); } return false; }; await kid.goto(klink, { waitUntil: 'domcontentloaded' }); is('the child sees the time', await kUntil(() => /ακόμα για σήμερα/.test(document.querySelector('#kid').textContent)));
 home.family.home.keep.d.time[Object.keys(keep.d.time).sort().at(-1)].p[kidP.id] = 11000; await home.runSchedules(); is('time over: the console closes', [...dc.state.blocked.keys()], [dash(NS)]); is('the child is told', await kUntil(() => /τελείωσε/.test(document.querySelector('#kid').textContent))); await kid.screenshot({ path: `${out}/12-kid.png` });
 await kid.click('[data-open]'); await kUntil(() => !!document.querySelector('[data-w="game"]')); await kid.click('[data-w="game"]'); is('no scrolling to send', await kid.evaluate(() => document.querySelector('[data-send]').getBoundingClientRect().bottom <= innerHeight)); await kid.screenshot({ path: `${out}/13-kid.png` }); await kid.click('[data-send]'); is('the child waits', await kUntil(() => /Περιμένουμε/.test(document.querySelector('#kid').textContent)));
 await p.evaluate(() => scrollTo(0, 0)); is('the parent is asked', await until(() => /30 λεπτά ακόμα;/.test(document.querySelector('.ask-card')?.textContent) && /^\(1\)/.test(document.title))); await shot('14-ask'); await tap('.ask-card .yes'); is('yes opens it', await until(() => !document.querySelector('.ask-card') && !document.querySelector('.fam.is-cut'))); is('on the router too', dc.state.blocked.size, 0); is('and the child sees yes', await kUntil(() => /Ναι!/.test(document.querySelector('#kid').textContent)));
-await kid.evaluate(() => fetch('api/do', { method: 'POST', headers: { 'X-Home': '1', 'X-Key': localStorage.getItem('diakoptis.kid') }, body: '{"act":"net","ids":[],"on":true}' }).then(r => window.no = r.status)); await wait(150); is('and can do nothing else', await kid.evaluate(() => window.no), 400); errs.splice(0, errs.length, ...errs.filter(e => !/400/.test(e))); await kid.close();
+await kid.evaluate(() => fetch('api/do', { method: 'POST', headers: { 'X-Home': '1', 'X-Key': localStorage.getItem('diakoptis.kid') }, body: '{"act":"net","ids":[],"on":true}' }).then(r => window.no = r.status)); await wait(150); is('and can do nothing else', await kid.evaluate(() => window.no), 400);
+// Kid task failure shows "Δεν στάλθηκε" and an enabled "Ξανά" retry button instead of staying stuck disabled.
+{
+  const { id: tid } = home.family.saveTask({ pid: kidP.id, name: 'Διάβασμα', minutes: 15 });
+  await kUntil(id => !!document.querySelector(`[data-task="${id}"]`), tid);
+  await kid.evaluate(() => { const orig = window.fetch; window.fetch = async (u, o) => { if (String(u).includes('api/do') && String(o?.body || '').includes('taskDone')) { window.fetch = orig; throw new Error('offline'); } return orig(u, o); }; });
+  await kid.click(`[data-task="${tid}"]`);
+  is('kid task failure shows message and enabled retry button', await kUntil(id => { const btn = document.querySelector(`[data-task="${id}"]`); return !!btn && !btn.disabled && /Ξανά/.test(btn.textContent) && /Δεν στάλθηκε/.test(document.querySelector('.k-tasks')?.textContent || ''); }, tid));
+  await kid.click(`[data-task="${tid}"]`);
+  is('kid task retry sends successfully', await kUntil(() => /Περιμένει/.test(document.querySelector('.k-tasks')?.textContent || '')));
+  home.family.deleteTask(tid);
+}
+errs.splice(0, errs.length, ...errs.filter(e => !/400/.test(e))); await kid.close();
+// Filter check disagreement shows router vs computer separately and does not claim whole-home protection.
+await go('router'); await tap('[data-ph-filter]'); await tap('[data-ph-check]');
+is('filter disagreement shows honest warning and both checks', await until(() => { const d = document.querySelector('dialog[open]')?.textContent || ''; return /Η προστασία δεν επιβεβαιώθηκε σε όλες τις συσκευές/.test(d) && /Ενεργό/.test(d) && /Ανενεργό/.test(d); }));
+await tap('dialog [data-x]'); await go('home');
 // A person who was deleted by mistake comes back with everything that was theirs.
 {
   const done = async (f, ms = 6000) => { const t = Date.now(); while (Date.now() - t < ms) { if (f()) return true; await wait(50); } return false; };

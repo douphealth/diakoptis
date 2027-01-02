@@ -17,7 +17,13 @@ class Box {
   async clients() { if (this.late-- > 0) throw Object.assign(new Error('timeout'), { code: 'away' }); return this.list.filter(c => !this.bl.has(c.mac)).map(c => ({ online: true, down: 0, up: 0, ...c })); }
   async blocked() { return [...this.bl].map(mac => ({ mac, name: '', type: '' })); }
   async nodes() { return this.spots; }
-  async setBlocked(want, on) { const missed = want.filter(d => d.mac === this.stubborn).map(d => d.mac); for (const d of want) if (!missed.includes(d.mac)) on ? this.bl.add(d.mac) : this.bl.delete(d.mac); return { blocked: new Set(this.bl), missed }; }
+  async setBlocked(want, on) {
+    if (this.delay) await wait(this.delay);
+    if (this.failOnce) { this.failOnce = false; throw Object.assign(new Error('timeout'), { code: 'away' }); }
+    const missed = want.filter(d => d.mac === this.stubborn).map(d => d.mac);
+    for (const d of want) if (!missed.includes(d.mac)) on ? this.bl.add(d.mac) : this.bl.delete(d.mac);
+    return { blocked: new Set(this.bl), missed };
+  }
 }
 const PC = '10:00:00:00:00:01', PS = 'BC:CE:25:00:00:02', TAB = '6A:00:00:00:00:03', MUM = '6A:00:00:00:00:04', OLD = '6A:00:00:00:00:05';
 const make = async (name, start = '2026-12-29T15:00:00', more = {}) => {
@@ -119,6 +125,64 @@ try {
       const fl = new URL(s.farLink()); assert.equal(fl.hostname, '127.0.0.2'); assert.equal((await call('127.0.0.2', +fl.port, null, keep.d.phoneKey, '/api/version')).code, 200); assert.equal((await call('127.0.0.2', +fl.port, null, '', '/api/version')).code, 401);
       const fresh = (await mine({ act: 'kidLink', id: nikos.id, fresh: true })).result.link; assert.notEqual(new URL(fresh).hash.slice(1), key); assert.equal((await kid({ act: 'ask' })).code, 401, 'the old link is dead');
       s.close(); home.stop();
+    })(),
+    // Two concurrent parent approvals and single-parent retry after router failure both credit ONCE (60 -> 75, 1 record).
+    (async () => {
+      const { home, dc, nikos, time } = await make('double-credit');
+      await home.net([PS], false, 0, { force: true });
+      const a1 = home.family.ask(nikos.id, 15, 'game');
+      dc.delay = 60;
+      const [r1, r2] = await Promise.all([home.family.answer(a1.id, true), home.family.answer(a1.id, true)]);
+      assert.equal(r1.answer, 'yes'); assert.equal(r2.answer, 'yes');
+      assert.equal(time().left, 75, 'two concurrent approvals yield 75m, not 90m');
+      assert.equal(time().bonus, 15);
+      assert.equal(home.family.grantsOf(nikos.id).length, 1, 'exactly one credit record');
+      assert.ok(!dc.bl.has(PS), 'device unblocked');
+      home.stop();
+    })(),
+    (async () => {
+      const { home, dc, nikos, time } = await make('retry-credit');
+      await home.net([PS], false, 0, { force: true });
+      const a1 = home.family.ask(nikos.id, 15, 'study');
+      dc.failOnce = true;
+      await assert.rejects(() => home.family.answer(a1.id, true), { code: 'away' });
+      assert.equal(time().left, 75, 'credit recorded once even when router command fails');
+      assert.equal(home.family.grantsOf(nikos.id).length, 1);
+      assert.ok(dc.bl.has(PS), 'still closed on router until retried');
+      // Retry: retries only the router command, does NOT credit again!
+      const done = await home.family.answer(a1.id, true);
+      assert.equal(done.answer, 'yes');
+      assert.equal(time().left, 75, 'retry still leaves 75m, not 90m');
+      assert.equal(home.family.grantsOf(nikos.id).length, 1, 'still one credit record');
+      assert.ok(!dc.bl.has(PS), 'router unblock succeeded on retry');
+      home.stop();
+    })(),
+    // Undoing one parent's extra time by grant ID preserves another parent's grant (15 + 30 -> undo 15 -> 30, not 0).
+    (async () => {
+      const { home, dc, keep, nikos, time } = await make('undo-grant', '2026-12-29T21:30:00');
+      const gA = await home.family.give(nikos.id, 15);
+      const gB = await home.family.give(nikos.id, 30);
+      assert.equal(time().bonus, 45);
+      assert.equal(home.family.grantsOf(nikos.id).length, 2);
+      await home.family.undoGrant(gA.grantId);
+      assert.equal(time().bonus, 30, 'Parent B +30m preserved after Parent A undo');
+      assert.equal(time().left, 90);
+      assert.deepEqual(home.family.grantsOf(nikos.id).map(g => g.id), [gB.grantId]);
+      // Repeat undo is idempotent and does not touch gB
+      await home.family.undoGrant(gA.grantId);
+      assert.equal(time().bonus, 30);
+      // Same when bedtime pass is active: undoing A's +15 leaves B's +30 pass alive
+      home.saveSchedule({ name: 'Ύπνος', start: '21:00', end: '23:00', target: { people: [nikos.id] } });
+      await home.runSchedules(); assert.equal(dc.bl.size, 2);
+      const pA = await home.family.give(nikos.id, 15);
+      const pB = await home.family.give(nikos.id, 30);
+      assert.equal(dc.bl.size, 0);
+      await home.family.undoGrant(pA.grantId);
+      assert.ok(keep.d.pass[nikos.id].until > Date.now() + 25 * 60000, 'Parent B 30m pass remains active');
+      assert.equal(dc.bl.size, 0);
+      await home.family.undoGrant(pB.grantId);
+      assert.equal(dc.bl.size, 2, 'closing once all passes are undone');
+      home.stop();
     })(),
   ]);
   assert.match(toastXml('<a> & "b"', 'c', 'http://127.0.0.1/?a&b'), /&lt;a&gt; &amp; &quot;b&quot;/);

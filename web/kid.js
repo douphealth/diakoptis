@@ -4,12 +4,14 @@ import { dur } from './family.js';
 import { Remote, forgetHome, saved } from './remote.js';
 import { APP, canNotes, keepReady, notesOn } from './install.js';
 
-const DEMO = new URLSearchParams(location.search).has('demo'), box = document.querySelector('#kid');
-let L = /^el/i.test(navigator.language || 'el') ? 0 : 1;
+const q = new URLSearchParams(location.search), DEMO = q.has('demo'), box = document.querySelector('#kid');
+const qLang = q.get('lang'), savedLang = (() => { try { return localStorage.getItem('diakoptis.lang'); } catch { return ''; } })();
+let L = qLang === 'en' ? 1 : qLang === 'el' ? 0 : savedLang === 'en' ? 1 : savedLang === 'el' ? 0 : /^el/i.test(navigator.language || 'el') ? 0 : 1;
 const t = p => p[L], esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const clock = ms => new Date(ms).toLocaleTimeString(L ? 'en-GB' : 'el-GR', { hour: '2-digit', minute: '2-digit', hour12: false });
 const WHY = [['study', ['Διάβασμα', 'Homework']], ['game', ['Παιχνίδι', 'A game']], ['video', ['Βίντεο', 'A video']], ['friends', ['Φίλοι', 'Friends']]];
-let view = null, down = null, asking = false, why = 'other', mins = 30, bad = '';
+let view = null, down = null, asking = false, why = 'other', mins = 30, bad = '', notesBusy = false, notesBad = '';
+const taskBusy = new Set(), taskErr = new Map();
 const h = new Date().getHours(), sky = h >= 6 && h < 17 ? 'day' : h >= 17 && h < 19 ? 'dusk' : 'night'; document.documentElement.className = sky; document.documentElement.lang = L ? 'en' : 'el'; document.title = t(['Ο χρόνος μου', 'My time']);
 
 function face(T) { // a small sun that gets sleepy as the time runs out
@@ -33,21 +35,34 @@ function paint() {
     <section class="k-face ${asking ? 'small' : ''} p-${esc(v.color)}">${face(T)}<strong>${esc(big)}</strong><span>${esc(label)}</span></section>
     ${open || !T.limit || asking ? '' : `<p class="k-sub">${esc(t([`Πέρασαν ${dur(T.used)[0]} από ${dur(T.limit + T.bonus)[0]}${T.active ? '. Μετράει τώρα.' : '. Τώρα δεν μετράει.'}`, `${dur(T.used)[1]} of ${dur(T.limit + T.bonus)[1]} used.${T.active ? ' Counting now.' : ' Not counting now.'}`]))}</p>`}
     ${note && !asking ? `<p class="k-note ${note[0]}" role="status">${esc(note[1])}</p>` : ''}
-    ${v.tasks?.length && !asking && !down ? `<section class="k-card k-tasks"><h2>${esc(t(['Κέρδισε χρόνο', 'Earn time']))}</h2>${v.tasks.map(o => `<div class="k-task ${o.state}"><span><b>${esc(o.name)}</b><small>+${esc(t(dur(o.minutes)))}</small></span>${o.state === 'yes' ? `<em>${esc(t(['Μπράβο!', 'Well done!']))}</em>` : o.state === 'ask' ? `<em>${esc(t(['Περιμένει…', 'Waiting…']))}</em>` : `<button type="button" data-task="${esc(o.id)}">${esc(t(['Το έκανα', 'Done']))}</button>`}</div>`).join('')}</section>` : ''}
-    ${canNotes() && v.push && !v.push.on && Notification.permission !== 'denied' && !asking && !down ? `<button class="btn quiet" type="button" data-notes>${esc(t(['Πες μου όταν απαντήσουν', 'Tell me when they answer']))}</button>` : ''}
+    ${v.tasks?.length && !asking && !down ? `<section class="k-card k-tasks"><h2>${esc(t(['Κέρδισε χρόνο', 'Earn time']))}</h2>${v.tasks.map(o => { if (o.state === 'yes' || o.state === 'ask') taskErr.delete(o.id); const err = taskErr.get(o.id), sending = taskBusy.has(o.id); return `<div class="k-task ${o.state} ${err ? 'is-err' : ''}"><span><b>${esc(o.name)}</b><small>+${esc(t(dur(o.minutes)))}${err ? ` · <span class="k-task-err" role="alert">${esc(err)}</span>` : ''}</small></span>${o.state === 'yes' ? `<em>${esc(t(['Μπράβο!', 'Well done!']))}</em>` : o.state === 'ask' ? `<em>${esc(t(['Περιμένει…', 'Waiting…']))}</em>` : `<button type="button" data-task="${esc(o.id)}" ${sending ? 'disabled' : ''}>${esc(sending ? '…' : err ? t(['Ξανά', 'Try again']) : t(['Το έκανα', 'Done']))}</button>`}</div>`; }).join('')}</section>` : ''}
+    ${canNotes() && v.push && !v.push.on && Notification.permission !== 'denied' && !asking && !down ? `<button class="btn quiet" type="button" data-notes ${notesBusy ? 'disabled' : ''}>${esc(t(notesBusy ? ['Ένα λεπτό…', 'One moment…'] : ['Πες μου όταν απαντήσουν', 'Tell me when they answer']))}</button>${notesBad ? `<p class="err" role="alert">${esc(notesBad)}</p>` : ''}` : ''}
     ${open && !v.closed || wait || down ? '' : asking ? `<section class="k-card"><h2>${esc(t(['Πόσο ακόμα;', 'How much more?']))}</h2><div class="k-row">${[15, 30, 60].map(m => `<button type="button" data-m="${m}" aria-pressed="${mins === m}">${esc(t(m === 60 ? ['1 ώρα', '1 hour'] : [`${m} λεπτά`, `${m} min`]))}</button>`).join('')}</div><h2>${esc(t(['Για τι;', 'What for?']))}</h2><div class="k-row two">${WHY.map(([k, n]) => `<button type="button" data-w="${k}" aria-pressed="${why === k}">${esc(t(n))}</button>`).join('')}</div>${bad ? `<p class="err">${esc(bad)}</p>` : ''}<button class="btn" type="button" data-send>${esc(t(['Ρώτα τους γονείς', 'Ask my parents']))}</button><button class="btn quiet" type="button" data-back>${esc(t(['Άσ’ το', 'Never mind']))}</button></section>` : `<button class="btn k-ask" type="button" data-open>${esc(t(['Θέλω λίγο ακόμα', 'I would like a little more']))}</button>`}`;
   if (box.__h !== html) { const f = box.contains(document.activeElement) && Object.entries(document.activeElement.dataset)[0], at = f && `[data-${f[0]}="${f[1]}"]`; box.__h = html; box.innerHTML = html; if (at) box.querySelector(at)?.focus({ preventScroll: true }); }
 }
 box.addEventListener('click', async e => {
-  const b = e.target.closest('button'); if (!b) return; const s = b.dataset;
-  if ('open' in s) asking = true; if ('back' in s) asking = false; if (s.m) mins = +s.m; if (s.w) why = why === s.w ? 'other' : s.w;
+  const b = e.target.closest('button'); if (!b || b.disabled) return; const s = b.dataset;
+  if ('open' in s) asking = true; if ('back' in s) { asking = false; if (pendingReload) return location.reload(); } if (s.m) mins = +s.m; if (s.w) why = why === s.w ? 'other' : s.w;
   if ('rejoin' in s) { forgetHome(); return location.replace('./'); }
-  if (s.task) { b.disabled = true; try { await wire.act('taskDone', { id: s.task }); } catch {} }
-  if ('notes' in s) { b.disabled = true; try { await notesOn(wire, view.push.key); await wire.act('pushTry'); } catch {} }
+  if (s.task) {
+    const id = s.task; taskErr.delete(id); taskBusy.add(id); paint();
+    try { await wire.act('taskDone', { id }); }
+    catch (x) { taskErr.set(id, x?.error === 'asked' ? t(['Έχει ήδη σταλεί.', 'Already sent.']) : t(['Δεν στάλθηκε.', 'Not sent.'])); }
+    finally { taskBusy.delete(id); paint(); }
+    return;
+  }
+  if ('notes' in s) {
+    notesBad = ''; notesBusy = true; paint();
+    try { await notesOn(wire, view.push.key); await wire.act('pushTry'); }
+    catch (x) { notesBad = x?.error === 'denied' ? t(['Το κινητό δεν επιτρέπει ειδοποιήσεις.', 'This phone does not allow notifications.']) : t(['Δεν ενεργοποιήθηκαν. Δοκίμασε ξανά.', 'Could not turn on. Try again.']); }
+    finally { notesBusy = false; paint(); }
+    return;
+  }
   if ('send' in s) { b.disabled = true; bad = ''; try { await wire.act('ask', { minutes: mins, why }); asking = false; } catch (x) { bad = t({ asked: ['Έχεις ήδη ρωτήσει. Περίμενε λίγο.', 'You have already asked. Wait a little.'], soon: ['Μόλις πήρες απάντηση. Δοκίμασε σε δέκα λεπτά.', 'You just got an answer. Try in ten minutes.'] }[x.error] || ['Δεν στάλθηκε. Δοκίμασε ξανά.', 'It was not sent. Try again.']); } }
   paint();
 });
-const got = v => { if (v.version && got.v && v.version !== got.v) return location.reload(); got.v = v.version; if (v.lang === 'el' || v.lang === 'en') { const nextL = v.lang === 'en' ? 1 : 0; if (nextL !== L) { L = nextL; document.documentElement.lang = v.lang; document.title = t(['Ο χρόνος μου', 'My time']); } } if (v.ask?.answer === 'yes' && view?.ask && !view.ask.answer && navigator.vibrate) navigator.vibrate([30, 60, 30]); view = v; down = null; paint(); };
+let pendingReload = false;
+const got = v => { if (v.version && got.v && v.version !== got.v) { if (!asking) return location.reload(); pendingReload = true; } got.v = v.version; if (v.lang === 'el' || v.lang === 'en') { const nextL = v.lang === 'en' ? 1 : 0; if (nextL !== L) { L = nextL; document.documentElement.lang = v.lang; document.title = t(['Ο χρόνος μου', 'My time']); } } if (v.ask?.answer === 'yes' && view?.ask && !view.ask.answer && navigator.vibrate) navigator.vibrate([30, 60, 30]); view = v; down = null; paint(); };
 let wire; paint();
 if (DEMO) {
   const d = { name: t(['Νίκος', 'Nick']), color: 'gold', time: { used: 104, limit: 120, bonus: 0, left: 16, out: false, free: false, active: true }, bed: '22:00', closed: false, ask: null, tasks: [{ id: 't1', name: t(['Τακτοποίηση δωματίου', 'Tidy the room']), minutes: 15, state: '' }, { id: 't2', name: t(['Διάβασμα βιβλίου', 'Read a book']), minutes: 30, state: '' }] }, tell = () => got(structuredClone(d));

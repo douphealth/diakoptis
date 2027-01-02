@@ -1,4 +1,5 @@
 // The family on the screen: how much time each person has, more of it with one press, and how the week went.
+import { groupResume } from './next.js';
 export const LADDER = [0, 15, 30, 45, 60, 90, 120, 150, 180, 210, 240, 270, 300, 360, 420, 480, 1440];
 export const COLORS = [['sea', ['Θαλασσί', 'Sea']], ['gold', ['Χρυσό', 'Gold']], ['mint', ['Πράσινο', 'Green']], ['indigo', ['Μπλε', 'Blue']], ['brick', ['Κόκκινο', 'Red']]];
 export const WHY = { study: ['Για διάβασμα', 'For homework'], game: ['Για παιχνίδι', 'For a game'], video: ['Για βίντεο ή ταινία', 'For a video or film'], friends: ['Για να μιλήσει με φίλους', 'To talk with friends'], other: ['Χωρίς λόγο', 'No reason given'] };
@@ -30,7 +31,7 @@ export function makeFamily(x) {
     if (!mine(p).length) return t(['Διάλεξε τις συσκευές', 'Pick the devices']);
     const shut = l.length && !l.some(isOn);
     if (shut && T.out) return t(['Τέλος για σήμερα', 'Done for today']);
-    if (shut) { const u = l.every(d => d.until) && Math.min(...l.map(d => d.until)); return t(u ? [`Κλειστά ως ${clock(u)}`, `Closed until ${clock(u)}`] : ['Κλειστά', 'Closed']); }
+    if (shut) { const r = groupResume(l.filter(d => !isOn(d)), x.view(), clock); return t(r && !/μέχρι να το ανοίξεις/.test(r[0]) ? r : ['Κλειστά', 'Closed']); }
     if (soon) return t([`Κλείνουν στις ${clock(soon)}`, `Closing at ${clock(soon)}`]);
     if (T.pass) return t([`Ως τις ${clock(T.pass)}`, `Until ${clock(T.pass)}`]);
     if (T.free) return t(['Σήμερα ελεύθερα', 'No limit today']);
@@ -97,8 +98,8 @@ export function makeFamily(x) {
   async function give(id, m) {
     const p = P(id); let r; try { r = await act('giveTime', { id, minutes: m }); } catch (e) { return say(wrong(e)); }
     if (navigator.vibrate) navigator.vibrate(12);
-    const el = toast(`<div class="top"><span>${esc(t([`${p.name}: +${long(m)[0]}`, `${p.name}: +${long(m)[1]}`]))}</span>${p.time?.limit !== null ? `<button class="undo" type="button">${esc(t(['Αναίρεση', 'Undo']))}</button>` : ''}</div>`, 7000), u = el.querySelector('.undo');
-    if (u) u.onclick = () => { el.hidden = true; act('setBonus', { id, minutes: r?.before || 0 }).catch(e => say(wrong(e))); };
+    const el = toast(`<div class="top"><span>${esc(t([`${p.name}: +${long(m)[0]}`, `${p.name}: +${long(m)[1]}`]))}</span>${r?.grantId || p.time?.limit !== null ? `<button class="undo" type="button">${esc(t(['Αναίρεση', 'Undo']))}</button>` : ''}</div>`, 7000), u = el.querySelector('.undo');
+    if (u) u.onclick = () => { el.hidden = true; (r?.grantId ? act('undoTime', { grantId: r.grantId }) : act('setBonus', { id, minutes: r?.before || 0 })).catch(e => say(wrong(e))); };
   }
   // The time is over and the parent opens the switch: for how long?
   function howLong(p) {
@@ -135,7 +136,15 @@ export function makeFamily(x) {
     if (s.taskDel) { const pid = open, o = P(pid)?.tasks?.find(y => y.id === s.taskDel); act('deleteTask', { id: s.taskDel }).then(() => { const el = toast(`<div class="top"><span>${esc(t([`Βγήκε: ${o.name}`, `Removed: ${o.name}`]))}</span><button class="undo" type="button">${esc(t(['Αναίρεση', 'Undo']))}</button></div>`, 7000); el.querySelector('.undo').onclick = () => { el.hidden = true; act('saveTask', { task: { pid, name: o.name, minutes: o.minutes } }).catch(e => say(wrong(e))); }; }).catch(e => say(wrong(e))); return true; }
     if (s.lim?.[0] === 'd') { const p = P(open), days = [...clean(p).days], k = +s.lim[1], i = LADDER.findIndex(n => n >= days[k]); days[k] = LADDER[Math.max(0, Math.min(LADDER.length - 1, i + +s.d))]; setLimit(p, { days }); return true; }
     if (s.lim) { const p = P(open), l = clean(p), i = LADDER.findIndex(n => n >= l[s.lim]); setLimit(p, { [s.lim]: LADDER[Math.max(0, Math.min(LADDER.length - 1, i + +s.d))] }); return true; }
-    if (s.ask) { const yes = 'yes' in s, a = x.view().asks?.find(q => q.id === s.ask), p = a && P(a.pid); act('answerAsk', { id: s.ask, yes, minutes: +s.yes || 0 }).then(() => say(t(yes ? [`${p?.name}: +${s.yes} λεπτά`, `${p?.name}: +${s.yes} minutes`] : ['Εντάξει, όχι τώρα.', 'All right, not now.']))).catch(e => say(wrong(e))); return true; }
+    if (s.ask) {
+      const yes = 'yes' in s, a = x.view().asks?.find(q => q.id === s.ask), p = a && P(a.pid);
+      const btns = [...document.querySelectorAll(`[data-ask="${CSS.escape(s.ask)}"]`)];
+      for (const btn of btns) btn.disabled = true;
+      act('answerAsk', { id: s.ask, yes, minutes: +s.yes || 0 })
+        .then(() => say(t(yes ? [`${p?.name}: +${s.yes} λεπτά`, `${p?.name}: +${s.yes} minutes`] : ['Εντάξει, όχι τώρα.', 'All right, not now.'])))
+        .catch(e => { for (const btn of btns) if (btn.isConnected) btn.disabled = false; say(wrong(e)); });
+      return true;
+    }
     if (s.spotOk) { act('spotKnown', { mac: s.spotOk }).catch(e => say(wrong(e))); return true; }
     if (s.kidLink) { kidLink(s.kidLink); return true; }
     if (s.kidFresh) { kidLink(s.kidFresh, true); return true; }

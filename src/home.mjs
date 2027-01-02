@@ -703,8 +703,17 @@ export class Home extends EventEmitter {
   }
 
   // One order at a time, in the order they were given: whoever pressed last has the last word.
+  stamp(ids, actionId = 'act-' + crypto.randomBytes(6).toString('hex')) {
+    const revs = {};
+    for (const id of ids) {
+      const m = mac(id), k = this.keep.dev(m), prev = Number(k.rev) || 0;
+      k.prevRev = prev; k.rev = prev + 1; k.actId = actionId;
+      revs[m] = k.rev;
+    }
+    return { actionId, revs };
+  }
   net(...order) { const mine = this.line.then(() => this.#net(...order)); this.line = mine.catch(() => {}); return mine; }
-  async #net(ids, on, minutes = 0, { force = false, source = 'manual', label = null, skipLog = false } = {}) {
+  async #net(ids, on, minutes = 0, { force = false, source = 'manual', label = null, skipLog = false, actionId = '', skipStamp = false } = {}) {
     if (!this.anyReady) throw fault('password');
     if (this.holding) await this.holding;
     let list = [...new Set(ids.map(mac))].filter(m => on || !this.#fixed(m));
@@ -797,12 +806,13 @@ export class Home extends EventEmitter {
       if (on && byHand) for (const { sch, wk } of this.#duties(now)) this.overrides.set(`${sch.id}:${m}`, wk);
       if (!on && byHand) for (const key of [...this.overrides.keys()]) if (key.endsWith(':' + m)) this.overrides.delete(key);
     }
+    const changed = list.filter(m => !missedSet.has(m));
+    const stamped = !skipStamp && changed.length ? this.stamp(changed, actionId || undefined) : { actionId: actionId || '', revs: {} };
     if (byHand) this.keep.d.over = Object.fromEntries(this.overrides);
-    if (!on && source === 'manual') this.habit.note(list.filter(m => !missedSet.has(m)), minutes);
+    if (!on && source === 'manual') this.habit.note(changed, minutes);
 
     if (source === 'manual') this.activeScene = null;
     if (!skipLog) {
-      const changed = list.filter(m => !missedSet.has(m));
       if (changed.length === 1) {
         const n = v.get(changed[0])?.name || [changed[0], changed[0]];
         this.log(on ? 'open' : 'cut',
@@ -819,7 +829,7 @@ export class Home extends EventEmitter {
     if (later.size) this.hold().catch(() => {});
     if (on && totalWork) setTimeout(() => { this.#openTvs(); }, 9000).unref?.();
     if (missed.length) throw Object.assign(fault('notall'), { missed });
-    return true;
+    return { ok: true, ids: changed, actionId: stamped.actionId, revs: stamped.revs };
   }
 
   // Keeps closed what was closed: follows a device to the other network, survives a router reset, and finishes what could not be done at once.
@@ -874,34 +884,61 @@ export class Home extends EventEmitter {
   }
 
   extendTimer(ids, addMinutes) {
-    const list = [...new Set(ids.map(mac))];
+    const list = [...new Set(ids.map(mac))], changed = [];
     const delta = Number(addMinutes) || 0;
     for (const m of list) {
-      const e = this.keep.d.ends[m]; if (e && !this.isCut(m)) { if (delta) { const at = Math.max(Date.now(), this.later.at(m)) + delta * 60000; delete e.pid; e.at = at; } else delete this.keep.d.ends[m]; continue; }
+      const e = this.keep.d.ends[m]; if (e && !this.isCut(m)) { if (delta) { const at = Math.max(Date.now(), this.later.at(m)) + delta * 60000; delete e.pid; e.at = at; } else delete this.keep.d.ends[m]; changed.push(m); continue; }
       if (!this.#isBlockedAnywhere(m) && !this.keep.d.held[m]) continue;
       if (delta === 0) delete this.keep.d.until[m];
       else {
         const base = Math.max(Date.now(), this.keep.d.until[m] || Date.now());
         this.keep.d.until[m] = base + delta * 60000;
       }
+      changed.push(m);
     }
+    const stamped = changed.length ? this.stamp(changed) : { actionId: '', revs: {} };
     this.keep.saveNow(); this.push();
-    return true;
+    return { ok: true, ids: changed, actionId: stamped.actionId, revs: stamped.revs };
   }
 
-  // Puts devices back exactly as they were before the last press: open, closed for good, or closed with the time that was left.
-  async restore(list) {
-    const l = (Array.isArray(list) ? list : []).slice(0, 300).map(x => ({ id: mac(x?.id), blocked: !!x?.blocked, until: Number(x?.until) || 0, sched: String(x?.schedBy || '').slice(0, 64), end: x?.end && Number(x.end.at) > Date.now() ? { at: Number(x.end.at), free: !!x.end.free, minutes: Number(x.end.minutes) || 0, ...(Number(x.end.until) ? { until: Number(x.end.until) } : {}), ...(x.end.sched ? { sched: true } : {}) } : null })).filter(x => this.keep.d.devices[x.id]), now = Date.now();
+  // Puts untouched devices back as they were before the action; devices changed by a newer decision are skipped.
+  restore(list, opts = {}) { const mine = this.line.then(() => this.#restore(list, opts)); this.line = mine.catch(() => {}); return mine; }
+  async #restore(list, { actionId: topActId = '' } = {}) {
+    const now = Date.now();
+    const raw = (Array.isArray(list) ? list : []).slice(0, 300).map(x => ({
+      id: mac(x?.id), blocked: !!x?.blocked, until: Number(x?.until) || 0,
+      sched: String(x?.schedBy || '').slice(0, 64),
+      end: x?.end && Number(x.end.at) > now ? { at: Number(x.end.at), free: !!x.end.free, minutes: Number(x.end.minutes) || 0, ...(Number(x.end.until) ? { until: Number(x.end.until) } : {}), ...(x.end.sched ? { sched: true } : {}) } : null,
+      expAct: String(x?.expectedActionId || x?.afterActionId || topActId || ''),
+      expRev: x?.expectedRev != null ? Number(x.expectedRev) : x?.afterRev != null ? Number(x.afterRev) : null,
+      preRev: x?.rev != null ? Number(x.rev) : null,
+    })).filter(x => this.keep.d.devices[x.id]);
+    const l = [], skipped = [];
+    for (const x of raw) {
+      const k = this.keep.d.devices[x.id], curRev = Number(k?.rev) || 0, prevRev = Number(k?.prevRev) || 0, curAct = k?.actId || '';
+      if (x.expAct || x.expRev !== null) {
+        const actOk = !x.expAct || curAct === x.expAct;
+        const revOk = x.expRev === null || curRev === x.expRev;
+        if (!actOk || !revOk) { skipped.push(x.id); continue; }
+      } else if (x.preRev !== null && curRev !== x.preRev && prevRev !== x.preRev) {
+        skipped.push(x.id); continue;
+      }
+      l.push(x);
+    }
+    if (!l.length) return { ok: true, restored: [], skipped, actionId: '', revs: {} };
+    const undoActId = 'act-' + crypto.randomBytes(6).toString('hex');
     const over = x => x.blocked && x.until && x.until <= now, open = l.filter(x => (!x.blocked || over(x)) && (this.isCut(x.id) || this.keep.d.held[x.id])).map(x => x.id), shut = l.filter(x => x.blocked && !over(x));
-    let bad = null; const tryNet = async (...a) => { try { await this.net(...a); } catch (e) { bad ||= e; } };
-    if (open.length) await tryNet(open, true, 0, { force: true, source: 'undo' });
-    if (shut.length) await tryNet(shut.map(x => x.id), false, 0, { force: true, source: 'undo' });
+    let bad = null; const tryNet = async (...a) => { try { await this.#net(...a); } catch (e) { bad ||= e; } };
+    if (open.length) await tryNet(open, true, 0, { force: true, source: 'undo', actionId: undoActId, skipStamp: true });
+    if (shut.length) await tryNet(shut.map(x => x.id), false, 0, { force: true, source: 'undo', actionId: undoActId, skipStamp: true });
     for (const x of shut) if (this.isCut(x.id)) { if (x.until) this.keep.d.until[x.id] = x.until; else delete this.keep.d.until[x.id]; if (x.sched) this.keep.d.schedCut[x.id] = x.sched; else delete this.keep.d.schedCut[x.id]; }
     // What was open in spite of a schedule stays open in spite of it.
     const duties = this.#duties(this.getNow()); for (const x of l) if (!x.blocked && !x.end?.free && open.includes(x.id) && !this.family.passes(x.id)) for (const { sch, wk } of duties) this.overrides.set(`${sch.id}:${x.id}`, wk);
     for (const x of l) { if (!x.end) delete this.keep.d.ends[x.id]; else if (!this.keep.d.ends[x.id]?.pid) this.keep.d.ends[x.id] = x.end; for (const key of [...this.overrides.keys()]) if (key.endsWith(':' + x.id) && (x.sched || x.end?.free)) this.overrides.delete(key); }
+    const restored = l.map(x => x.id), stamped = this.stamp(restored, undoActId);
     this.keep.d.over = Object.fromEntries(this.overrides); this.activeScene = null; this.keep.saveNow(); this.push(); this.runSchedules().catch(() => {});
-    if (bad) throw bad; return true;
+    if (bad) throw bad;
+    return { ok: true, restored, skipped, actionId: stamped.actionId, revs: stamped.revs };
   }
   // The last days of one device: what happened to it and how much it was used.
   story(m) {
@@ -951,13 +988,13 @@ export class Home extends EventEmitter {
     }
     const minutes = !on ? (sc.untilHour != null ? minutesUntilHour(sc.untilHour, this.getNow()) : (Number(sc.minutes) || 0)) : 0;
     const label = Array.isArray(sc.name) ? sc.name[0] : sc.name;
-    if (!on && sc.shutTvs) await this.close(filtered, minutes, { source: 'scene', label, skipLog: true });
-    else await this.net(filtered, on, minutes, { source: 'scene', label, skipLog: true });
+    const actionId = 'act-' + crypto.randomBytes(6).toString('hex');
+    const res = (!on && sc.shutTvs) ? await this.close(filtered, minutes, { source: 'scene', label, skipLog: true, actionId }) : await this.net(filtered, on, minutes, { source: 'scene', label, skipLog: true, actionId });
     this.activeScene = sc.id;
     const sn = Array.isArray(sc.name) ? sc.name : [sc.name, sc.name];
     this.log('scene', `Σενάριο «${sn[0]}» (${filtered.length} συσκευές)`, `Scene “${sn[1]}” (${filtered.length} devices)`, { ids: filtered, sceneId: sc.id });
     this.push();
-    return { ids: filtered, count: filtered.length, on, minutes };
+    return { ids: filtered, count: filtered.length, on, minutes, actionId: res.actionId, revs: res.revs };
   }
 
   saveScene(data) {
@@ -1164,9 +1201,9 @@ export class Home extends EventEmitter {
     let due = Object.entries(this.keep.d.until).filter(([, t]) => t <= Date.now()).map(([m]) => m);
     if (!due.length) return;
     // The timer is over but a schedule or the daily time says closed right now: hand over quietly, without opening for a moment.
-    const active = this.#should(this.getNow()); let handed = false;
-    for (const m of due) if (active.has(m)) { delete this.keep.d.until[m]; this.keep.d.schedCut[m] = active.get(m).id; handed = true; }
-    if (handed) { this.auto = active; this.keep.save(); this.push(); }
+    const active = this.#should(this.getNow()), handed = [];
+    for (const m of due) if (active.has(m)) { delete this.keep.d.until[m]; this.keep.d.schedCut[m] = active.get(m).id; handed.push(m); }
+    if (handed.length) { this.stamp(handed); this.auto = active; this.keep.save(); this.push(); }
     due = due.filter(m => !active.has(m) && this.#mayTry('timer' + m));
     if (!due.length) return;
     this.busyTimers = true;
@@ -1300,6 +1337,7 @@ export class Home extends EventEmitter {
         twin: !!(this.router.doubleNat && this.mesh.found && this.#deco(m) && k.ip && subnet3(k.ip) === mainSub && k.ip !== this.router.host),
         meshGateway: !!(natMesh && natMesh.mac === m),
         until: blocked ? this.keep.d.until[m] || 0 : 0, schedBy: blocked ? this.keep.d.schedCut[m] || '' : '',
+        rev: Number(k.rev) || 0, actionId: k.actId || '',
         measured, down: measured ? source.down : 0, up: measured ? source.up : 0,
         today: use[m] || 0, ip: k.ip || '',
         wired: !!(l?.wired || k.band === 'wired'), band: lm?.band || lp?.band || k.band || '',

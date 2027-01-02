@@ -14,6 +14,9 @@ import { serve } from '../src/server.mjs';
 import { standGuard } from '../src/guard.mjs';
 import { Netgear } from '../src/router/netgear.mjs';
 import { probeTitle } from '../src/router/find.mjs';
+import { Updater } from '../src/update.mjs';
+import { zip } from '../build.mjs';
+import crypto from 'node:crypto';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'diakoptis-care-')), wait = ms => new Promise(r => setTimeout(r, ms));
 const until = async (f, ms = 5000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await f()) return true; await wait(25); } return false; };
@@ -135,11 +138,37 @@ try {
       await home.later.closeIn([PHONE], 10); keep.d.ends[PHONE].at = 1; box.lose = 1; box.deaf = true; await home.later.run(); assert.ok(keep.d.held[PHONE], 'not forgotten'); home.stop();
     })(),
 
-    // Back exactly as it was.
+    // Back exactly as it was, AND a newer decision on one device is never undone by an older Undo.
     (async () => {
       const { home, keep, box, see } = await make('undo'); await home.net([TV], false); await home.net([TAB], false, 90); const before = [TV, TAB, PHONE].map(see), left = keep.d.until[TAB];
       await home.net([TV, TAB, PHONE], true); assert.equal(box.bl.size, 0); await home.restore(before.map(d => ({ id: d.id, blocked: d.blocked, until: d.until, schedBy: d.schedBy, end: d.end }))); assert.deepEqual([...box.bl].sort(), [TAB, TV].sort()); assert.deepEqual([keep.d.until[TV], keep.d.until[TAB]], [undefined, left]);
-      const open = [see(PHONE)]; await home.net([PHONE], false, 60); await home.restore(open); assert.ok(!box.bl.has(PHONE)); await home.restore([{ id: 'nonsense', blocked: true }, null]); home.stop();
+      const open = [see(PHONE)]; await home.net([PHONE], false, 60); await home.restore(open); assert.ok(!box.bl.has(PHONE)); await home.restore([{ id: 'nonsense', blocked: true }, null]);
+      // Parent A enables Study on TV + TAB; Parent B sets an independent 15m pause on TAB; Parent A's Undo opens ONLY TV and preserves TAB's 15m pause.
+      await home.net([TV, TAB], true);
+      const snapA = [TV, TAB].map(see);
+      const studyRes = await home.runScene('study');
+      assert.deepEqual([...box.bl].sort(), [TAB, TV].sort());
+      const tBeforeB = Date.now();
+      await home.net([TAB], false, 15, { force: true });
+      const tabUntilB = keep.d.until[TAB];
+      assert.ok(Math.abs(tabUntilB - (tBeforeB + 15 * M)) < 5000, 'Parent B set 15m pause on TAB');
+      const undoList = snapA.map(d => ({ id: d.id, blocked: d.blocked, until: d.until, schedBy: d.schedBy, end: d.end, expectedActionId: studyRes.actionId, expectedRev: studyRes.revs[d.id] }));
+      const undoRes = await home.restore(undoList, { actionId: studyRes.actionId });
+      assert.deepEqual(undoRes.restored, [TV], 'only untouched TV is restored');
+      assert.deepEqual(undoRes.skipped, [TAB], 'TAB with newer 15m pause is skipped');
+      assert.ok(!box.bl.has(TV), 'TV opened');
+      assert.ok(box.bl.has(TAB), 'TAB stays paused');
+      assert.equal(keep.d.until[TAB], tabUntilB, 'TAB 15m timer intact');
+      // Same protection even with raw pre-action snapshot rev (without explicit actionId).
+      await home.net([TV, TAB], true);
+      const rawSnap = [TV, TAB].map(see);
+      await home.runScene('study');
+      await home.net([TAB], false, 15, { force: true });
+      const rawUndo = await home.restore(rawSnap);
+      assert.deepEqual(rawUndo.restored, [TV]);
+      assert.deepEqual(rawUndo.skipped, [TAB]);
+      assert.ok(!box.bl.has(TV) && box.bl.has(TAB));
+      home.stop();
     })(),
 
     // A stranger is called locked out only when it is, and the router is asked again until it is.
@@ -199,12 +228,32 @@ try {
       proc.emit('unhandledRejection', new Error('small')); await wait(40); assert.equal(left, 0); proc.emit('uncaughtException', new Error('big')); proc.emit('uncaughtException', new Error('big two')); assert.ok(await until(() => exit)); assert.deepEqual([left, again, exit], [1, 1, 1]); const log = fs.readFileSync(path.join(d, 'problems.log'), 'utf8'); assert.ok(/unhandled: Error: small/.test(log) && /fell: Error: big/.test(log));
     })(),
 
-    // A new version that does not start gives its place back to the old one.
+    // A new version that does not start gives its place back to the old one and records honest rolled_back state.
     (async () => {
       const at = path.join(dir, 'Diakoptis'), old = path.join(at, '.old'), port = 18000 + Math.floor(Math.random() * 2000), env = { ...process.env, PORT: String(port), NO_OPEN: '1', HOME_REMOTE_DATA: path.join(dir, 'data') }; fs.mkdirSync(old, { recursive: true });
       for (const to of [at, old]) { for (const f of ['src', 'web']) fs.cpSync(path.join(root, f), path.join(to, f), { recursive: true }); for (const f of ['start.mjs', 'package.json']) fs.copyFileSync(path.join(root, f), path.join(to, f)); }
+      const oldVer = JSON.parse(fs.readFileSync(path.join(old, 'package.json'), 'utf8')).version;
+      fs.writeFileSync(path.join(at, 'package.json'), fs.readFileSync(path.join(at, 'package.json'), 'utf8').replace(`"${oldVer}"`, '"99.0.0"'));
       fs.writeFileSync(path.join(at, 'src', 'server.mjs'), 'throw new Error("broken")'); const c = spawn(process.execPath, [path.join(at, 'start.mjs'), '--quiet'], { env, stdio: 'ignore' }); await new Promise(r => c.on('close', r));
-      const ask = (p, o = {}) => fetch(`http://127.0.0.1:${port}/${p}`, { headers: { 'X-Home': '1' }, ...o }).then(r => r.json(), () => null); assert.ok((await ask('api/version'))?.version, 'the old one answers'); assert.ok(!fs.existsSync(old));
+      const ask = (p, o = {}) => fetch(`http://127.0.0.1:${port}/${p}`, { headers: { 'X-Home': '1' }, ...o }).then(r => r.json(), () => null); assert.equal((await ask('api/version'))?.version, oldVer, 'the old one answers'); assert.ok(!fs.existsSync(old));
+      // Verify Updater reports honest states: downloading -> downloaded -> restarting, then verified or rolled_back.
+      const keepU = new Keep(path.join(dir, 'upd-keep')), uDir = path.join(dir, 'upd-app');
+      fs.mkdirSync(path.join(uDir, 'src'), { recursive: true }); fs.mkdirSync(path.join(uDir, 'web'), { recursive: true });
+      fs.writeFileSync(path.join(uDir, 'package.json'), JSON.stringify({ version: '2.3.0', homepage: 'https://example.test' }));
+      fs.writeFileSync(path.join(uDir, 'start.mjs'), '// ok'); fs.writeFileSync(path.join(uDir, 'src/server.mjs'), '// ok'); fs.writeFileSync(path.join(uDir, 'web/index.html'), 'ok');
+      const pkg = zip([['Diakoptis/package.json', Buffer.from(JSON.stringify({ version: '2.3.1' }))], ['Diakoptis/start.mjs', Buffer.from('// new')], ['Diakoptis/src/server.mjs', Buffer.from('// new')], ['Diakoptis/web/index.html', Buffer.from('new')]]);
+      const sha = crypto.createHash('sha256').update(pkg).digest('hex'), states = [];
+      let restarted = false;
+      const upd = new Updater(keepU, { version: '2.3.0', site: 'https://example.test', dir: uDir, restart: () => { restarted = true; }, onChange: () => states.push(upd.view.state), get: async u => new Response(u.endsWith('version.json') ? JSON.stringify({ version: '2.3.1', file: 'download/app.zip', sha256: sha }) : pkg) });
+      const res = await upd.apply();
+      assert.equal(res.state, 'restarting', 'never claims installed before restart verification');
+      assert.ok(states.includes('downloading') && states.includes('downloaded') && states.includes('restarting'), 'observed states: ' + states.join(','));
+      const afterGood = new Updater(keepU, { version: '2.3.1', site: 'https://example.test', dir: uDir });
+      assert.equal(afterGood.view.state, 'verified', 'new version startup marks verified');
+      fs.writeFileSync(path.join(uDir, '.update-state.json'), JSON.stringify({ state: 'rolled_back', target: '2.3.2', version: '2.3.1', at: Date.now() }));
+      const afterRollback = new Updater(keepU, { version: '2.3.1', site: 'https://example.test', dir: uDir });
+      assert.equal(afterRollback.view.state, 'rolled_back', 'rollback marker is surfaced honestly');
+      await wait(350); assert.equal(restarted, true);
       await ask('api/do', { method: 'POST', body: '{"act":"quit"}' }); assert.ok(await until(async () => !await ask('api/version')));
     })(),
   ]);

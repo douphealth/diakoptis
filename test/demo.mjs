@@ -102,6 +102,63 @@ const b = await demo.act('exportBackup');
 assert.equal(b.v, 2);
 await demo.act('importBackup', { data: b });
 
+// 1b. Demo parity with real controller: longer pause survives Study, timer hands over to active schedule without flicker, guarded undo & ID-based bonus undo.
+{
+  let now = new Date('2026-12-29T21:00:00').getTime(), views = [];
+  const d2 = new Demo(v => views.push(v), { clock: () => new Date(now), autoTick: false, delay: 0 });
+  const dev = id => views.at(-1).devices.find(x => x.id === id);
+  // Longer pause (240m) on PlayStation must NOT be shortened to 120m by Study scene
+  await d2.act('net', { ids: ['ps'], on: false, minutes: 240, force: true });
+  const until240 = dev('ps').until;
+  const st = await d2.act('runScene', { id: 'study' });
+  assert.ok(!st.ids.includes('ps'), 'PlayStation already paused longer than Study is left untouched');
+  assert.equal(dev('ps').until, until240, '240m pause is NOT shortened to 120m');
+  assert.equal(dev('tab').blocked, true, 'other study target still paused');
+  // Timer expires right when schedule (22:00-07:00) is active: hands over silently without flashing open
+  await d2.act('runScene', { id: 'open-all' });
+  await d2.act('net', { ids: ['ps'], on: false, minutes: 60, force: true }); // until 22:00
+  views = [];
+  now = new Date('2026-12-29T22:01:00').getTime();
+  d2.tick();
+  assert.ok(views.every(v => v.devices.find(x => x.id === 'ps').blocked === true), 'never flashes open on timer-to-schedule handover');
+  assert.equal(dev('ps').schedBy, 'sch-kids');
+  assert.equal(dev('ps').until, 0);
+  // Guarded undo in Demo: A runs study, B sets 15m on ps, A undoes -> tab opens, ps keeps 15m
+  now = new Date('2026-12-29T15:00:00').getTime(); d2.tick();
+  await d2.act('runScene', { id: 'open-all' });
+  const snapA = ['ps', 'tab'].map(id => ({ ...dev(id) }));
+  const rA = await d2.act('runScene', { id: 'study' });
+  await d2.act('net', { ids: ['ps'], on: false, minutes: 15, force: true });
+  const ps15 = dev('ps').until;
+  const uRes = await d2.act('restore', { list: snapA.map(x => ({ ...x, expectedActionId: rA.actionId, expectedRev: rA.revs[x.id] })), actionId: rA.actionId });
+  assert.deepEqual(uRes.restored, ['tab']);
+  assert.deepEqual(uRes.skipped, ['ps']);
+  assert.equal(dev('tab').blocked, false);
+  assert.equal(dev('ps').blocked, true);
+  assert.equal(dev('ps').until, ps15);
+  // ID-based bonus undo in Demo: A +15, B +30, A undoes -> bonus stays 30
+  const g1 = await d2.act('giveTime', { id: 'p-nikos', minutes: 15 });
+  await d2.act('giveTime', { id: 'p-nikos', minutes: 30 });
+  assert.equal(views.at(-1).people.find(p => p.id === 'p-nikos').time.bonus, 45);
+  await d2.act('undoTime', { grantId: g1.grantId });
+  assert.equal(views.at(-1).people.find(p => p.id === 'p-nikos').time.bonus, 30);
+  d2.stop();
+}
+// 1c. PWA update reload guard never reloads while a dialog/form is open, even if backgrounded.
+{
+  globalThis.document = { documentElement: { hasAttribute: () => false }, querySelector: () => null, activeElement: null };
+  globalThis.addEventListener = () => {};
+  const { createUpdateGuard } = await import('../web/install.js');
+  let dialogOpen = true, reloads = 0;
+  const g = createUpdateGuard({ hasUnsaved: () => dialogOpen, reload: () => reloads++ });
+  assert.equal(g.markDue(), false, 'pending update waits while dialog is open');
+  assert.equal(g.check(), false, 'background/visibility check still blocks reload while dialog is open');
+  assert.equal(reloads, 0);
+  dialogOpen = false;
+  assert.equal(g.check(), true, 'reloads once dialog closes');
+  assert.equal(reloads, 1);
+}
+
 // 2. Verify all static DOM ids in index.html match app.js expectations
 const html = fs.readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
 for (const id of ['mark', 'routerPill', 'themeBtn', 'phoneBtn', 'langBtn', 'house', 'tip', 'pop', 'traffic', 'scanBtn', 'mapBtn', 'moreGroups', 'panel', 'progress', 'notice', 'alerts', 'master', 'scenes', 'groups', 'who', 'nav', 'workspace', 'foot', 'net', 'order', 'sheet', 'toast']) {

@@ -53,16 +53,32 @@ function stuck(c) {
   try { fs.writeFileSync(f, html); } catch { return; }
   console.error(`${why}: ${f}`); if (process.env.NO_OPEN !== '1') show(pathToFileURL(f).href);
 }
-let c = null;
+const stateFile = path.join(here, '.update-state.json');
+const writeUpdateState = st => { try { fs.writeFileSync(stateFile, JSON.stringify({ ...st, at: Date.now() })); } catch {} };
+const runningVersion = async () => { const v = await ask('api/version'); try { return v?.code === 200 ? JSON.parse(v.t).version : ''; } catch { return ''; } };
+let c = null, rolledBack = false;
 if (!on) {
   c = await launch(fs.existsSync(old) ? 170 : 80);
   // A new version that does not start: the one before it comes back.
   if (c && fs.existsSync(path.join(old, 'start.mjs'))) {
+    const failedTarget = mine;
     try { c.kill(); } catch {} await wait(500);
     try { for (const t of fs.readdirSync(old)) { const a = path.join(here, t); fs.rmSync(a, { recursive: true, force: true, maxRetries: 3 }); fs.renameSync(path.join(old, t), a); } } catch (e) { console.error('back:', e.message); }
-    c = await launch(80); if (!c) process.exitCode = 2;
+    let restored = ''; try { restored = JSON.parse(fs.readFileSync(path.join(here, 'package.json'), 'utf8')).version; } catch {}
+    writeUpdateState({ state: 'rolled_back', target: failedTarget, version: restored });
+    c = await launch(80); if (!c) { rolledBack = true; process.exitCode = 2; }
   }
 }
-if (fs.existsSync(old) && await up()) try { fs.rmSync(old, { recursive: true, force: true }); } catch {}
+if (fs.existsSync(old) && await up()) {
+  if (rolledBack) {
+    try { fs.rmSync(old, { recursive: true, force: true }); } catch {}
+  } else {
+    const gotVer = await runningVersion();
+    if (!gotVer || gotVer === mine) {
+      if (fs.existsSync(stateFile)) writeUpdateState({ state: 'verified', version: mine });
+      try { fs.rmSync(old, { recursive: true, force: true }); } catch {}
+    }
+  }
+}
 if (c) { process.exitCode = 1; if (!process.argv.includes('--quiet')) stuck(c); }
 else if (!process.argv.includes('--quiet') && process.env.NO_OPEN !== '1') show(url);

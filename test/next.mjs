@@ -6,7 +6,7 @@ import path from 'node:path';
 import { Keep } from '../src/keep.mjs';
 import { Habit } from '../src/habit.mjs';
 import { Home } from '../src/home.mjs';
-import { comes, why, LINE } from '../web/next.js';
+import { comes, deviceResume, groupResume, why, LINE } from '../web/next.js';
 import { Demo } from '../web/demo.js';
 
 const M = 60000, H = 60 * M, at = s => new Date(s).getTime(), clock = t => new Date(t).toTimeString().slice(0, 5);
@@ -31,6 +31,16 @@ const M = 60000, H = 60 * M, at = s => new Date(s).getTime(), clock = t => new D
   assert.match(w({ blocked: false })[0], /^Ανοιχτό/); assert.match(w({ blocked: false, end: { at: now + H, free: true } })[0], /ως τις 21:00.*κλείνει πάλι/); assert.match(w({ blocked: false, end: { at: now + H } })[1], /Closes by itself at 21:00/);
   assert.match(w({ blocked: true, cutAt: now - H })[0], /από τις 19:00, μέχρι να το ανοίξεις/); assert.match(w({ blocked: true, cutAt: now - 5 * 24 * H })[0], /24 Δεκεμβρίου/); assert.match(w({ blocked: true, until: now + H })[0], /Ανοίγει μόνο του στις 21:00/);
   assert.match(w({ blocked: true, schedBy: 'limit:p' })[0], /Τελείωσε ο χρόνος \(Νίκος\)/); assert.match(w({ blocked: true, schedBy: 's' })[0], /«Ύπνος».*07:00/); assert.match(w({ blocked: true, guardBlocked: true })[1], /Locked out/); assert.match(w({ blocked: true, schedBy: 'gone' })[0], /μέχρι να το ανοίξεις/);
+  // Room & device resume description stay consistent: schedule-paused devices say "until 07:00", never "until you open it".
+  const dSch1 = { blocked: true, until: 0, schedBy: 's' }, dSch2 = { blocked: true, until: 0, schedBy: 's' };
+  assert.equal(deviceResume(dSch1, v, clock, now).label, '07:00');
+  assert.deepEqual(groupResume([dSch1, dSch2], v, clock, now), ['Από το πρόγραμμα, ως 07:00', 'By schedule, until 07:00']);
+  const dTim = { blocked: true, until: at('2026-12-30T07:00:00'), schedBy: '' };
+  assert.deepEqual(groupResume([dSch1, dTim], v, clock, now), ['Κλειστό ως 07:00', 'Closed until 07:00']);
+  const dMan = { blocked: true, until: 0, schedBy: '' };
+  assert.deepEqual(groupResume([dSch1, dMan], v, clock, now), ['Κλειστό μέχρι να το ανοίξεις', 'Closed until you open it']);
+  const dLim = { blocked: true, until: 0, schedBy: 'limit:p' };
+  assert.deepEqual(groupResume([dLim], v, clock, now), ['Τελείωσε ο χρόνος για σήμερα', 'Time is up for today']);
 }
 
 // The same thing done by hand on three evenings is offered. Not after two, not when a schedule does it already, not again after a no.

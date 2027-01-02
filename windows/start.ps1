@@ -1,9 +1,15 @@
 ﻿# Puts the program in its own folder of this Windows user, makes the icon and starts it. No administrator rights needed.
 #   -WithWindows   start quietly every time this user signs in
-param([string]$To, [string]$Icons, [switch]$WithWindows, [switch]$NoStart, [switch]$Yes, [switch]$NoOwnNode, [string]$NodeFrom)
-$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; [Console]::OutputEncoding = [Text.Encoding]::UTF8
+param([string]$To, [string]$Icons, [switch]$WithWindows, [switch]$NoStart, [switch]$Yes, [switch]$NoOwnNode, [string]$NodeFrom, [ValidateSet('', 'el', 'en')][string]$Lang = '')
+$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; [Console]::OutputEncoding = [Text.Encoding]::UTF8; try { [Console]::InputEncoding = [Text.Encoding]::UTF8 } catch {}
 $place = (Get-ItemProperty 'HKCU:\Control Panel\International\Geo' -ErrorAction SilentlyContinue).Name
-$el = ((Get-UICulture).Name -like 'el*') -or ($place -in 'GR', 'CY')
+$el = if ($Lang -eq 'el') { $true } elseif ($Lang -eq 'en') { $false } else { ((Get-UICulture).Name -like 'el*') -or ($place -in 'GR', 'CY') }
+function Test-Consent([string]$Answer, [bool]$Greek) {
+  if ($null -eq $Answer) { return $false }
+  $clean = $Answer.Trim().ToLowerInvariant()
+  if ($Greek) { return $clean -in @('ν', 'ναι', 'nai', 'y', 'yes') }
+  return $clean -in @('y', 'yes')
+}
 function Write-Both($g, $e) { if ($el) { Write-Host $g } else { Write-Host $e } }
 $from = Split-Path -Parent $PSScriptRoot; if (-not $To) { $To = Join-Path $env:LOCALAPPDATA 'Programs\Diakoptis' }
 
@@ -63,7 +69,7 @@ if (-not ((Test-Path -LiteralPath $node) -and (Test-Node $node))) {
     # Fingerprints as published in https://nodejs.org/dist/v26.15.0/SHASUMS256.txt
     $want = @{ x64 = '879421a4c4fc4c77a55c8e12ac1e1dadb3c4d4a52292d89d86a853468ba97f53'; arm64 = 'bc314197252db356d936f0e3d9c5e6f7fe3440769d1e34360994dae99cbdf32b' }[$kind]
     Write-Both 'Χρειάζεται το Node.js (δωρεάν, περίπου 40 MB). Θα κατέβει από το nodejs.org, μόνο για αυτό το πρόγραμμα.' 'Node.js is needed (free, about 40 MB). It comes from nodejs.org, for this program only.'
-    if (-not $Yes) { $a = Read-Host $(if ($el) { 'Να το κατεβάσω; (Ν/Ο)' } else { 'Download it? (Y/N)' }); if ($a -notmatch '^\s*(ν|n|y|ναι|nai|yes)\s*$') { Write-Both 'Εντάξει, σταμάτησα.' 'All right, stopped.'; exit 1 } }
+    if (-not $Yes) { $a = Read-Host $(if ($el) { 'Να το κατεβάσω; (Ν/Ο)' } else { 'Download it? (Y/N)' }); if (-not (Test-Consent $a $el)) { Write-Both 'Εντάξει, σταμάτησα.' 'All right, stopped.'; exit 1 } }
     $tmp = Join-Path $To 'runtime\node.zip'; New-Item -ItemType Directory -Force -Path (Split-Path $tmp) | Out-Null
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $url = if ($NodeFrom) { $NodeFrom } else { "https://nodejs.org/dist/v26.15.0/$name.zip" }

@@ -26,6 +26,37 @@ export const LINE = {
 };
 
 // One honest sentence about a closed device: who closed it, when, and when it opens. `clock` writes a time.
+export function deviceResume(d, v, clock, now = Date.now()) {
+  if (!d?.blocked) return null;
+  if (d.until > 0) return { kind: 'timer', at: d.until, label: clock(d.until) };
+  const by = String(d.schedBy || '');
+  if (by.startsWith('limit:')) {
+    const t = new Date(now); t.setHours(5, 0, 0, 0); if (t.getTime() <= now) t.setDate(t.getDate() + 1);
+    return { kind: 'limit', at: t.getTime(), label: '05:00' };
+  }
+  const s = by && v?.schedules?.find(x => x.id === by);
+  if (s) return { kind: 'schedule', at: s.next?.end || 0, label: s.end, name: s.name };
+  return null;
+}
+
+// One shared closing/resume description for a room or person, matching each device's own rule.
+export function groupResume(cutDevices, v, clock, now = Date.now()) {
+  if (!cutDevices?.length) return null;
+  const list = cutDevices.map(d => deviceResume(d, v, clock, now));
+  if (list.some(x => !x)) return ['Κλειστό μέχρι να το ανοίξεις', 'Closed until you open it'];
+  if (list.every(x => x.kind === 'limit')) return ['Τελείωσε ο χρόνος για σήμερα', 'Time is up for today'];
+  const labels = new Set(list.map(x => x.label));
+  if (labels.size === 1) {
+    const lbl = list[0].label;
+    return list.every(x => x.kind === 'schedule')
+      ? [`Από το πρόγραμμα, ως ${lbl}`, `By schedule, until ${lbl}`]
+      : [`Κλειστό ως ${lbl}`, `Closed until ${lbl}`];
+  }
+  const dated = list.filter(x => x.at > 0).sort((a, b) => a.at - b.at);
+  const first = dated[0] || list[0];
+  return [`Κλειστό ως ${first.label}`, `Closed until ${first.label}`];
+}
+
 export function why(d, v, clock, now = Date.now()) {
   if (!d.blocked) return d.end?.at > now ? (d.end.free ? [`Ανοιχτό ως τις ${clock(d.end.at)}. Μετά κλείνει πάλι.`, `Open until ${clock(d.end.at)}, then it closes again.`] : [`Ανοιχτό. Κλείνει μόνο του στις ${clock(d.end.at)}.`, `Open. Closes by itself at ${clock(d.end.at)}.`]) : ['Ανοιχτό. Πάτησε για να το κλείσεις.', 'On. Press to close it.'];
   const by = String(d.schedBy || '');

@@ -18,6 +18,7 @@ export function cleanLimit(l) {
 export class Family {
   constructor(home) {
     this.home = home; this.hits = new Map(); this.busy = new Set(); this.last = 0;
+    this.answering = new Map(); this.giving = new Map();
     const d = home.keep.d;
     for (const k of ['time', 'pass', 'kidKeys', 'warned']) if (!d[k] || typeof d[k] !== 'object') d[k] = {};
     for (const k of ['asks', 'tasks']) if (!Array.isArray(d[k])) d[k] = [];
@@ -25,7 +26,44 @@ export class Family {
   get d() { return this.home.keep.d; }
   get now() { return this.home.getNow().getTime(); }
   person(id) { const p = this.d.people.find(x => x.id === id); if (!p) throw fault('notfound'); return p; }
-  #day(key = dayKey(this.now)) { const r = this.d.time[key] ||= {}; for (const k of ['p', 'd', 'bonus', 'free', 'lim', 'done']) r[k] ||= {}; return r; }
+  #day(key = dayKey(this.now)) {
+    const r = this.d.time[key] ||= {};
+    for (const k of ['p', 'd', 'bonus', 'baseBonus', 'free', 'lim', 'done']) r[k] ||= {};
+    if (!Array.isArray(r.grants)) r.grants = [];
+    return r;
+  }
+  #recalcBonus(pid, r = this.#day()) {
+    const p = this.d.people.find(x => x.id === pid), limit = p ? this.limitOf(p) : null;
+    let bonus = Number(r.baseBonus?.[pid]) || 0;
+    if (limit !== null) {
+      for (const g of r.grants || []) {
+        if (g.pid !== pid || g.revoked) continue;
+        bonus = Math.max(limit + bonus, g.usedAt ?? 0) + g.minutes - limit;
+      }
+    }
+    r.bonus[pid] = bonus;
+    return bonus;
+  }
+  #findGrant({ askId = '', requestId = '', day = '' } = {}) {
+    if (!askId && !requestId) return null;
+    for (const k of [...new Set([day, dayKey(this.now)].filter(Boolean))]) {
+      const grants = this.d.time[k]?.grants;
+      if (!Array.isArray(grants)) continue;
+      const hit = grants.find(g => !g.revoked && ((askId && g.askId === askId) || (requestId && g.requestId === requestId)));
+      if (hit) return { grant: hit, dayKey: k, day: this.d.time[k] };
+    }
+    return null;
+  }
+  #grantById(grantId) {
+    if (!grantId) return null;
+    for (const [k, r] of Object.entries(this.d.time || {})) {
+      if (!Array.isArray(r?.grants)) continue;
+      const g = r.grants.find(x => x.id === grantId);
+      if (g) return { grant: g, dayKey: k, day: r };
+    }
+    return null;
+  }
+  grantsOf(pid, key = dayKey(this.now)) { return (this.d.time[key]?.grants || []).filter(g => g.pid === pid && !g.revoked); }
   // Someone has a limit today: then the house is looked at more often, so that the minutes are right.
   get counts() { return this.d.people.some(p => this.limitOf(p) !== null); }
 
@@ -77,24 +115,94 @@ export class Family {
 
   /* ---- more time ---- */
   devicesOf(pid) { return this.home.resolveTarget({ people: [pid] }, { includeOffline: true }); }
-  async give(pid, add) {
+  give(pid, add, opts = {}) {
+    const lockKey = opts.askId ? 'ask:' + opts.askId : opts.requestId ? 'req:' + opts.requestId : '';
+    if (lockKey && this.giving.has(lockKey)) return this.giving.get(lockKey);
+    const job = this.#give(pid, add, opts);
+    if (!lockKey) return job;
+    const tracked = job.finally(() => { if (this.giving.get(lockKey) === tracked) this.giving.delete(lockKey); });
+    this.giving.set(lockKey, tracked);
+    return tracked;
+  }
+  async #give(pid, add, { askId = '', requestId = '', day = '' } = {}) {
     const p = this.person(pid), n = minutes(add, 600), h = this.home; if (!n) throw fault('invalid');
-    const r = this.#day(), limit = this.limitOf(p), before = r.bonus[pid] || 0;
-    // Half an hour more means half an hour from now, also when the time ran out long ago.
-    if (limit !== null) r.bonus[pid] = Math.max(limit + before, Math.floor((r.p[pid] || 0) / 60)) + n - limit;
-    const shut = this.devicesOf(pid).filter(m => h.isCut(m)), byHand = shut.filter(m => !this.d.schedCut[m] || this.d.until[m]), lent = this.devicesOf(pid).filter(m => this.d.ends[m]?.free);
-    // Closed by a schedule or by hand: opens now and closes again by itself when the minutes are over.
-    if (byHand.length || lent.length || h.sleeping(pid)) {
-      for (const m of [...byHand, ...lent]) this.d.ends[m] = { pid, free: true, ...h.later.back(m) };
-      this.d.pass[pid] = { until: Math.max(Date.now(), this.d.pass[pid]?.until || 0) + n * 60000 };
+    const key = day || dayKey(this.now), r = this.#day(key);
+    const existing = this.#findGrant({ askId, requestId, day: key });
+    let g, before, created = false, needPass = false, prevPass = null, prevEnds = new Map();
+    if (existing) {
+      g = existing.grant; before = g.before ?? 0;
+    } else {
+      created = true;
+      if (r.baseBonus[pid] === undefined && !r.grants.some(x => x.pid === pid)) r.baseBonus[pid] = r.bonus[pid] || 0;
+      before = r.bonus[pid] || 0;
+      const usedAt = Math.floor((r.p[pid] || 0) / 60);
+      const shutNow = this.devicesOf(pid).filter(m => h.isCut(m)), byHand = shutNow.filter(m => !this.d.schedCut[m] || this.d.until[m]), lent = this.devicesOf(pid).filter(m => this.d.ends[m]?.free);
+      needPass = !!(byHand.length || lent.length || h.sleeping(pid));
+      // Closed by a schedule or by hand: opens now and closes again by itself when the minutes are over.
+      if (needPass) {
+        prevPass = this.d.pass[pid] ? { ...this.d.pass[pid] } : null;
+        prevEnds = new Map([...byHand, ...lent].map(m => [m, this.d.ends[m] ? { ...this.d.ends[m] } : null]));
+        for (const m of [...byHand, ...lent]) this.d.ends[m] = { pid, free: true, ...h.later.back(m) };
+        this.d.pass[pid] = { until: Math.max(Date.now(), this.d.pass[pid]?.until || 0) + n * 60000 };
+      }
+      g = { id: 'g-' + crypto.randomBytes(5).toString('hex'), pid, minutes: n, usedAt, before, askId: askId || '', requestId: requestId || '', passMs: needPass ? n * 60000 : 0, at: Date.now(), revoked: false, routerPending: false, logged: false };
+      r.grants.push(g);
+      this.#recalcBonus(pid, r);
+      if (askId || requestId) h.keep.saveNow();
     }
-    if (shut.length) await h.net(shut, true, 0, { force: true, source: 'grant', skipLog: true });
-    h.log('time', `${p.name}: +${n} λεπτά`, `${p.name}: +${n} minutes`);
+    const shut = this.devicesOf(pid).filter(m => h.isCut(m));
+    if (shut.length) {
+      try {
+        await h.net(shut, true, 0, { force: true, source: 'grant', skipLog: true });
+        g.routerPending = false;
+      } catch (e) {
+        if (askId || requestId) {
+          // One durable credit per request: retry only the router command next time, never crediting twice.
+          g.routerPending = true;
+          h.keep.saveNow(); h.push();
+          throw e;
+        }
+        if (created) {
+          g.revoked = true;
+          this.#recalcBonus(pid, r);
+          if (needPass) {
+            if (prevPass) this.d.pass[pid] = prevPass; else delete this.d.pass[pid];
+            for (const [m, oldEnd] of prevEnds) { if (oldEnd) this.d.ends[m] = oldEnd; else delete this.d.ends[m]; }
+          }
+          h.keep.saveNow(); h.push();
+        }
+        throw e;
+      }
+    } else {
+      g.routerPending = false;
+    }
+    if (!g.logged) {
+      g.logged = true;
+      h.log('time', `${p.name}: +${g.minutes} λεπτά`, `${p.name}: +${g.minutes} minutes`);
+    }
     h.keep.saveNow(); h.push();
-    return { before, today: this.today(p) };
+    return { id: g.id, grantId: g.id, before, today: this.today(p), repeated: !created };
+  }
+  async undoGrant(grantId) {
+    const found = this.#grantById(grantId); if (!found) throw fault('notfound');
+    const { grant: g, day: r } = found;
+    if (g.revoked) return { ok: true, already: true, grantId: g.id, bonus: r.bonus[g.pid] || 0 };
+    const p = this.person(g.pid);
+    g.revoked = true;
+    const bonus = this.#recalcBonus(g.pid, r);
+    if (g.passMs && this.d.pass[g.pid]) {
+      const otherPass = (r.grants || []).some(x => x.pid === g.pid && !x.revoked && x.passMs > 0);
+      this.d.pass[g.pid].until = otherPass ? Math.max(1, (this.d.pass[g.pid].until || 0) - g.passMs) : 1;
+      if (this.d.pass[g.pid].until <= Date.now()) await this.home.later.run();
+    }
+    this.home.keep.saveNow(); await this.home.runSchedules(); this.home.push();
+    return { ok: true, grantId: g.id, bonus, today: this.today(p) };
   }
   async setBonus(pid, value) {
-    this.person(pid); this.#day().bonus[pid] = minutes(value, 1440); if (this.d.pass[pid]) { this.d.pass[pid].until = 1; await this.home.later.run(); }
+    this.person(pid); const r = this.#day(), v = minutes(value, 1440);
+    for (const g of r.grants) if (g.pid === pid) g.revoked = true;
+    r.baseBonus[pid] = v; r.bonus[pid] = v;
+    if (this.d.pass[pid]) { this.d.pass[pid].until = 1; await this.home.later.run(); }
     this.home.keep.saveNow(); await this.home.runSchedules(); this.home.push(); return true;
   }
   async freeToday(pid, on) {
@@ -150,14 +258,37 @@ export class Family {
     const line = i => l.map(({ p, sum, diff }) => `${p.name}: ${say(sum, i)}${Math.abs(diff) > 20 ? (diff < 0 ? [` (${say(-diff, 0)} λιγότερο)`, ` (${say(-diff, 1)} less)`] : [` (${say(diff, 0)} περισσότερο)`, ` (${say(diff, 1)} more)`])[i] : ''}`).join(' · ');
     h.notify('week', ['Η εβδομάδα των παιδιών', 'The children’s week'], [line(0), line(1)], ['Η εβδομάδα της οικογένειας είναι έτοιμη.', 'The family’s week is ready.']);
   }
-  async answer(id, yes, mins) {
-    const a = this.d.asks.find(x => x.id === id); if (!a) throw fault('notfound'); if (a.answer) return a;
-    if (yes) { a.given = minutes(mins || a.minutes, 240); await this.give(a.pid, a.given); }
-    a.answer = yes ? 'yes' : 'no'; a.answered = Date.now(); if (a.task) this.#day().done[a.task] = a.answer;
-    this.home.emit('kidnote', { pid: a.pid, type: 'answer', title: yes ? [`Ναι! +${a.given} λεπτά`, `Yes! +${a.given} minutes`] : ['Όχι τώρα', 'Not now'], body: a.task ? [`Για: ${a.name}`, `For: ${a.name}`] : yes ? ['Καλή διασκέδαση!', 'Have fun!'] : ['Μπορείς να ξαναρωτήσεις σε λίγο.', 'You can ask again in a while.'] });
-    if (!yes) { const p = this.person(a.pid); this.home.log('time', `${p.name}: όχι άλλος χρόνος για τώρα`, `${p.name}: no more time for now`); }
-    this.home.keep.saveNow(); this.home.push();
-    return a;
+  answer(id, yes, mins) {
+    const a = this.d.asks.find(x => x.id === id); if (!a) throw fault('notfound');
+    if (a.answer && !a.routerPending) return Promise.resolve(a);
+    if (this.answering.has(id)) return this.answering.get(id);
+    const job = (async () => {
+      if (a.answer && !a.routerPending) return a;
+      if (yes) {
+        const want = a.grantId ? (this.#grantById(a.grantId)?.grant?.minutes || a.given || a.minutes) : minutes(mins || a.minutes, 240);
+        try {
+          const res = await this.give(a.pid, want, { askId: a.id, day: a.day });
+          a.given = this.#grantById(res.grantId)?.grant?.minutes ?? want;
+          a.grantId = res.grantId;
+          a.routerPending = false;
+        } catch (e) {
+          const hit = this.#findGrant({ askId: a.id, day: a.day });
+          if (hit) { a.given = hit.grant.minutes; a.grantId = hit.grant.id; a.routerPending = true; this.home.keep.saveNow(); this.home.push(); }
+          throw e;
+        }
+      } else {
+        if (a.grantId) { await this.undoGrant(a.grantId).catch(() => {}); delete a.grantId; delete a.given; }
+        a.routerPending = false;
+      }
+      a.answer = yes ? 'yes' : 'no'; a.answered = Date.now();
+      if (a.task) this.#day(a.day || dayKey(this.now)).done[a.task] = a.answer;
+      this.home.emit('kidnote', { pid: a.pid, type: 'answer', title: yes ? [`Ναι! +${a.given} λεπτά`, `Yes! +${a.given} minutes`] : ['Όχι τώρα', 'Not now'], body: a.task ? [`Για: ${a.name}`, `For: ${a.name}`] : yes ? ['Καλή διασκέδαση!', 'Have fun!'] : ['Μπορείς να ξαναρωτήσεις σε λίγο.', 'You can ask again in a while.'] });
+      if (!yes) { const p = this.person(a.pid); this.home.log('time', `${p.name}: όχι άλλος χρόνος για τώρα`, `${p.name}: no more time for now`); }
+      this.home.keep.saveNow(); this.home.push();
+      return a;
+    })().finally(() => { if (this.answering.get(id) === job) this.answering.delete(id); });
+    this.answering.set(id, job);
+    return job;
   }
 
   /* ---- the child's own page: a key that can only look at one person's time and ask for more ---- */

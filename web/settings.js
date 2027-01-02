@@ -1,10 +1,11 @@
 // Settings: everything that is not pressed every day, in groups, with the same kind of line everywhere.
 import { LOOKS, MOST } from './rooms.js';
 import { REPO } from './makes.js';
-import { APP, standalone } from './install.js';
+import { APP, hasUnsavedWork, standalone } from './install.js';
 
 export function makeSettings(x) {
-  const { t, esc, I, show, xBtn, say, wrong, clock } = x, sheet = document.querySelector('#sheet'), act = (a, b) => x.wire().act(a, b); let edit = null;
+  const { t, esc, I, show, xBtn, say, wrong, clock } = x, sheet = document.querySelector('#sheet'), act = (a, b) => x.wire().act(a, b);
+  let edit = null, upTrack = null;
 
   const row = (ico, name, line, more, attr = '') => { const body = `<span class="set-ico">${ico}</span><span class="set-txt"><b>${esc(t(name))}</b>${line ? `<small>${esc(t(line))}</small>` : ''}</span>`; return attr ? `<button class="set-row" type="button" ${attr}>${body}${more || `<span class="set-go">${I.next}</span>`}</button>` : `<div class="set-row">${body}${more || ''}</div>`; };
   const sw = (on, attr, name) => `<button class="sw" type="button" role="switch" aria-checked="${!!on}" ${attr} aria-label="${esc(t(name))}"></button>`;
@@ -42,7 +43,7 @@ export function makeSettings(x) {
       mine && row(I.bell, HELP.pc, ['Όταν ένα παιδί ζητάει χρόνο, χαλάει κάτι ή πέφτει το ίντερνετ', 'When a child asks for time, something breaks or the internet goes down'], sw(p.pcNotes !== false, 'data-pcnotes', HELP.pc)),
       APP && v.webPush && row(I.bell, HELP.here, ['Παιδιά που ζητάνε χρόνο, άγνωστες συσκευές, διακοπή του ίντερνετ', 'Children asking for time, unknown devices, internet outages'], sw(v.webPush.on, 'data-ph-notes', HELP.here)),
       v.people?.some(p => p.kid) && !v.demo && row(I.cal, HELP.week, ['Κάθε Κυριακή βράδυ, πόση ώρα πέρασε κάθε παιδί', 'Every Sunday evening, how long each child was online'], sw(p.weekly !== false, 'data-set="weekly"', HELP.week)),
-      row(I.lock, ['Φίλτρο για ακατάλληλες σελίδες', 'Filter for adult pages'], v.shield ? { on: ['Λειτουργεί', 'Working'], pc: ['Μόνο σε αυτόν τον υπολογιστή', 'Only on this computer'], off: ['Δεν υπάρχει', 'There is none'], unknown: ['Δεν ελέγχθηκε', 'Not checked'] }[v.shield.state] : ['Δες αν το σπίτι έχει και πώς μπαίνει', 'See if the home has one and how to set it'], '', 'data-ph-filter'),
+      row(I.lock, ['Φίλτρο για ακατάλληλες σελίδες', 'Filter for adult pages'], v.shield ? { on: ['Επιβεβαιώθηκε', 'Confirmed'], partial: ['Δεν επιβεβαιώθηκε παντού', 'Not confirmed everywhere'], pc: ['Μόνο σε αυτόν τον υπολογιστή', 'Only on this computer'], off: ['Δεν υπάρχει', 'There is none'], unknown: ['Δεν ελέγχθηκε', 'Not checked'] }[v.shield.state] : ['Δες αν το σπίτι έχει και πώς μπαίνει', 'See if the home has one and how to set it'], '', 'data-ph-filter'),
       mine && v.push?.on && row(I.phone, ['Μηνύματα με το ntfy', 'Messages with ntfy'], v.push?.on ? ['Ανοιχτά', 'On'] : ['Κλειστά', 'Off'], '', 'data-do="push"'),
     ])}
     ${group(['Αυτή η εφαρμογή', 'This app'], [
@@ -53,10 +54,33 @@ export function makeSettings(x) {
       mine && typeof v.autostart === 'boolean' && row(I.power, HELP.win, ['Χρειάζεται για προγράμματα και χρονοδιακόπτες', 'Schedules and timers need it'], sw(v.autostart, 'data-autostart', HELP.win)),
       row(I.download, ['Αντίγραφο ρυθμίσεων', 'Back up settings'], ['Ένα αρχείο χωρίς κωδικούς', 'One file, without passwords'], `<span class="set-two"><button class="mini-btn" type="button" data-do="export">${esc(t(['Αποθήκευση', 'Save']))}</button><button class="mini-btn" type="button" data-do="import">${esc(t(['Επαναφορά', 'Restore']))}</button></span>`),
     ])}
-    ${mine && up ? group(['Έκδοση', 'Version'], [
-      row(up.found ? I.spark : I.check, up.found ? [`Βγήκε η ${up.found.version}`, `Version ${up.found.version} is out`] : [`Έχεις την ${v.version}`, `You have ${v.version}`], up.found ? (up.found.notes || ['Οι ρυθμίσεις σου μένουν όπως είναι', 'Your settings stay as they are']) : up.checked ? [`Είναι η πιο καινούρια (${clock(up.checked)})`, `It is the newest (${clock(up.checked)})`] : null, up.found ? (up.can ? `<button class="mini-btn mint" type="button" data-set="install" ${up.busy ? 'disabled' : ''}>${esc(t(up.busy ? ['Μπαίνει…', 'Installing…'] : ['Βάλ’ την', 'Install']))}</button>` : `<a class="mini-btn" href="${REPO}" target="_blank" rel="noreferrer">${esc(t(['Δες την', 'See it']))}</a>`) : `<button class="mini-btn" type="button" data-set="check">${esc(t(['Έλεγχος', 'Check']))}</button>`),
-      row(I.clock, HELP.up, ['Μία φορά τη μέρα ζητάει ένα αρχείο από τη σελίδα του. Δεν στέλνει τίποτα για το σπίτι σου.', 'Once a day it asks its page for one file. It sends nothing about your home.'], sw(up.auto, 'data-set="autoUpdate"', HELP.up)),
-    ]) : ''}
+    ${mine && up ? (() => {
+      const st = upTrack?.state || up.state || '';
+      const tgt = upTrack?.target || up.target || up.found?.version || '';
+      const busyUp = ['downloading', 'downloaded', 'restarting'].includes(st) || !!up.busy;
+      const stateTitle = st === 'downloading' ? ['Λήψη νέας έκδοσης…', 'Downloading new version…']
+        : st === 'downloaded' ? [`Λήφθηκε η ${tgt}`, `Downloaded ${tgt}`]
+        : st === 'restarting' ? [`Επανεκκίνηση στη ${tgt}…`, `Restarting into ${tgt}…`]
+        : st === 'verified' ? [`Επαληθεύτηκε η ${v.version}`, `Verified ${v.version}`]
+        : st === 'rolled_back' ? [`Έγινε επαναφορά στην ${v.version}`, `Rolled back to ${v.version}`]
+        : up.found ? [`Βγήκε η ${up.found.version}`, `Version ${up.found.version} is out`]
+        : [`Έχεις την ${v.version}`, `You have ${v.version}`];
+      const stateSub = st === 'downloading' ? ['Κατεβαίνει και ελέγχεται η ακεραιότητα του αρχείου…', 'Downloading and verifying package integrity…']
+        : st === 'downloaded' ? ['Ετοιμάζεται η αντικατάσταση αρχείων…', 'Preparing file replacement…']
+        : st === 'restarting' ? ['Περιμένω να απαντήσει η νέα έκδοση για επαλήθευση.', 'Waiting for the new version to respond and verify.']
+        : st === 'verified' ? ['Η αναβάθμιση ολοκληρώθηκε και επαληθεύτηκε.', 'The update completed and was verified.']
+        : st === 'rolled_back' ? [`Η έκδοση ${tgt || 'νέα'} δεν ξεκίνησε, οπότε επανήλθε η προηγούμενη.`, `Version ${tgt || 'new'} did not start, so the previous one is back.`]
+        : up.found ? (up.found.notes || ['Οι ρυθμίσεις σου μένουν όπως είναι', 'Your settings stay as they are'])
+        : up.checked ? [`Είναι η πιο καινούρια (${clock(up.checked)})`, `It is the newest (${clock(up.checked)})`] : null;
+      const btnText = st === 'downloading' ? ['Λήψη…', 'Downloading…']
+        : st === 'downloaded' ? ['Λήφθηκε…', 'Downloaded…']
+        : st === 'restarting' ? ['Επανεκκίνηση…', 'Restarting…']
+        : ['Βάλ’ την', 'Install'];
+      return group(['Έκδοση', 'Version'], [
+        row(st === 'rolled_back' ? I.alert : up.found && st !== 'verified' ? I.spark : I.check, stateTitle, stateSub, up.found || busyUp ? (up.can ? `<button class="mini-btn mint" type="button" data-set="install" ${busyUp ? 'disabled' : ''}>${esc(t(btnText))}</button>` : `<a class="mini-btn" href="${REPO}" target="_blank" rel="noreferrer">${esc(t(['Δες την', 'See it']))}</a>`) : `<button class="mini-btn" type="button" data-set="check">${esc(t(['Έλεγχος', 'Check']))}</button>`),
+        row(I.clock, HELP.up, ['Μία φορά τη μέρα ζητάει ένα αρχείο από τη σελίδα του. Δεν στέλνει τίποτα για το σπίτι σου.', 'Once a day it asks its page for one file. It sends nothing about your home.'], sw(up.auto, 'data-set="autoUpdate"', HELP.up)),
+      ]);
+    })() : ''}
     <section class="set"><h3>${esc(t(['Τι έγινε', 'What happened']))}</h3><div class="hub-card">${logs.length ? `<ul class="log-list">${logs.map(e => `<li><time>${esc(new Date(e.at).toDateString() === new Date().toDateString() ? clock(e.at) : new Date(e.at).toLocaleDateString(x.lang() ? 'en-GB' : 'el-GR', { day: 'numeric', month: 'numeric' }) + ' ' + clock(e.at))}</time><span>${esc(t(e.text))}</span></li>`).join('')}</ul>` : `<p class="small">${esc(t(['Τίποτα ακόμα.', 'Nothing yet.']))}</p>`}</div></section>
     <p class="small set-help"><a href="${REPO}/issues" target="_blank" rel="noreferrer">${esc(t(['Κάτι δεν δουλεύει; Πες το μας', 'Something not working? Tell us']))}</a></p></div>`;
   }
@@ -91,10 +115,47 @@ export function makeSettings(x) {
     else if (s.set === 'weekly') act('prefs', { weekly: v.prefs?.weekly === false }).catch(fail);
     else if (s.set === 'autoUpdate') act('prefs', { updates: !v.update?.auto }).then(() => !v.update?.auto && act('checkUpdate').catch(() => {})).catch(fail);
     else if (s.set === 'check') { say(t(['Κοιτάζω…', 'Looking…']), 2000); act('checkUpdate').then(r => say(t(r.found ? [`Βγήκε η ${r.found.version}.`, `Version ${r.found.version} is out.`] : ['Έχεις την πιο καινούρια.', 'You have the newest.']))).catch(fail); }
-    else if (s.set === 'install') act('applyUpdate').then(() => say(t(['Μπήκε. Η σελίδα ανοίγει ξανά μόνη της.', 'Installed. The page opens again by itself.']), 15000)).catch(fail);
+    else if (s.set === 'install') {
+      const from = v.version, target = v.update?.found?.version || '';
+      upTrack = { state: 'downloading', target, from }; x.repaint();
+      act('applyUpdate').then(r => {
+        const want = r?.version || target;
+        upTrack = { state: 'restarting', target: want, from }; x.repaint();
+        say(t([`Λήφθηκε η ${want}. Γίνεται επανεκκίνηση για επαλήθευση…`, `Downloaded ${want}. Restarting to verify…`]), 20000);
+        verifyRestart(want, from);
+      }).catch(e => { upTrack = null; x.repaint(); fail(e); });
+    }
     else if (s.set === 'restart') restart();
     else if (s.set === 'restart-yes') { sheet.close(); say(t(['Ξεκινάει πάλι…', 'Restarting…']), 6000); act('restartRouter').catch(fail); }
     return true;
+  }
+  async function verifyRestart(want, from) {
+    let sawDown = false;
+    for (let i = 0; i < 35; i++) {
+      await new Promise(r => setTimeout(r, 1000));
+      const curState = x.view()?.update?.state;
+      if (curState === 'rolled_back') {
+        upTrack = { state: 'rolled_back', target: want, from }; x.repaint();
+        say(t([`Η έκδοση ${want} δεν ξεκίνησε — έγινε επαναφορά στην ${from}.`, `Version ${want} did not start — rolled back to ${from}.`]), 12000);
+        return;
+      }
+      try {
+        const r = await fetch('api/version', { headers: { 'X-Home': '1' }, cache: 'no-store' });
+        if (!r.ok) { sawDown = true; continue; }
+        const j = await r.json();
+        if (j?.version === want) {
+          upTrack = { state: 'verified', target: want, from }; x.repaint();
+          say(t([`Επαληθεύτηκε η έκδοση ${want}.`, `Verified version ${want}.`]), 8000);
+          if (!hasUnsavedWork()) setTimeout(() => { if (!hasUnsavedWork()) location.reload(); }, 600);
+          return;
+        }
+        if (sawDown && j?.version === from) {
+          upTrack = { state: 'rolled_back', target: want, from }; x.repaint();
+          say(t([`Η έκδοση ${want} δεν ξεκίνησε — έγινε επαναφορά στην ${from}.`, `Version ${want} did not start — rolled back to ${from}.`]), 12000);
+          return;
+        }
+      } catch { sawDown = true; }
+    }
   }
   return { html, click, rooms: () => { edit = null; rooms(); }, closed() { edit = null; } };
 }
