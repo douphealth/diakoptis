@@ -326,6 +326,14 @@ try {
       // Pause 2 of the 5 Study devices first (1 longer 240m, 1 shorter 30m)
       await hm.net([TV], false, 240, { force: true });
       await hm.net([TAB], false, 30, { force: true });
+      const before = JSON.stringify([hm.keep.d.log, hm.keep.d.until, hm.keep.d.held]);
+      const forecast = hm.previewScene('study');
+      assert.equal(forecast.known, true);
+      assert.deepEqual([forecast.newly,forecast.already,forecast.kept], [3,2,1]);
+      assert.equal(JSON.stringify([hm.keep.d.log, hm.keep.d.until, hm.keep.d.held]),before);
+      assert.equal(hm.previewScene('study',{ askerId:TAB }).rows.find(r=>r.id===TAB).reason,'controller');
+      const savedRead = hm.last; hm.last = Date.now()-120001;
+      assert.equal(hm.previewScene('study').known,false,'do not forecast from a stale reading'); hm.last=savedRead;
       const res = await hm.runScene('study');
       assert.equal(res.newlyClosed, 3, 'exactly 3 newly closed devices');
       assert.equal(res.alreadyClosed, 2, 'exactly 2 were already paused');
@@ -348,6 +356,20 @@ try {
       netReady = true;
       const retry = await hmNoNet.retryNetwork();
       assert.equal(retry.ok, true, 'retryNetwork recovers cleanly once interfaces return');
+      await hmNoNet.login('ok',false);
+      const realRefresh=hmNoNet.refresh.bind(hmNoNet); let reads=0;
+      hmNoNet.refresh=async()=>{reads++;return realRefresh();};
+      netReady=false;
+      const lost=await hmNoNet.retryNetwork();
+      assert.deepEqual(lost,{ok:false,error:'nonet',controllerReady:false});
+      assert.equal(reads,0,'no stale refresh after losing a previously detected connection');
+      assert.equal(hmNoNet.view().router.ready,false);
+      assert.equal(hmNoNet.me,null);
+      assert.equal(hmNoNet.previewScene('study').known,false);
+      assert.deepEqual(await hmNoNet.retryNetwork(),lost,'cold and previously online agree');
+      netReady=true; const back=await hmNoNet.retryNetwork();
+      assert.equal(back.ok,true); assert.equal(back.controllerReady,false,'finding a LAN is not authenticated control');
+      await hmNoNet.login('ok',false); assert.equal(hmNoNet.anyReady,true);
       hmNoNet.stop();
     })(),
   ]);

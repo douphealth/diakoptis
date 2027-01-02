@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const here = path.dirname(fileURLToPath(import.meta.url)), ALL = ['care', 'pack', 'install', 'makes', 'hold', 'home', 'dual-router', 'routers', 'family', 'speedport', 'say', 'tv', 'next', 'demo', 'traffic', 'away'], queue = process.argv.length > 2 ? process.argv.slice(2) : [...ALL];
+const here = path.dirname(fileURLToPath(import.meta.url)), ALL = ['scene-proof', 'care', 'pack', 'install', 'makes', 'hold', 'home', 'dual-router', 'routers', 'family', 'speedport', 'say', 'tv', 'next', 'demo', 'traffic', 'away'], queue = process.argv.length > 2 ? process.argv.slice(2) : [...ALL];
 const failed = [], one = name => new Promise(done => {
   const from = Date.now(); let out = ''; const p = spawn(process.execPath, [path.join(here, name + '.mjs')], { cwd: path.join(here, '..'), windowsHide: true }), stop = setTimeout(() => { out += '\nstopped after 150 seconds'; p.kill(); }, 150e3);
   p.stdout.on('data', d => out += d); p.stderr.on('data', d => out += d);

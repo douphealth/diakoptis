@@ -43,6 +43,18 @@ await p.setViewport({ width: 390, height: 844, deviceScaleFactor: 1 }); await p.
 }
 await p.goto(base + 'demo/', { waitUntil: 'networkidle0' }); is('the remote opens with its invented house', await p.$$eval('#house [data-id]', e => e.length > 6)); const z = await fetch(base + 'download/diakoptis-windows.zip'); is('the download is there', [z.status, (await z.arrayBuffer()).byteLength > 1e5], [200, true]);
 is('demo banner unmistakably marks simulated data', /Εικονικό σπίτι \(Demo\)|Sample house \(Demo\)/.test(await p.$eval('#demoBanner', e => e.textContent)));
+// Each forecast opens natively from the keyboard, changes nothing, and returns focus to its own button.
+for (const lang of ['el','en']) {
+  await p.goto(base+'demo/?lang='+lang, {waitUntil:'networkidle0'});
+  const selector='[data-scene-preview="study"]';
+  await p.waitForSelector(selector,{visible:true});
+  await p.focus(selector); await p.keyboard.press('Enter'); await p.waitForSelector('#scene-proof .proof-list');
+  is('read-only scene preview '+lang,await p.$eval('#scene-proof', (e,l)=>e.textContent.includes(l==='el'?'Εικονικό σπίτι':'Sample house') && !!e.querySelector('li') && !e.querySelector('[data-scene]'),lang));
+  await p.keyboard.press('Escape');
+  is('focus restored '+lang,await p.evaluate(q=>document.activeElement?.matches(q),selector));
+}
+await p.goto(base+'demo/', {waitUntil:'networkidle0'});
+
 is('Now / Next / Family strip is shown on Home', await p.$$eval('.now-strip .ns-item', l => l.length), 3);
 { // Live Study 2->5 paused: pause 2 study targets (if not already paused by night schedule), verify pause-reason badges, then run Study and confirm honest toast "3 νέες · 2 ήδη σε παύση".
   await p.evaluate(() => document.querySelector('#nav [data-tab="devices"]').click()); await wait(300);

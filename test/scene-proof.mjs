@@ -1,0 +1,28 @@
+// Fixed clock, fake household, no network or disk. Run, rehearsal, and safety reasons use one policy.
+import assert from 'node:assert/strict';
+import { Demo } from '../web/demo.js';
+const at = new Date(2027,0,2,14), h = new Demo(()=>{}, { clock:()=>new Date(at), autoTick:false, delay:0 });
+const policy = id=>h.act('previewScene',{id});
+const read = ()=>JSON.stringify([h.d,h.log,h.scenes,h.activeScene,h.schedules,h.bonus,h.grants]);
+await h.act('net',{ids:['ps'], on:false,minutes:240});
+await h.act('net',{ids:['tab'], on:false,minutes:30});
+const snapshot=read(), before=await policy('study');
+assert.equal(read(),snapshot,'rehearsal has no side effects on device, timer, settings or history');
+assert.deepEqual([before.newly,before.already,before.kept],[3,2,1]);
+assert.equal(before.rows.find(d=>d.id==='ps').reason,'longer');
+assert.equal(before.rows.find(d=>d.id==='tab').reason,'update');
+assert.equal(before.rows.find(d=>d.id==='tv1').tv,true);
+const night=await policy('bedtime');
+assert.equal(night.minutes,17*60,'next day at 07:00, not the current day');
+assert.equal(night.rows.find(d=>d.id==='cam').reason,'protected');
+assert.equal(night.rows.find(d=>d.id==='old').reason,'outside');
+assert(!night.targets.includes('pc'));
+await h.act('net',{ids:['tab'],on:false,minutes:300});
+const now=await policy('study'), result=await h.act('runScene',{id:'study'});
+assert.notDeepEqual(before.targets,now.targets,'newer parent action changes plan');
+assert.deepEqual(result.ids,now.targets,'Run uses the fresh plan, not previously displayed targets');
+assert.equal(h.d.find(d=>d.id==='tab').until,at.getTime()+300*60000);
+h.d.find(d=>d.id==='ps').guardBlocked=true;
+assert.equal((await policy('open-all')).rows.find(d=>d.id==='ps').reason,'guard');
+h.stop();
+console.log('scene-proof: snapshot purity, ownership, updated target set, overnight, exclusions, TV and guard passed');

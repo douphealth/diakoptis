@@ -1,3 +1,4 @@
+import { planScene } from '../web/scene-plan.js';
 // The house: orchestrates BOTH the central router AND any secondary/mesh router (e.g. TP-Link Deco),
 // and merges every device into one house. A device is closed on whichever router can keep it closed.
 import crypto from 'node:crypto';
@@ -23,7 +24,6 @@ const SHORT_MISS = new Set(['password', 'locked', 'newpassword']); // answers th
 const empty = v => v === undefined || v === null || v === '' || v === false || (typeof v === 'object' && !Object.values(v).some(x => !empty(x)));
 export const learn = (old = {}, now = {}) => { const r = { ...old }; for (const [k, v] of Object.entries(now)) { if (empty(v)) { r[k] ??= v; continue; } r[k] = v && typeof v === 'object' && !Array.isArray(v) && r[k] && typeof r[k] === 'object' ? learn(r[k], v) : v; } return r; };
 const fault = (code, message) => Object.assign(new Error(message || code), { code });
-const minutesUntilHour = (h, now = new Date()) => { const d = new Date(now); d.setHours(h, 0, 0, 0); if (d <= now) d.setDate(d.getDate() + 1); return Math.max(1, Math.round((d - now) / 60000)); };
 const subnet3 = ip => /^\d+\.\d+\.\d+\.\d+$/.test(ip || '') ? ip.split('.').slice(0, 3).join('.') : '';
 
 export class Home extends EventEmitter {
@@ -161,21 +161,39 @@ export class Home extends EventEmitter {
   }
 
   async retryNetwork() {
-    this.askedWhere = 0; this.lastTry = 0;
-    await this.#moved();
-    if (this.me) await this.refresh().catch(() => {});
+    this.lastTry = 0;
+    const present = await this.#moved(true);
+    if (present && this.anyReady) await this.refresh().catch(() => {});
     this.push();
-    return { ok: !!this.me, error: this.router.error || null };
+    // ok describes the local interface only. Router control requires a separate successful login.
+    return { ok: !!present, error: present ? (this.router.error || null) : 'nonet', controllerReady: !!present && this.anyReady };
   }
 
-  async #moved() {
-    if (Date.now() - (this.askedWhere || 0) < 15000) return; this.askedWhere = Date.now();
+  #moved(force = false) {
+    if (this.networkProbe) return this.networkProbe;
+    if (!force && Date.now() - (this.askedWhere || 0) < 15000) return Promise.resolve(!!this.me);
+    this.askedWhere = Date.now();
+    this.networkProbe = this.#checkInterface().finally(() => { this.networkProbe = null; });
+    return this.networkProbe;
+  }
+
+  async #checkInterface() {
     const now = await this.where().catch(() => null);
-    if (!now) { if (this.router.error !== 'nonet') { this.router.error = 'nonet'; this.push(); } return; }
+    if (!now) {
+      // Detach volatile observations and control handles; never erase saved household rules or holds.
+      const wasOnline = !!this.me || this.router.error !== 'nonet';
+      this.me = null; this.box = null; this.turn++; this.health = null;
+      this.live.clear(); this.blocked.clear(); this.nodes = []; this.confirmed.clear();
+      Object.assign(this.router, { found: false, ready: false, need: null, error: 'nonet', host: '', why: '', behind: false, doubleNat: false, canBlock: false });
+      this.#attachMesh(null);
+      if (wasOnline) this.push();
+      return false;
+    }
     const same = this.me && now.ip === this.me.ip && now.router === this.me.router;
-    if (same && this.router.error !== 'nonet' && ((this.box || this.meshBox) || Date.now() - (this.lastTry || 0) < 60000)) return;
+    if (same && this.router.error !== 'nonet' && ((this.box || this.meshBox) || Date.now() - (this.lastTry || 0) < 60000)) return true;
     this.lastTry = Date.now(); this.me = now; await this.#connect();
     if (!same) { this.emit('moved'); this.look(); }
+    return true;
   }
   // A router that was busy or restarting when we first asked gets asked again, and one that went missing is looked for again.
   async #resume() {
@@ -306,13 +324,14 @@ export class Home extends EventEmitter {
     const reading = this.reading ||= {}, jobs = [], once = (tag, box, job) => { if (reading[tag]?.box !== box) { const mine = reading[tag] = { box, done: job().finally(() => { if (reading[tag] === mine) delete reading[tag]; }) }; } jobs.push(reading[tag].done); };
     if (this.router.ready && this.box) {
       once('main', this.box, async () => {
+        const box = this.box, link = this.me;
         try {
-          const box = this.box, list = await box.clients();
+          const list = await box.clients();
           if (box !== this.box) return;
           const dt = this.last ? Math.min(90, (now - this.last) / 1000) : 0; this.last = now;
           if (!this.askedBlocked || now - this.askedBlocked > 20000) {
             try {
-              const turn = this.turn, b = await box.blocked(); if (turn === this.turn && !this.inFlightNet) { this.blocked = new Set(b.map(x => x.mac)); this.#sure(this.blocked); this.askedBlocked = now; }
+              const turn = this.turn, b = await box.blocked(); if (box !== this.box || link !== this.me) return; if (turn === this.turn && !this.inFlightNet) { this.blocked = new Set(b.map(x => x.mac)); this.#sure(this.blocked); this.askedBlocked = now; }
               b.forEach(x => { const k = this.keep.dev(x.mac); if (!k.first && !/^Unnamed /.test(x.name)) k.rn ||= x.name; else if (/^Unnamed /.test(k.rn || '')) k.rn = ''; k.rt ||= x.type; k.seen ||= now; });
               this.canBlock = true;
             } catch (e) { if (e.code === 'unsupported' || e.code === 'router') { this.canBlock = false; this.router.why = `block list: ${e.code} ${e.message}`; } else throw e; }
@@ -321,6 +340,7 @@ export class Home extends EventEmitter {
           this.router.error = null; this.router.missed = 0;
           if (box.lastMs != null) this.router.ms = box.lastMs;
         } catch (e) {
+          if (box !== this.box || link !== this.me) return;
           late(this.router, e, 'clients');
         }
       });
@@ -328,13 +348,14 @@ export class Home extends EventEmitter {
 
     if (this.mesh.ready && this.meshBox) {
       once('mesh', this.meshBox, async () => {
+        const box = this.meshBox, link = this.me;
         try {
-          const box = this.meshBox, list = await box.clients();
+          const list = await box.clients();
           if (box !== this.meshBox) return;
           const dt = this.meshLast ? Math.min(90, (now - this.meshLast) / 1000) : 0; this.meshLast = now;
           if (!this.meshAskedBlocked || now - this.meshAskedBlocked > 20000) {
             try {
-              const turn = this.turn, b = await box.blocked(); if (turn === this.turn && !this.inFlightNet) { this.meshBlocked = new Set(b.map(x => x.mac)); this.#sure(this.meshBlocked); this.meshAskedBlocked = now; }
+              const turn = this.turn, b = await box.blocked(); if (box !== this.meshBox || link !== this.me) return; if (turn === this.turn && !this.inFlightNet) { this.meshBlocked = new Set(b.map(x => x.mac)); this.#sure(this.meshBlocked); this.meshAskedBlocked = now; }
               b.forEach(x => { const k = this.keep.dev(x.mac); if (!k.first && !/^Unnamed /.test(x.name)) k.rn ||= x.name; k.rt ||= x.type; k.seen ||= now; k.via ||= 'mesh'; });
               this.meshCanBlock = true;
             } catch (e) { if (e.code === 'unsupported' || e.code === 'router') { this.meshCanBlock = false; this.mesh.why = `block list: ${e.code} ${e.message}`; } else throw e; }
@@ -343,6 +364,7 @@ export class Home extends EventEmitter {
           this.mesh.error = null; this.mesh.missed = 0;
           if (box.lastMs != null) this.mesh.ms = box.lastMs;
         } catch (e) {
+          if (box !== this.meshBox || link !== this.me) return;
           late(this.mesh, e, 'mesh clients');
         }
       });
@@ -990,38 +1012,52 @@ export class Home extends EventEmitter {
   }
 
   /* ---- one-tap scenes ---- */
+  #scenePlan(sc, askerId) {
+    const on = sc.mode === 'open', all = this.#all();
+    const ids = this.resolveTarget(sc.target, { includeProtected: on, excludeId: on ? null : askerId, includeOffline: on, recent: !on, from: all });
+    if (on && sc.target?.all) for (const m of [...this.blocked, ...this.meshBlocked]) if (!ids.includes(m) && !this.#fixed(m)) ids.push(m);
+    const candidates = new Set([...this.resolveTarget(sc.target, { includeProtected: true, includeOffline: true, from: all }), ...ids]);
+    const byId = new Map(all.map(d => [d.id,d]));
+    const rows = [...candidates].map(id => {
+      const d = byId.get(id) || {};
+      return { id, name: d.name, cut: this.isCut(id), canOpen: this.#isBlockedAnywhere(id) || this.keep.d.held[id],
+        until: this.keep.d.until[id], schedBy: this.keep.d.schedCut[id], guard: this.keep.d.devices[id]?.guardBlocked,
+        protected: d.protected, selfExcluded: id === askerId, pairedTv: d.power?.paired };
+    });
+    return planScene(sc,rows,ids,Date.now(),this.getNow());
+  }
+
+  previewScene(sceneId, { askerId = null } = {}) {
+    const sc = this.keep.d.scenes.find(s => s.id === sceneId);
+    if (!sc) throw fault('notfound');
+    const fresh = st => { const at = st === this.router ? this.last : this.meshLast; return st.ready && !st.error && !st.missed && !!at && Date.now() - at <= 120000; };
+    if (!this.me || !this.anyReady || [this.router,this.mesh].some(st => st.found && !fresh(st))) return { known:false, at:Date.now() };
+    return { known:true, at:Date.now(), ...this.#scenePlan(sc,askerId) };
+  }
+
   async runScene(sceneId, { askerId = null } = {}) {
     const sc = this.keep.d.scenes.find(s => s.id === sceneId);
     if (!sc) throw fault('notfound');
-    const on = sc.mode === 'open';
-    const ids = this.resolveTarget(sc.target, { includeProtected: on, excludeId: on ? null : askerId, includeOffline: on, recent: !on });
-    if (on && sc.target?.all) for (const m of [...this.blocked, ...this.meshBlocked]) if (!ids.includes(m) && !this.#fixed(m)) ids.push(m);
-    // Opening everything does not let in a stranger that was locked out. Closing leaves alone what is already closed for as long or longer.
-    const named = new Set((sc.target?.ids || []).map(mac)), end = on ? 0 : sc.untilHour != null ? minutesUntilHour(sc.untilHour, this.getNow()) : Number(sc.minutes) || 0;
-    const longer = id => { const u = this.keep.d.until[id]; return this.isCut(id) && !this.keep.d.schedCut[id] && (!u || (end > 0 && u >= Date.now() + end * 60000)); };
-    const alreadyCut = on ? [] : ids.filter(id => this.isCut(id));
-    const keptLonger = on ? [] : ids.filter(longer);
-    const filtered = ids.filter(id => on ? (this.#isBlockedAnywhere(id) || this.keep.d.held[id]) && (!this.keep.d.devices[id]?.guardBlocked || named.has(id)) : !longer(id));
-    const newlyChanged = on ? filtered : filtered.filter(id => !this.isCut(id));
+    if (!this.anyReady) throw fault(this.router.error === 'nonet' ? 'nonet' : 'password');
+    const { on, minutes, targets: filtered, newly, already, kept } = this.#scenePlan(sc,askerId);
     if (!filtered.length) {
       this.activeScene = sc.id; this.push();
-      return { ids: [], count: 0, newlyClosed: 0, alreadyClosed: alreadyCut.length, keptLonger: keptLonger.length, already: true };
+      return { ids: [], count: 0, newlyClosed: 0, alreadyClosed: already, keptLonger: kept, already: true };
     }
-    const minutes = !on ? (sc.untilHour != null ? minutesUntilHour(sc.untilHour, this.getNow()) : (Number(sc.minutes) || 0)) : 0;
     const label = Array.isArray(sc.name) ? sc.name[0] : sc.name;
     const actionId = 'act-' + crypto.randomBytes(6).toString('hex');
     const res = (!on && sc.shutTvs) ? await this.close(filtered, minutes, { source: 'scene', label, skipLog: true, actionId }) : await this.net(filtered, on, minutes, { source: 'scene', label, skipLog: true, actionId });
     this.activeScene = sc.id;
     const sn = Array.isArray(sc.name) ? sc.name : [sc.name, sc.name];
-    const logEl = !on && alreadyCut.length && newlyChanged.length
-      ? `Σενάριο «${sn[0]}» (${newlyChanged.length} νέες, ${alreadyCut.length} ήδη σε παύση)`
+    const logEl = !on && already && newly
+      ? `Σενάριο «${sn[0]}» (${newly} νέες, ${already} ήδη σε παύση)`
       : `Σενάριο «${sn[0]}» (${filtered.length} συσκευές)`;
-    const logEn = !on && alreadyCut.length && newlyChanged.length
-      ? `Scene “${sn[1]}” (${newlyChanged.length} new, ${alreadyCut.length} already paused)`
+    const logEn = !on && already && newly
+      ? `Scene “${sn[1]}” (${newly} new, ${already} already paused)`
       : `Scene “${sn[1]}” (${filtered.length} devices)`;
     this.log('scene', logEl, logEn, { ids: filtered, sceneId: sc.id });
     this.push();
-    return { ids: filtered, count: filtered.length, newlyClosed: on ? 0 : newlyChanged.length, alreadyClosed: alreadyCut.length, keptLonger: keptLonger.length, on, minutes, actionId: res.actionId, revs: res.revs };
+    return { ids: filtered, count: filtered.length, newlyClosed: on ? 0 : newly, alreadyClosed: already, keptLonger: kept, on, minutes, actionId: res.actionId, revs: res.revs };
   }
 
   saveScene(data) {

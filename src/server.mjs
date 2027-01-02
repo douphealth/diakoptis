@@ -97,6 +97,7 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
     forgetDevice: b => home.forgetDevice(b.id),
     ackNew: b => home.ackNew(b.id || '*', !!b.allow),
     cutMeshGateway: b => home.cutMeshGateway(!!b.on, Number(b.minutes) || 0),
+    previewScene: (b, local, ip) => home.previewScene(b.id, { askerId: local ? null : home.view(ip).mine }),
     runScene: (b, local, ip) => {
       const mine = home.view(ip).mine;
       return home.runScene(b.id, { askerId: local ? null : mine });

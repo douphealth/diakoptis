@@ -452,6 +452,33 @@ async function plan(s) {
   } catch (e) { say(wrong(e)); return false; }
 }
 
+// A distinct, read-only path. Closing the sheet never executes it; running always recomputes.
+async function previewScene(id) {
+  const sc = view?.scenes.find(s => s.id === id); if (!sc) return;
+  const w = pair => esc(t(pair));
+  show(`<header class="plain"><div><small>${w(['Προεπισκόπηση σεναρίου','Scene rehearsal'])}</small><h2>${esc(t(sc.name))}</h2></div>${xBtn()}</header><div id="scene-proof" aria-live="polite">${w(['Έλεγχος…','Checking…'])}</div>`);
+  const box = $('#scene-proof');
+  let r; try { r = await wire.act('previewScene',{ id }); } catch { r = null; }
+  if (!box.isConnected || !sheet.open) return;
+  const rows = r?.rows || [], labels = {
+    pause:['Θα ζητηθεί παύση','Will request a pause'], open:['Θα ζητηθεί επαναφορά','Will request a resume'],
+    update:['Αλλαγή υπάρχουσας παύσης','Existing pause would change'], longer:['Διατηρείται η μεγαλύτερη παύση','Longer or indefinite pause stays'],
+    protected:['Προστατευμένη · καμία αλλαγή','Protected · no change'], controller:['Η συσκευή σου · καμία αλλαγή','Your controller · no change'],
+    outside:['Εκτός εμβέλειας του σεναρίου','Not currently eligible'], guard:['Παραμένει αποκλεισμένη','Security block stays'], unchanged:['Καμία αλλαγή','No change']
+  };
+  const desc = view.demo ? ['Εικονικό σπίτι · καμία εντολή στο Wi-Fi σου.', 'Sample house · no command goes to your Wi-Fi.']
+    : ['Τοπική εκτίμηση από την τελευταία ανάγνωση. Δεν στάλθηκε καμία εντολή.', 'Local forecast from the last reading. No command was sent.'];
+  box.innerHTML = `<p class="proof-label">${w(desc)}</p>` + (!r?.known
+    ? `<p>${w(['Δεν υπάρχει πρόσφατη, πλήρης εικόνα του router. Δεν μπορούμε να προβλέψουμε ποιες συσκευές θα αλλάξουν.', 'No recent, complete router reading. The affected devices are unknown.'])}</p>`
+    : `<p><b>${w(['Αν το εκτελέσεις τώρα','If you run it now'])}</b> · ${r.targets.length} ${w(['για αλλαγή','targeted'])}</p>
+    ${!r.on && r.until && r.targets.length ? `<p>${w(['Λήξη χρονομέτρου','Scene timer ends'])}: <b>${esc(clock(r.until))}</b>. ${w(['Άλλο πρόγραμμα μπορεί να κρατήσει μια συσκευή σε παύση.', 'Another rule can keep a device paused.'])}</p>` : ''}
+    <ul class="proof-list">${rows.map(d=>`<li><strong>${esc(t(d.name))}</strong><span>${w(labels[d.reason] || labels.outside)}${d.scheduled ? ' · '+w(['υπάρχει ενεργό πρόγραμμα','scheduled pause in effect']) : ''}${d.tv && ['pause','update'].includes(d.reason) ? ' · '+w(['αίτημα σβησίματος TV','TV power-off request']) : ''}</span></li>`).join('')}</ul>
+    ${!rows.length ? `<p>${w(['Δεν ταιριάζουν γνωστές συσκευές.', 'No known matching devices.'])}</p>` : ''}`) +
+    `<p>${w(['Όταν εκτελέσεις το σενάριο, οι κανόνες θα ελεγχθούν ξανά.', 'Running the scene later rechecks the rules.'])}</p>
+    <button type="button" class="mini-btn" data-scene-preview="${esc(id)}">${w(['Επανέλεγχος','Check again'])}</button>
+    <button type="button" class="mini-btn" data-x>${w(['Επιστροφή χωρίς αλλαγές','Back without changes'])}</button>`;
+}
+
 async function runScene(id) {
   if (!ready()) { gate(); return; }
   const sc = view.scenes.find(s => s.id === id);
@@ -798,7 +825,10 @@ function paintNow() {
 
   // One-tap scenes
   const scenes = v.scenes || [];
-  put1($('#scenes'), whole && scenes.length ? `<div class="sec-head"><h2>${esc(t(['Με ένα πάτημα', 'One-tap scenes']))}</h2><button class="sec-add" type="button" data-scene-new>${I.plus} ${esc(t(['Νέο κουμπί', 'New button']))}</button></div><div class="scenes-grid">${scenes.map(sc => `<div class="scene-btn sc-${esc(sc.color || 'brick')} ${v.activeScene === sc.id ? 'is-active' : ''}" role="button" tabindex="0" title="${esc(sc.desc ? t(sc.desc) : t(sc.name))}" data-scene="${esc(sc.id)}"><span class="sc-ico">${ico(sc.icon)}</span><span><b>${esc(t(sc.name))}</b><small>${esc(sceneTime(sc))}</small></span><button class="sc-edit" type="button" data-scene-edit="${esc(sc.id)}" aria-label="${esc(t(['Επεξεργασία', 'Edit']))}">${I.edit}</button></div>`).join('')}</div>` : '');
+  put1($('#scenes'), whole && scenes.length ? `<div class="sec-head"><h2>${esc(t(['Με ένα πάτημα', 'One-tap scenes']))}</h2><button class="sec-add" type="button" data-scene-new>${I.plus} ${esc(t(['Νέο κουμπί', 'New button']))}</button></div><div class="scenes-grid">${scenes.map(sc => `<article class="scene-btn sc-${esc(sc.color || 'brick')} ${v.activeScene === sc.id ? 'is-active' : ''}">
+    <button class="scene-run" type="button" data-scene="${esc(sc.id)}" aria-label="${esc(t(['Εκτέλεση: ', 'Run: '])+t(sc.name))}" title="${esc(sc.desc ? t(sc.desc) : t(sc.name))}"><span class="sc-ico">${ico(sc.icon)}</span><span><b>${esc(t(sc.name))}</b><small>${esc(sceneTime(sc))}</small></span></button>
+    <button class="sc-edit" type="button" data-scene-edit="${esc(sc.id)}" aria-label="${esc(t(['Επεξεργασία: ', 'Edit: '])+t(sc.name))}">${I.edit}</button>
+    <button class="sc-rehearse" type="button" data-scene-preview="${esc(sc.id)}" aria-label="${esc(t(['Προεπισκόπηση: ', 'Preview: '])+t(sc.name))}">${esc(t(['Προεπισκόπηση', 'Preview']))} <span aria-hidden="true">→</span></button></article>`).join('')}</div>` : '');
 
   // Quick Category Switches
   const G = [
@@ -1488,6 +1518,8 @@ document.addEventListener('click', async e => {
   // Scene card click (unless edit button clicked)
   const scEdit = e.target.closest('[data-scene-edit]');
   if (scEdit) { e.stopPropagation(); return sceneModal(scEdit.dataset.sceneEdit); }
+  const rehearsal = e.target.closest('[data-scene-preview]');
+  if (rehearsal) return previewScene(rehearsal.dataset.scenePreview);
   const scBtn = e.target.closest('[data-scene]');
   if (scBtn) return runScene(scBtn.dataset.scene);
 
@@ -1667,9 +1699,6 @@ document.addEventListener('keydown', e => {
     el.hidden = true;
     if (wasInside) restoreFocus(el.__backEl, el.__backSel);
     return;
-  }
-  if ((e.key === 'Enter' || e.key === ' ') && e.target?.matches?.('[data-scene]')) {
-    e.preventDefault(); runScene(e.target.dataset.scene); return;
   }
   if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyK' || e.key.toLowerCase() === 'k') && !sheet.open && !$('#order').hidden) { e.preventDefault(); if (activeTab !== 'home') tabTo('home'); order.focus(); return; }
   if (e.key === '/' && !sheet.open && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) {

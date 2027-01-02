@@ -1,3 +1,4 @@
+import { planScene } from './scene-plan.js';
 // An invented house, for trying the remote without a router. Two routers, a Speedport and a Deco, as in many real homes.
 import { dayKey, weekday } from './days.js';
 import { cleanRooms, firstRooms, placeOf, shown } from './rooms.js';
@@ -111,6 +112,13 @@ export class Demo {
   }
 
   #set(p, w) { return p.limit.days ? p.limit.days[w] : [0, 6].includes(w) ? p.limit.weekend : p.limit.week; }
+  #scenePlan(sc, now) {
+    const on = sc.mode === 'open';
+    const rows = this.#resolveTarget(sc.target, { includeProtected:true, includeOffline:true }).filter(d=>!d.fixed && d.kind!=='router' && !d.behind)
+      .map(d=>({ id:d.id, name:d.name, cut:d.blocked, canOpen:d.blocked, until:d.until, schedBy:d.schedBy, guard:d.guardBlocked, protected:d.protected, pairedTv:d.power?.paired }));
+    const ids = this.#resolveTarget(sc.target, { includeProtected:on, includeOffline:on }).map(d=>d.id);
+    return planScene(sc,rows,ids,now,new Date(now));
+  }
   #limit(p) { if (!p.limit?.on) return null; const m = this.#set(p, weekday(this.getNow().getTime())); return m >= 1440 ? null : m; }
   #time(p) { const limit = this.#limit(p), used = this.used[p.id] || 0, bonus = this.bonus[p.id] || 0, free = !!this.free[p.id], left = limit === null || free ? null : Math.max(0, limit + bonus - used); return { used: Math.floor(used), limit, bonus, free, left: left === null ? null : Math.ceil(left), out: left !== null && left <= 0, active: this.d.some(d => d.owner === p.id && d.online && !d.blocked && d.down > 6), pass: 0 }; }
   #week(p) { const now = this.getNow().getTime(), old = this.past[p.id] || [], days = Array.from({ length: 7 }, (_, i) => { const t = now - (6 - i) * DAY, w = weekday(t); return { day: dayKey(t), w, min: i === 6 ? Math.floor(this.used[p.id] || 0) : old[w] || 0, limit: p.limit?.on ? this.#set(p, w) : null, known: i === 6 || !!old.length }; }), sum = days.reduce((s, d) => s + d.min, 0); return { days, prev: old.length ? Math.round(sum * 1.14) : null, top: this.d.filter(d => d.owner === p.id).map((d, i) => ({ id: d.id, min: Math.round(sum * [.58, .37][i] || 0) })).filter(x => x.min).slice(0, 3) }; }
@@ -303,22 +311,17 @@ export class Demo {
       }
       const stamped = changed.length ? this.#stamp(changed) : { actionId: '', revs: {} };
       this.tick(); return { ok: true, ids: changed.map(d => d.id), actionId: stamped.actionId, revs: stamped.revs };
-    } else if (a === 'runScene') {
+    } else if (a === 'runScene' || a === 'previewScene') {
       const sc = this.scenes.find(s => s.id === b.id);
       if (!sc) throw { error: 'failed' };
-      const on = sc.mode === 'open';
-      const mins = !on ? (sc.untilHour != null ? minutesUntilHour(sc.untilHour, this.getNow()) : Number(sc.minutes) || 0) : 0;
-      const end = !on && mins ? now + mins * 60000 : 0;
-      const named = new Set(sc.target?.ids || []);
-      const longer = d => d.blocked && !d.schedBy && (!d.until || (end > 0 && d.until >= end));
-      const pool = this.#resolveTarget(sc.target, { includeProtected: on, includeOffline: on });
-      const alreadyCut = on ? [] : pool.filter(d => d.blocked);
-      const keptLonger = on ? [] : pool.filter(longer);
-      const targets = pool.filter(d => on ? d.blocked && (!d.guardBlocked || named.has(d.id)) : !longer(d));
-      const newlyChanged = on ? targets : targets.filter(d => !d.blocked);
+      const result = this.#scenePlan(sc,now);
+      if (a === 'previewScene') return { known:true, at:now, ...result };
+      const { on, minutes:mins, already, kept, newly } = result;
+      const byId = new Map(this.d.map(d=>[d.id,d]));
+      const targets = result.targets.map(id=>byId.get(id));
       if (!targets.length) {
         this.activeScene = sc.id; this.tick();
-        return { ids: [], count: 0, newlyClosed: 0, alreadyClosed: alreadyCut.length, keptLonger: keptLonger.length, already: true };
+        return { ids: [], count: 0, newlyClosed: 0, alreadyClosed: already, keptLonger: kept, already: true };
       }
       for (const d of targets) {
         if (!on && sc.shutTvs && d.power) d.power.state = 'off';
@@ -328,15 +331,15 @@ export class Demo {
       }
       const stamped = this.#stamp(targets);
       this.activeScene = sc.id;
-      const logEl = !on && alreadyCut.length && newlyChanged.length
-        ? `Σενάριο «${sc.name[0]}» (${newlyChanged.length} νέες, ${alreadyCut.length} ήδη σε παύση)`
+      const logEl = !on && already && newly
+        ? `Σενάριο «${sc.name[0]}» (${newly} νέες, ${already} ήδη σε παύση)`
         : `Σενάριο «${sc.name[0]}» (${targets.length})`;
-      const logEn = !on && alreadyCut.length && newlyChanged.length
-        ? `Scene “${sc.name[1]}” (${newlyChanged.length} new, ${alreadyCut.length} already paused)`
+      const logEn = !on && already && newly
+        ? `Scene “${sc.name[1]}” (${newly} new, ${already} already paused)`
         : `Scene “${sc.name[1]}” (${targets.length})`;
       this.#addLog('scene', logEl, logEn, targets.map(d => d.id));
       this.tick();
-      return { ids: targets.map(d => d.id), count: targets.length, newlyClosed: on ? 0 : newlyChanged.length, alreadyClosed: alreadyCut.length, keptLonger: keptLonger.length, on, minutes: mins, actionId: stamped.actionId, revs: stamped.revs };
+      return { ids: targets.map(d => d.id), count: targets.length, newlyClosed: on ? 0 : newly, alreadyClosed: already, keptLonger: kept, on, minutes: mins, actionId: stamped.actionId, revs: stamped.revs };
     } else if (a === 'giveTime' || a === 'answerAsk') {
       const q = a === 'answerAsk' && this.asks.find(x => x.id === b.id), p = this.people.find(x => x.id === (q ? q.pid : b.id)), n = Number(b.minutes) || q?.minutes || 30, before = this.bonus[p?.id] || 0;
       if (a === 'answerAsk' && !q) { const done = this.grants.find(g => g.askId === b.id && !g.revoked); if (done) return { grantId: done.id, before: done.before, repeated: true }; }
