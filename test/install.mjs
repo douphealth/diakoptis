@@ -18,7 +18,7 @@ const run = (f, a, env) => new Promise(k => { let out = '', err = ''; const p = 
 const DOORS = await Promise.all([0, 1, 2].map(() => new Promise(ok => { const n = net.createServer().listen(0, '127.0.0.1', () => { const { port } = n.address(); setTimeout(() => n.close(() => ok(port)), 50); }); })));
 function story(name, port) {
   const at = path.join(tmp, name), from = path.join(at, 'Λήψεις'), to = path.join(at, 'Πρόγραμμα'), icons = path.join(at, 'icons'), env = { PORT: String(port), HOME_REMOTE_DATA: path.join(at, 'data'), TEMP: at, TMP: at };
-  for (const d of [from, to, icons]) fs.mkdirSync(d, { recursive: true }); for (const p of PARTS) for (const d of [from, to]) fs.cpSync(path.join(root, p), path.join(d, p), { recursive: true });
+  for (const d of [from, to, icons]) fs.mkdirSync(d, { recursive: true }); for (const p of PARTS) for (const d of [from, to]) fs.cpSync(path.join(root, p), path.join(d, p), { recursive: true, filter: () => true });
   const pj = path.join(from, 'package.json'); fs.writeFileSync(pj, fs.readFileSync(pj, 'utf8').replace(`"version": "${V}"`, `"version": "${NEW}"`));
   return { at, from, to, env, icons, server: path.join(from, 'src', 'server.mjs'), old: path.join(to, '.old'),
     install: (dir, ...more) => run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(from, 'windows', 'start.ps1'), '-To', dir, '-Icons', icons, ...more], env),
