@@ -28,7 +28,7 @@ await p.setViewport({ width: 390, height: 844, deviceScaleFactor: 1 }); await p.
   is('router checker honestly explains unsupported provider box', /Deco/.test(await p.$eval('#rCheckOut', e => e.textContent)));
 }
 await p.goto(base + 'demo/', { waitUntil: 'networkidle0' }); is('the remote opens with its invented house', await p.$$eval('#house [data-id]', e => e.length > 6)); const z = await fetch(base + 'download/diakoptis-windows.zip'); is('the download is there', [z.status, (await z.arrayBuffer()).byteLength > 1e5], [200, true]);
-is('demo banner unmistakably marks simulated data', /Εικονικό σπίτι \(Demo\)/.test(await p.$eval('#demoBanner', e => e.textContent)));
+is('demo banner unmistakably marks simulated data', /Εικονικό σπίτι \(Demo\)|Sample house \(Demo\)/.test(await p.$eval('#demoBanner', e => e.textContent)));
 is('Now / Next / Family strip is shown on Home', await p.$$eval('.now-strip .ns-item', l => l.length), 3);
 { // Live Study 2->5 paused: pause 2 study targets (if not already paused by night schedule), verify pause-reason badges, then run Study and confirm honest toast "3 νέες · 2 ήδη σε παύση".
   await p.evaluate(() => document.querySelector('#nav [data-tab="devices"]').click()); await wait(300);
@@ -42,7 +42,7 @@ is('Now / Next / Family strip is shown on Home', await p.$$eval('.now-strip .ns-
   await p.waitForSelector('#toast:not([hidden])', { visible: true });
   await wait(350);
   const tMsg = await p.$eval('#toast', e => e.textContent);
-  is('Study 2->5 toast reports 3 new and 2 already paused', /3 νέες.*2 ήδη σε παύση/.test(tMsg), true);
+  is('Study 2->5 toast reports 3 new and 2 already paused', /3 νέες.*2 ήδη σε παύση|3 new.*2 already paused/.test(tMsg), true);
   await p.evaluate(() => document.querySelector('#toast .undo')?.click()); await wait(350);
   await p.evaluate(() => document.querySelector('#nav [data-tab="schedules"]').click()); await wait(300);
   is('Schedules tab renders shared Weekly Family Rhythm calendar', await p.evaluate(() => !!document.querySelector('.rhythm-card .rhy-grid') && document.querySelectorAll('.rhy-row').length === 7), true);
