@@ -34,4 +34,5 @@ jobs:
         with:
           node-version: 22
       - name: Run full test suite including Windows installer, consent & ZIP verification
+        shell: cmd
         run: npm test
