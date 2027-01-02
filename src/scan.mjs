@@ -21,9 +21,17 @@ export function tcpPing(host, port, ms = 2000) {
   });
 }
 
+// Safe wrapper: sandboxed or restricted environments may throw on os.networkInterfaces().
+export function safeNetworkInterfaces(reader = os.networkInterfaces) {
+  try { return reader() || {}; } catch { return null; }
+}
+
 // The home address of this computer and the router, also when a VPN is on.
-export async function whereAmI() {
-  const own = Object.entries(os.networkInterfaces()).flatMap(([n, l]) => (l || []).filter(a => a.family === 'IPv4' && !a.internal && isHome(a.address)).map(a => ({ ...a, card: n })));
+export async function whereAmI({ interfaces = os.networkInterfaces } = {}) {
+  const raw = safeNetworkInterfaces(interfaces);
+  if (!raw) return null;
+  const own = Object.entries(raw).flatMap(([n, l]) => (l || []).filter(a => a.family === 'IPv4' && !a.internal && isHome(a.address)).map(a => ({ ...a, card: n })));
+  if (!own.length) return null;
   let ways = [];
   if (process.platform === 'win32') ways = [...(await run('route', ['print', '-4', '0.0.0.0'])).matchAll(/^\s*0\.0\.0\.0\s+0\.0\.0\.0\s+(\d+\.\d+\.\d+\.\d+)\s+(\d+\.\d+\.\d+\.\d+)(?:\s+(\d+))?/gm)].sort((a, b) => (Number(a[3]) || 9999) - (Number(b[3]) || 9999)).map(m => [m[1], m[2]]);
   else { const t = await run(process.platform === 'darwin' ? 'route' : 'ip', process.platform === 'darwin' ? ['-n', 'get', 'default'] : ['-4', 'route', 'show', 'default']), g = /(?:gateway:|via)\s*(\d+\.\d+\.\d+\.\d+)/.exec(t); if (g) ways = [[g[1], '']]; }

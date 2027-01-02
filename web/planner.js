@@ -137,5 +137,43 @@ export function makePlanner({ t, esc, lang, view, I, show, xBtn, wire, say, wron
       } catch (x) { submit.disabled = false; say(wrong(x)); }
     };
   }
-  return { card, edit };
+  function rhythm(schedules, devices) {
+    const active = (schedules || []).filter(s => s.enabled && parseHHMM(s.start) != null && parseHHMM(s.end) != null && s.start !== s.end);
+    const prot = (devices || []).filter(d => d.protected && !d.twin && d.kind !== 'router' && !d.fixed);
+    if (!active.length && !prot.length) return '';
+    const colors = ['c0', 'c1', 'c2', 'c3'];
+    const conflicts = [];
+    for (let i = 0; i < active.length; i++) {
+      const aIds = new Set(affected(active[i].target, devices).map(d => d.id));
+      for (let j = i + 1; j < active.length; j++) {
+        if (!overlaps(active[i], active[j])) continue;
+        const shared = affected(active[j].target, devices).filter(d => aIds.has(d.id));
+        if (shared.length) conflicts.push([active[i].name, active[j].name, shared.length]);
+      }
+    }
+    const barsFor = dayIdx => {
+      const segs = [];
+      active.forEach((s, idx) => {
+        const a = parseHHMM(s.start), b = parseHHMM(s.end), cls = colors[idx % colors.length];
+        const prev = (dayIdx + 6) % 7;
+        if (a < b) {
+          if (s.days.includes(dayIdx)) segs.push(`<i class="${cls}" style="left:${(a / 14.4).toFixed(2)}%;width:${((b - a) / 14.4).toFixed(2)}%" title="${esc(`${s.name}: ${s.start}–${s.end}`)}"></i>`);
+        } else {
+          if (s.days.includes(dayIdx)) segs.push(`<i class="${cls}" style="left:${(a / 14.4).toFixed(2)}%;width:${((1440 - a) / 14.4).toFixed(2)}%" title="${esc(`${s.name}: ${s.start}–24:00`)}"></i>`);
+          if (s.days.includes(prev)) segs.push(`<i class="${cls}" style="left:0%;width:${(b / 14.4).toFixed(2)}%" title="${esc(`${s.name}: 00:00–${s.end}`)}"></i>`);
+        }
+      });
+      return segs.join('');
+    };
+    const legend = active.map((s, idx) => `<span class="rhy-leg"><i class="${colors[idx % colors.length]}"></i>${esc(s.name)} <small>${esc(s.start)}–${esc(s.end)}</small></span>`).join('');
+    const protText = prot.length ? `<div class="rhy-prot">${I.shield}<span>${words(['Προστατευμένες (μένουν ανοιχτές): ', 'Protected (stay online): '])}<b>${esc(prot.slice(0, 4).map(d => t(d.name)).join(', ') + (prot.length > 4 ? ` +${prot.length - 4}` : ''))}</b></span></div>` : '';
+    const conflictText = conflicts.length ? `<div class="rhy-warn" role="status">${I.alert}<span>${esc(conflicts.map(([a, b, n]) => t([`Σύμπτωση «${a}» & «${b}» (${n === 1 ? '1 κοινή συσκευή' : `${n} κοινές συσκευές`} μένουν σε παύση όσο ισχύει κάποιο από τα δύο).`, `Overlap “${a}” & “${b}” (${n === 1 ? '1 shared device stays' : `${n} shared devices stay`} paused while either applies).`])).join(' '))}</span></div>` : '';
+    return `<section class="rhythm-card" aria-label="${words(['Εβδομαδιαίος ρυθμός οικογένειας', 'Weekly family rhythm'])}">
+      <div class="rhy-head"><b>${words(['Εβδομαδιαίος ρυθμός οικογένειας', 'Weekly family rhythm'])}</b><span>${words(['00:00 – 24:00', '00:00 – 24:00'])}</span></div>
+      ${active.length ? `<div class="rhy-grid">${DAY_ORDER.map(d => `<div class="rhy-row"><span class="rhy-day">${words(DAYS[d])}</span><div class="rhy-track">${barsFor(d)}</div></div>`).join('')}</div><div class="rhy-axis"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div><div class="rhy-legs">${legend}</div>` : ''}
+      ${conflictText}${protText}
+    </section>`;
+  }
+
+  return { card, edit, rhythm };
 }

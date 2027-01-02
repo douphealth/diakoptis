@@ -43,7 +43,7 @@ const RELAY = (() => { const own = process.env.HOME_RELAY; if (own) return own =
 const same = (a, b) => { const x = Buffer.from(String(a || '')), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
 // The owner's own private network (Tailscale). Only its adapter counts: the same addresses are also used by some internet providers.
-const tailnet = () => Object.entries(os.networkInterfaces()).filter(([n]) => /tailscale/i.test(n)).flatMap(([, l]) => l).find(a => a.family === 'IPv4' && /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(a.address))?.address || '';
+const tailnet = () => { try { return Object.entries(os.networkInterfaces()).filter(([n]) => /tailscale/i.test(n)).flatMap(([, l]) => l).find(a => a.family === 'IPv4' && /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(a.address))?.address || ''; } catch { return ''; } };
 
 export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null, notes = null, updates = null, measure = undefined, relay = RELAY, Socket = undefined, firstWait = undefined, filter = filterReport, far = tailnet, lan = () => home.me?.ip } = {}) {
   const streams = new Set(); let phone = null, away = null, withWindows = null, cachedBase = null;
@@ -143,6 +143,7 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
     push: async (b, local) => { requireLocal(local); const r = notes.setPhone(!!b.on, !!b.fresh); home.push(); return r; },
     pushTest: async (b, local) => { requireLocal(local); return notes.post(keep.d.prefs.lang === 'en' ? 'It works. This is how messages from home will look.' : 'Λειτουργεί. Έτσι θα έρχονται τα μηνύματα από το σπίτι.'); },
     look: () => { home.look(); return true; },
+    retryNet: () => home.retryNetwork(),
     health: () => home.healthCheck(),
     startSpeed: () => speed.start(),
     stopSpeed: () => speed.stop(),

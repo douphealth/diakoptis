@@ -85,3 +85,15 @@ html{scroll-behavior:smooth;scroll-padding-top:76px}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 
 .s-more{display:inline-flex;align-items:center;min-height:44px;font-weight:700}
+.s-check{margin-top:20px;padding:18px;border-radius:20px;background:#0c1a3048;display:grid;gap:12px}
+.s-check label{font-size:17px;font-weight:700}
+.s-check-row input{width:100%;max-width:520px;min-height:48px;padding:0 16px;border-radius:14px;border:2px solid #ffffff30;background:#0c1a3070;color:#fff8e8;font:600 16px/1.2 inherit}
+.s-check-row input::placeholder{color:#fff8e899}
+.s-check-chips{display:flex;flex-wrap:wrap;gap:8px}
+.s-check-chips button{min-height:44px;padding:0 14px;border-radius:12px;border:1px solid #ffffff35;background:#0c1a3055;color:#fff8e8;font:650 14px/1.2 inherit;cursor:pointer}
+.s-check-chips button:hover{background:#ffffff24}
+.s-check-out{margin:0;padding:12px 14px;border-radius:14px;background:#0c1a3060;font-size:15.5px;line-height:1.4;font-weight:600}
+.s-check-out.is-ok{background:#ffc25c;color:#2b1d14}
+.s-check-out.is-try{background:#ffffff22;color:#fff8e8}
+.s-check-out.is-no{background:#0c1a3088;color:#ffd2a6}
+.s-hw-note{color:#fff8e8d4;max-width:78ch}

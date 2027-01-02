@@ -1,4 +1,8 @@
 {
+  "2.5.0": [
+    "Ακριβέστερα μηνύματα σκηνών (πόσες συσκευές έκλεισαν νέες vs ήδη σε παύση), ασφαλής λειτουργία όταν δεν υπάρχουν διαθέσιμες διεπαφές δικτύου + Retry, εβδομαδιαίο ημερολόγιο Family Rhythm με έλεγχο συγκρούσεων, σαφείς ενδείξεις αιτίας παύσης (Χειροκίνητα / Πρόγραμμα / Όριο), κάρτα δυνατοτήτων router, ξεκάθαρη σήμανση Demo και διαδραστικός έλεγχος συμβατότητας router.",
+    "Honest scene cut counts (newly paused vs already paused), graceful network-unavailable mode with retry, shared weekly Family Rhythm calendar with overlap checks, clear pause-reason badges (Manual / Schedule / Time limit), router capabilities card, unmistakable Demo banner and interactive router compatibility checker."
+  ],
   "2.4.0": [
     "Πλήρης συμβατότητα με antivirus (χωρίς PowerShell, cmd.exe, rundll32, reg.exe ή μεταγλώττιση C# κατά τη λειτουργία): ειδοποιήσεις υπολογιστή native μέσα από τον browser, κρυπτογραφημένη αποθήκευση κωδικών σε καθαρό Node.js (AES-256-GCM), καθαρές συντομεύσεις Windows και πιο ήπια αναγνώριση δικτύου.",
     "Full antivirus-friendly architecture (zero PowerShell, cmd.exe, rundll32, reg.exe or C# compilation at runtime): browser-native desktop notifications, pure-Node AES-256-GCM password vault, pure-JS Windows shortcuts and gentler local network discovery."

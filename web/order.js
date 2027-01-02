@@ -1,5 +1,6 @@
 // The line where one writes what one wants. It shows what it understood before anything happens.
 import { flat, ideas, read } from './say.js';
+import { affected, overlaps } from './planner.js';
 
 const DAYS = [['Κυρ', 'Sun'], ['Δευ', 'Mon'], ['Τρί', 'Tue'], ['Τετ', 'Wed'], ['Πέμ', 'Thu'], ['Παρ', 'Fri'], ['Σάβ', 'Sat']];
 export function makeOrder(x) {
@@ -33,15 +34,37 @@ export function makeOrder(x) {
       const l = real(r, r.on !== false), kept = r.on === false ? r.ids.length - l.length : 0, name = r.ids.length === 1 ? t(dev(r.ids[0])?.name || r.label) : t(r.label);
       if (r.on === null) return act(I.devices, name, [r.ids.length > 1 ? shown(l) : '', r.minutes ? long(r.minutes) : ''].filter(Boolean).join(' · '), (r.minutes && r.person?.limit?.on ? b('give', ['Δώσε', 'Give'], 'mint') : '') + b('open', r.minutes ? ['Άνοιξε για τόσο', 'Open for that long'] : ['Άνοιξε', 'Open'], r.minutes && r.person?.limit?.on ? '' : 'mint') + b('close', r.minutes ? ['Κλείσε για τόσο', 'Close for that long'] : ['Κλείσε', 'Close'], 'brick'));
       if (!l.length) return note(r.on ? ['Είναι ήδη ανοιχτά.', 'Already open.'] : r.ids.length === 1 && r.ids[0] === x.view().mine ? ['Αυτή είναι η συσκευή που κρατάς. Αν κλείσει, δεν θα μπορείς να την ανοίξεις από εδώ.', 'This is the device in your hand. If it closes, you could not open it again from here.'] : ['Αυτές είναι προστατευμένες και μένουν ανοιχτές. Γράψε το όνομα της μίας που θέλεις.', 'These are protected and stay on. Write the name of the one you mean.']);
-      const who = [r.ids.length > 1 ? shown(l) : '', kept ? t([kept === 1 ? '1 μένει ανοιχτή' : `${kept} μένουν ανοιχτές`, kept === 1 ? '1 stays on' : `${kept} stay on`]) : ''];
+      const already = r.on === false ? l.filter(d => d.blocked).length : 0, newly = r.on === false ? l.length - already : l.length;
+      const who = [
+        r.ids.length > 1 ? (r.on === false && already ? t([`${newly} νέες · ${already} ήδη σε παύση`, `${newly} new · ${already} already paused`]) : shown(l)) : '',
+        kept ? t([kept === 1 ? '1 προστατευμένη μένει ανοιχτή' : `${kept} προστατευμένες μένουν ανοιχτές`, kept === 1 ? '1 protected stays on' : `${kept} protected stay on`]) : '',
+      ];
       const time = r.on ? (r.wait ? t([`σε ${long(r.wait)}, ${when(r.begin)}`, `in ${long(r.wait)}, ${when(r.begin)}`]) : r.minutes ? t([`${long(r.minutes)}, κλείνει πάλι ${when(r.at)}`, `${long(r.minutes)}, closes again ${when(r.at)}`]) : '')
         : r.wait ? [t([`σε ${long(r.wait)}, ${when(r.begin)}`, `in ${long(r.wait)}, ${when(r.begin)}`]), r.minutes ? t([`ανοίγει ${when(r.at)}`, `opens ${when(r.at)}`]) : ''].filter(Boolean).join(' · ') : r.minutes ? t([`${long(r.minutes)}, ανοίγει ${when(r.at)}`, `${long(r.minutes)}, opens ${when(r.at)}`]) : t(['μέχρι να το ανοίξεις', 'until you open it']);
       return act(r.wait || (r.on && r.minutes) ? I.clock : r.on ? I.wifi : I.lock, t(r.on ? [`Ανοίγω: ${name}`, `Open: ${name}`] : [`Κλείνω: ${name}`, `Close: ${name}`]), [...who, time].filter(Boolean).join(' · '), b('go', r.wait ? ['Εντάξει', 'OK'] : r.on ? ['Άνοιξε', 'Open'] : ['Κλείσε', 'Close'], r.on ? 'mint' : 'brick'));
     }
-    if (r.kind === 'plan') { const l = real(r, false); return l.length ? act(I.cal, t([`Πρόγραμμα: ${r.label[0]}`, `Schedule: ${r.label[1]}`]), `${r.days.length === 7 ? t(['Κάθε μέρα', 'Every day']) : r.days.length === 5 ? t(['Καθημερινές', 'Weekdays']) : r.days.map(d => t(DAYS[d])).join(', ')}, ${r.start} – ${r.end}`, b('go', ['Φτιάξ’ το', 'Create it'], 'brick')) : note(['Αυτές είναι προστατευμένες και μένουν ανοιχτές.', 'These are protected and stay on.']); }
+    if (r.kind === 'plan') {
+      const l = real(r, false);
+      if (!l.length) return note(['Αυτές είναι προστατευμένες και μένουν ανοιχτές.', 'These are protected and stay on.']);
+      const ids = new Set(l.map(d => d.id)), devices = x.view().devices || [];
+      const clash = (x.view().schedules || []).find(o => o.enabled && overlaps(r, o) && affected(o.target, devices).some(d => ids.has(d.id)));
+      const schedTxt = `${r.days.length === 7 ? t(['Κάθε μέρα', 'Every day']) : r.days.length === 5 ? t(['Καθημερινές', 'Weekdays']) : r.days.map(d => t(DAYS[d])).join(', ')}, ${r.start} – ${r.end} · ${shown(l)}`;
+      const clashTxt = clash ? t([` · Συμπίπτει με «${clash.name}»`, ` · Overlaps “${clash.name}”`]) : '';
+      return act(I.cal, t([`Πρόγραμμα: ${r.label[0]}`, `Schedule: ${r.label[1]}`]), schedTxt + clashTxt, b('go', ['Φτιάξ’ το', 'Create it'], 'brick'));
+    }
     if (r.kind === 'give') return r.person.limit?.on ? act(I.clock, `${r.person.name}: +${long(r.minutes)}`, t(['Για σήμερα', 'For today']), b('go', ['Δώσε', 'Give'], 'mint')) : note([`${r.person.name}: δεν έχει όριο χρόνου, οπότε δεν χρειάζεται.`, `${r.person.name} has no time limit, so there is nothing to add.`]);
     if (r.kind === 'speed') return act(I.activity, t(['Μέτρηση ταχύτητας', 'Speed test']), t(['Έλεγχος λήψης, αποστολής και καθυστέρησης', 'Measure download, upload and latency']), b('go', ['Άνοιγμα', 'Open'], 'mint'));
-    if (r.kind === 'scene') return act(I.zap, t(r.scene.name), r.scene.desc ? t(r.scene.desc) : '', b('go', ['Κάν’ το', 'Do it'], 'brick'));
+    if (r.kind === 'scene') {
+      const pool = affected(r.scene.target, x.view().devices || []).filter(d => d.online || d.blocked);
+      const already = r.scene.mode === 'open' ? 0 : pool.filter(d => d.blocked).length;
+      const newly = r.scene.mode === 'open' ? pool.filter(d => d.blocked).length : pool.length - already;
+      const impact = r.scene.mode === 'open'
+        ? (newly ? t([`Θα ανοίξουν ${newly} συσκευές`, `Will open ${newly} devices`]) : t(['Όλες είναι ήδη ανοιχτές', 'All are already open']))
+        : newly && already ? t([`Θα κλείσουν ${newly} νέες · ${already} ήδη σε παύση`, `Will pause ${newly} new · ${already} already paused`])
+        : newly ? t([`Θα κλείσουν ${newly === 1 ? '1 συσκευή' : `${newly} συσκευές`}`, `Will pause ${newly === 1 ? '1 device' : `${newly} devices`}`])
+        : already ? t([`Και οι ${already} είναι ήδη σε παύση`, `All ${already} are already paused`]) : (r.scene.desc ? t(r.scene.desc) : '');
+      return act(I.zap, t(r.scene.name), impact, b('go', ['Κάν’ το', 'Do it'], 'brick'));
+    }
     if (r.kind === 'both') return note([`Ποιον εννοείς;`, `Which one do you mean?`], pick(r.people.map(p => [swap(r.word, p.name), p.name])));
     if (r.kind === 'mine') return note(['Δεν ξέρω ποιο είναι το δικό σου. Διάλεξέ το:', 'I do not know which one is yours. Pick it:'], pick(r.ids.map(dev).filter(Boolean).slice(0, 6).map(d => [(/^\s*(ά|α)νοι|^\s*open/i.test(words) ? t(['άνοιξε ', 'open ']) : t(['κλείσε ', 'close '])) + t(d.name), t(d.name)])));
     if (r.kind === 'word') return note([`Δεν ξέρω το «${word(r.word)}».${r.near ? ' Μήπως εννοείς:' : ' Γράψε το όνομα όπως το βλέπεις στην οθόνη.'}`, `I do not know “${word(r.word)}”.${r.near ? ' Did you mean:' : ' Write the name as you see it on the screen.'}`], r.near ? pick([[swap(r.word, r.near), r.near]]) : '');

@@ -46,6 +46,10 @@ The home computer has to be on and online. If it is not, the app says so, and wh
 
 **"Simulation only" means exactly that.** The driver passes strict tests against an invented router, but nobody has reported it on real hardware yet. If you have one, please [tell us how it went](https://github.com/douphealth/diakoptis/issues/new/choose), good or bad.
 
+**Hardware verification boundary:**
+- **Verified on real hardware:** Cosmote Speedport Plus 2, TP-Link Deco M4R (standalone and double-NAT behind Speedport), Windows 11 desktop installation & updates, plus automated Linux and Windows CI ([latest CI](https://github.com/douphealth/diakoptis/actions)).
+- **Not yet verified on physical hardware:** non-Speedport/Deco router firmwares above, and pairing/push notifications on physical Android & iPhone handsets (tested end-to-end in mobile Chromium through the real relay).
+
 **Not covered yet:** TP-Link Archer and most boxes that providers give (ZTE, Huawei, Sagemcom). With those you still see who is on the Wi-Fi. To close devices too, put a router from the list behind the provider's box and let everyone join its Wi-Fi. Want yours added? [Ask for it](https://github.com/douphealth/diakoptis/issues/new/choose), or [write it yourself](docs/ROUTERS.md): a router is one file.
 
 TVs: Android TV and Google TV on and off, Samsung of 2014 and 2015 off (both tried in simulation).
@@ -92,7 +96,7 @@ It works at the router, so it sees devices, not apps. It cannot close one specif
 
 ## Privacy
 
-Passwords, names and devices stay on your computer. On Windows the passwords are locked with your Windows account. Nothing goes out unless you switch it on:
+Passwords, names and devices stay on your computer. Router passwords are encrypted locally with AES-256-GCM using a per-user key stored outside `home.json` (zero PowerShell, `cmd.exe`, `rundll32`, `reg.exe`, or cloud account required). Nothing goes out unless you switch it on:
 
 | Option, off at first | What goes out |
 |---|---|

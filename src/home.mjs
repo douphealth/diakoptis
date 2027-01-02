@@ -62,10 +62,11 @@ export class Home extends EventEmitter {
 
   async start() {
     for (const k of Object.values(this.keep.d.devices)) if (/^Unnamed /.test(k.rn || '')) k.rn = '';
-    this.me = await this.where();
+    this.me = await this.where().catch(() => null);
     if (this.me) await this.#connect(); else this.router.error = 'nonet';
     this.settled = true;
-    this.look(); this.#openTvs(); this.#loop();
+    if (this.me) { this.look(); this.#openTvs(); }
+    this.#loop();
     const beat = async () => {
       if (this.ticking || this.stopped) return; this.ticking = true;
       try { await this.tick(); } catch (e) { console.error('clock:', e.message); }
@@ -157,6 +158,14 @@ export class Home extends EventEmitter {
       name: m?.name || '', kind: m?.kind || '', host: m?.host || '', ms: null,
     });
     if (m && !this.givenMesh) this.keep.d.meshHost = m.host;
+  }
+
+  async retryNetwork() {
+    this.askedWhere = 0; this.lastTry = 0;
+    await this.#moved();
+    if (this.me) await this.refresh().catch(() => {});
+    this.push();
+    return { ok: !!this.me, error: this.router.error || null };
   }
 
   async #moved() {
@@ -990,10 +999,13 @@ export class Home extends EventEmitter {
     // Opening everything does not let in a stranger that was locked out. Closing leaves alone what is already closed for as long or longer.
     const named = new Set((sc.target?.ids || []).map(mac)), end = on ? 0 : sc.untilHour != null ? minutesUntilHour(sc.untilHour, this.getNow()) : Number(sc.minutes) || 0;
     const longer = id => { const u = this.keep.d.until[id]; return this.isCut(id) && !this.keep.d.schedCut[id] && (!u || (end > 0 && u >= Date.now() + end * 60000)); };
+    const alreadyCut = on ? [] : ids.filter(id => this.isCut(id));
+    const keptLonger = on ? [] : ids.filter(longer);
     const filtered = ids.filter(id => on ? (this.#isBlockedAnywhere(id) || this.keep.d.held[id]) && (!this.keep.d.devices[id]?.guardBlocked || named.has(id)) : !longer(id));
+    const newlyChanged = on ? filtered : filtered.filter(id => !this.isCut(id));
     if (!filtered.length) {
       this.activeScene = sc.id; this.push();
-      return { ids: [], count: 0, already: true };
+      return { ids: [], count: 0, newlyClosed: 0, alreadyClosed: alreadyCut.length, keptLonger: keptLonger.length, already: true };
     }
     const minutes = !on ? (sc.untilHour != null ? minutesUntilHour(sc.untilHour, this.getNow()) : (Number(sc.minutes) || 0)) : 0;
     const label = Array.isArray(sc.name) ? sc.name[0] : sc.name;
@@ -1001,9 +1013,15 @@ export class Home extends EventEmitter {
     const res = (!on && sc.shutTvs) ? await this.close(filtered, minutes, { source: 'scene', label, skipLog: true, actionId }) : await this.net(filtered, on, minutes, { source: 'scene', label, skipLog: true, actionId });
     this.activeScene = sc.id;
     const sn = Array.isArray(sc.name) ? sc.name : [sc.name, sc.name];
-    this.log('scene', `Σενάριο «${sn[0]}» (${filtered.length} συσκευές)`, `Scene “${sn[1]}” (${filtered.length} devices)`, { ids: filtered, sceneId: sc.id });
+    const logEl = !on && alreadyCut.length && newlyChanged.length
+      ? `Σενάριο «${sn[0]}» (${newlyChanged.length} νέες, ${alreadyCut.length} ήδη σε παύση)`
+      : `Σενάριο «${sn[0]}» (${filtered.length} συσκευές)`;
+    const logEn = !on && alreadyCut.length && newlyChanged.length
+      ? `Scene “${sn[1]}” (${newlyChanged.length} new, ${alreadyCut.length} already paused)`
+      : `Scene “${sn[1]}” (${filtered.length} devices)`;
+    this.log('scene', logEl, logEn, { ids: filtered, sceneId: sc.id });
     this.push();
-    return { ids: filtered, count: filtered.length, on, minutes, actionId: res.actionId, revs: res.revs };
+    return { ids: filtered, count: filtered.length, newlyClosed: on ? 0 : newlyChanged.length, alreadyClosed: alreadyCut.length, keptLonger: keptLonger.length, on, minutes, actionId: res.actionId, revs: res.revs };
   }
 
   saveScene(data) {

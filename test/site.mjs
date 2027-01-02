@@ -19,7 +19,35 @@ for (const [s, sky, cut] of [['study', 'dusk', 3], ['table', 'night', 6], ['bed'
 await to('#install'); is('the morning comes back', await p.evaluate(() => document.documentElement.className), 'day'); await shot('s4-install'); await to('#works'); await shot('s5-works'); await p.evaluate(() => scrollTo({ top: 1e6, behavior: 'instant' })); await wait(500); await shot('s6-end');
 for (const u of ['', 'en/']) { await p.goto(base + u, { waitUntil: 'networkidle0' }); for (const [w, h] of [[320, 640], [390, 844], [768, 1024], [844, 390], [1024, 768], [1920, 1080]]) { await p.setViewport({ width: w, height: h, deviceScaleFactor: 1 }); await p.evaluate(() => scrollTo({ top: 0, behavior: 'instant' })); await wait(450); is(`${u || 'el'} ${w}×${h} fits`, await p.evaluate(() => ({ over: document.documentElement.scrollWidth - innerWidth, small: [...document.querySelectorAll('button,a')].filter(e => e.offsetParent && e.offsetHeight < 44).map(e => e.textContent.trim()), tiny: [...document.querySelectorAll('main *,header *,footer *')].filter(e => !e.closest('svg') && [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()) && parseFloat(getComputedStyle(e).fontSize) < 13).length, switch: (r => r.height > 60 && r.top > 0 && r.bottom < innerHeight)(document.querySelector('#all').getBoundingClientRect()), cutoff: [...document.querySelectorAll('h1,h2,h3,p,b,em,.s-btn')].filter(e => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline').length })), { over: 0, small: [], tiny: 0, switch: true, cutoff: 0 }); if (!u || w === 390) await shot(`w${w}${u ? '-en' : ''}`); } }
 await p.setViewport({ width: 390, height: 844, deviceScaleFactor: 1 }); await p.goto(base, { waitUntil: 'networkidle0' }); await to('[data-scene="table"]'); await shot('m-table'); await to('#install'); await shot('m-install'); await to('#works'); await shot('m-works');
+{ // Interactive supported-router checker gives honest real-hardware vs simulation vs unsupported verdicts.
+  await p.click('[data-rpick="Speedport Plus 2"]');
+  is('router checker verifies Speedport on real hardware', /πραγματικό εξοπλισμό/.test(await p.$eval('#rCheckOut', e => e.textContent)));
+  await p.click('[data-rpick="FRITZ!Box"]');
+  is('router checker marks FRITZ as simulation-only', /προσομοίωση/.test(await p.$eval('#rCheckOut', e => e.textContent)));
+  await p.click('[data-rpick="ZTE / Huawei"]');
+  is('router checker honestly explains unsupported provider box', /Deco/.test(await p.$eval('#rCheckOut', e => e.textContent)));
+}
 await p.goto(base + 'demo/', { waitUntil: 'networkidle0' }); is('the remote opens with its invented house', await p.$$eval('#house [data-id]', e => e.length > 6)); const z = await fetch(base + 'download/diakoptis-windows.zip'); is('the download is there', [z.status, (await z.arrayBuffer()).byteLength > 1e5], [200, true]);
+is('demo banner unmistakably marks simulated data', /Εικονικό σπίτι \(Demo\)/.test(await p.$eval('#demoBanner', e => e.textContent)));
+is('Now / Next / Family strip is shown on Home', await p.$$eval('.now-strip .ns-item', l => l.length), 3);
+{ // Live Study 2->5 paused: pause 2 study targets (if not already paused by night schedule), verify pause-reason badges, then run Study and confirm honest toast "3 νέες · 2 ήδη σε παύση".
+  await p.evaluate(() => document.querySelector('#nav [data-tab="devices"]').click()); await wait(300);
+  for (const id of ['ps', 'tab']) {
+    const isChecked = await p.$eval(`[data-net="${id}"]`, e => e.getAttribute('aria-checked') === 'true');
+    if (isChecked) { await p.evaluate(i => document.querySelector(`[data-net="${i}"]`).click(), id); await wait(350); }
+  }
+  is('paused device cards display explicit Manual/Schedule reason badges', await p.evaluate(() => document.querySelectorAll('.bdg.b-man, .bdg.b-sched, .bdg.b-lim').length >= 2), true);
+  await p.evaluate(() => document.querySelector('#nav [data-tab="home"]').click()); await wait(250);
+  await p.evaluate(() => document.querySelector('[data-scene="study"]').click());
+  await p.waitForSelector('#toast:not([hidden])', { visible: true });
+  await wait(350);
+  const tMsg = await p.$eval('#toast', e => e.textContent);
+  is('Study 2->5 toast reports 3 new and 2 already paused', /3 νέες.*2 ήδη σε παύση/.test(tMsg), true);
+  await p.evaluate(() => document.querySelector('#toast .undo')?.click()); await wait(350);
+  await p.evaluate(() => document.querySelector('#nav [data-tab="schedules"]').click()); await wait(300);
+  is('Schedules tab renders shared Weekly Family Rhythm calendar', await p.evaluate(() => !!document.querySelector('.rhythm-card .rhy-grid') && document.querySelectorAll('.rhy-row').length === 7), true);
+  await p.evaluate(() => document.querySelector('#nav [data-tab="home"]').click()); await wait(250);
+}
 { // Picking several devices: the search must never close anything by itself.
   const cut = () => p.$$eval('#house .dev.cut', l => l.length), was = await cut();
   await p.evaluate(() => document.querySelector('[data-batch]').click()); await p.waitForSelector('#batchSearch', { visible: true }); await p.evaluate(() => document.querySelector('#batchAll').click());

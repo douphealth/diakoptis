@@ -17,6 +17,7 @@ import { probeTitle } from '../src/router/find.mjs';
 import { Updater } from '../src/update.mjs';
 import { writeShortcut, shortcutPointsTo } from '../src/shortcut.mjs';
 import { autostart, setAutostart } from '../src/autostart.mjs';
+import { whereAmI } from '../src/scan.mjs';
 import { zip } from '../build.mjs';
 import crypto from 'node:crypto';
 
@@ -304,6 +305,50 @@ try {
       // Verify windows/start.ps1 keeps its UTF-8 BOM for PowerShell 5.1 Greek literals.
       const psRaw = fs.readFileSync(path.join(root, 'windows/start.ps1'));
       assert.deepEqual([...psRaw.subarray(0, 3)], [0xef, 0xbb, 0xbf], 'windows/start.ps1 keeps UTF-8 BOM');
+    })(),
+
+    // Honest scene cut counts (2 already paused + 3 newly paused -> newlyClosed=3, alreadyClosed=2, never "5 closed")
+    // and graceful network-unavailable mode when os.networkInterfaces() throws.
+    (async () => {
+      const kSc = new Keep(path.join(dir, 'scene-split'));
+      const devs = [
+        { mac: PC, ip: '192.168.1.10', name: 'PC' },
+        { mac: TV, ip: '192.168.1.20', name: 'Samsung TV' },
+        { mac: TAB, ip: '192.168.1.21', name: 'iPad' },
+        { mac: '6A:00:00:00:00:06', ip: '192.168.1.22', name: 'PlayStation' },
+        { mac: '6A:00:00:00:00:07', ip: '192.168.1.23', name: 'Apple TV' },
+        { mac: '6A:00:00:00:00:08', ip: '192.168.1.24', name: 'Mi Box' },
+      ];
+      const bx = new Box('speedport', '192.168.1.1', devs);
+      const hm = new Home(kSc, { router: bx, where: async () => ({ ip: '192.168.1.10', mac: PC, router: '192.168.1.1' }), scan: async () => new Map(), table: async () => new Map(), ping: async () => 5, poke: async () => {} });
+      await hm.start(); await hm.login('ok', false);
+      for (const [m, kind] of [[TV, 'tv'], [TAB, 'tablet'], ['6A:00:00:00:00:06', 'console'], ['6A:00:00:00:00:07', 'box'], ['6A:00:00:00:00:08', 'box']]) hm.edit(m, { kind });
+      // Pause 2 of the 5 Study devices first (1 longer 240m, 1 shorter 30m)
+      await hm.net([TV], false, 240, { force: true });
+      await hm.net([TAB], false, 30, { force: true });
+      const res = await hm.runScene('study');
+      assert.equal(res.newlyClosed, 3, 'exactly 3 newly closed devices');
+      assert.equal(res.alreadyClosed, 2, 'exactly 2 were already paused');
+      assert.equal(res.keptLonger, 1, '1 longer pause preserved');
+      hm.stop();
+
+      // Graceful network-unavailable mode when os.networkInterfaces() throws in a restricted runner
+      assert.equal(await whereAmI({ interfaces: () => { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); } }), null);
+      const kNoNet = new Keep(path.join(dir, 'nonet'));
+      let netReady = false;
+      const hmNoNet = new Home(kNoNet, {
+        router: new Box('speedport', '192.168.1.1', [{ mac: PC, ip: '192.168.1.10' }]),
+        where: async () => { if (!netReady) throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); return { ip: '192.168.1.10', mac: PC, router: '192.168.1.1' }; },
+        scan: async () => new Map(), table: async () => new Map(), ping: async () => 5, poke: async () => {},
+      });
+      await hmNoNet.start();
+      const vOff = hmNoNet.view();
+      assert.equal(vOff.router.error, 'nonet', 'enters graceful nonet mode without crashing');
+      assert.equal(vOff.devices.filter(d => d.kind !== 'router').length, 0, 'invents zero phantom devices');
+      netReady = true;
+      const retry = await hmNoNet.retryNetwork();
+      assert.equal(retry.ok, true, 'retryNetwork recovers cleanly once interfaces return');
+      hmNoNet.stop();
     })(),
   ]);
 } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {} }

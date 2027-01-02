@@ -26,3 +26,25 @@ demo = new Demo(() => { if (demo) draw(); }); for (const d of demo.d) if (d.powe
 all.addEventListener('click', () => { const on = all.getAttribute('aria-checked') !== 'true'; for (const d of can()) put(d, on); draw(); if (navigator.vibrate) navigator.vibrate(18); });
 const seen = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) scene(e.target.dataset.scene); }, { rootMargin: '-50% 0px -50% 0px' }); document.querySelectorAll('[data-scene]').forEach(e => seen.observe(e));
 $('#house').addEventListener('pointerover', e => { if (e.pointerType === 'touch') return; const g = e.target.closest?.('[data-id]'), d = g && demo.d.find(x => x.id === g.dataset.id); if (d) say(d, g); });
+
+// Interactive honest supported-router checker
+const rIn = $('#rCheck'), rOut = $('#rCheckOut');
+const ROUTER_RULES = [
+  [/speedport|cosmote/i, 'ok', ['Cosmote Speedport Plus 2 — Δοκιμασμένο σε πραγματικό εξοπλισμό: κλείνει & ανοίγει συσκευές (χωρίς μέτρηση Mbps ανά συσκευή).', 'Cosmote Speedport Plus 2 — Verified on real hardware: pauses & resumes devices (no live per-device Mbps).']],
+  [/deco|m4r|x20|x50|s4|e4/i, 'ok', ['TP-Link Deco — Δοκιμασμένο σε πραγματικό εξοπλισμό (και πίσω από Speedport): παύση συσκευών + ζωντανή κίνηση Mbps + έλεγχος κόμβων mesh.', 'TP-Link Deco — Verified on real hardware (standalone & behind Speedport): device pause + live Mbps + mesh node status.']],
+  [/fritz|asus|netgear|keenetic/i, 'try', ['Υποστηρίζεται με driver (παύση συσκευών & επανεκκίνηση router) — δοκιμασμένο σε προσομοίωση, περιμένει αναφορά σε πραγματικό router.', 'Driver included (device pause & router restart) — tested in protocol simulation, awaiting real-hardware report.']],
+  [/unifi|ubiquiti|mikrotik|openwrt|gl\.?inet/i, 'try', ['Υποστηρίζεται με driver (παύση συσκευών· UniFi και ζωντανή κίνηση) — δοκιμασμένο σε προσομοίωση, περιμένει αναφορά σε πραγματικό router.', 'Driver included (device pause; UniFi also live traffic) — tested in protocol simulation, awaiting real-hardware report.']],
+  [/archer|zte|huawei|sagemcom|vodafone|nova|wind|technicolor|sercomm|tp-?link/i, 'no', ['Δεν κλείνει συσκευές απευθείας ακόμα (μόνο προβολή συσκευών). Λύση: ένα TP-Link Deco ή υποστηριζόμενο router από πίσω.', 'Cannot pause devices directly yet (discovery only). Workaround: place a TP-Link Deco or supported router behind it.']],
+];
+const checkRouter = raw => {
+  if (!rOut) return;
+  const q = String(raw || '').trim();
+  if (!q) { rOut.className = 's-check-out'; rOut.textContent = t(['Γράψε τη μάρκα του router σου ή διάλεξε μία από πάνω για άμεση, ειλικρινή απάντηση.', 'Type your router brand or pick one above for an immediate, honest answer.']); return; }
+  const hit = ROUTER_RULES.find(([re]) => re.test(q));
+  rOut.className = 's-check-out ' + (hit ? 'is-' + hit[1] : 'is-no');
+  rOut.textContent = hit ? t(hit[2]) : t([`Το «${q}» δεν έχει ακόμα επιβεβαιωμένο driver. Θα βλέπεις τις συσκευές στο Wi-Fi· για παύση χρειάζεται Deco ή υποστηριζόμενο router της λίστας.`, `“${q}” has no verified driver yet. You will still see who is on Wi-Fi; pausing devices needs a Deco or a listed router.`]);
+};
+if (rIn) {
+  rIn.addEventListener('input', () => checkRouter(rIn.value));
+  document.querySelectorAll('[data-rpick]').forEach(btn => btn.addEventListener('click', () => { rIn.value = btn.dataset.rpick; checkRouter(rIn.value); }));
+}

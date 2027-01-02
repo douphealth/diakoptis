@@ -373,14 +373,15 @@ const undoBtn = () => `<button class="undo" type="button">${esc(t(T.undo))}</but
 
 async function put(ids, on, { minutes = 0, shut = false, quiet = false, force = false } = {}) {
   const end = minutes ? Date.now() + minutes * 60000 : 0, many = ids.length > 1;
-  const list = ids.filter(i => {
+  const eligible = ids.filter(i => { const d = view.devices.find(x => x.id === i); return d && usable(d) && (on || force || !d.protected); });
+  const alreadyCut = on ? 0 : eligible.filter(i => view.devices.find(x => x.id === i)?.blocked).length;
+  const list = eligible.filter(i => {
     const d = view.devices.find(x => x.id === i);
-    if (!d || !usable(d)) return false;
     if (on) return d.blocked;
-    if (!force && d.protected) return false;
     // In a group, what is already closed for as long or longer is left as it is.
     return !d.blocked || (minutes ? !many || (d.until && d.until < end) : !!d.until);
   });
+  const newlyClosed = on ? 0 : list.filter(i => !view.devices.find(x => x.id === i)?.blocked).length;
   if (!ready()) { gate(); return false; }
   if (!list.length) {
     if (!quiet) say(t(on ? ['Είναι ήδη ανοιχτά.', 'Already open.'] : ids.some(i => view.devices.find(x => x.id === i)?.blocked) ? ['Είναι ήδη κλειστά.', 'Already closed.'] : ['Δεν υπάρχει κάτι να κλείσει (οι προστατευμένες μένουν ανοιχτές).', 'Nothing to close (protected devices stay on).']));
@@ -403,10 +404,14 @@ async function put(ids, on, { minutes = 0, shut = false, quiet = false, force = 
   if (quiet) return true;
   const one = list.length === 1 && t(view.devices.find(d => d.id === list[0]).name), k = list.length;
   const till = minutes ? [` ως ${clock(end)}`, ` until ${clock(end)}`] : one ? [', μέχρι να ανοίξεις το ίντερνετ', ', until you open it'] : [', μέχρι να τις ανοίξεις', ', until you open them'];
+  const cutMsg = !one && alreadyCut && newlyClosed
+    ? [`Έκλεισαν ${newlyClosed === 1 ? '1 νέα' : `${newlyClosed} νέες`} · ${alreadyCut === 1 ? '1 ήδη σε παύση' : `${alreadyCut} ήδη σε παύση`}${till[0]}`, `Paused ${newlyClosed} new · ${alreadyCut} already paused${till[1]}`]
+    : one ? [`${one}: έκλεισε${till[0]}`, `${one}: closed${till[1]}`]
+    : [`Έκλεισαν ${k} συσκευές${till[0]}`, `${k} devices closed${till[1]}`];
   const el = toast(
     `<div class="top"><span>${esc(on
       ? t(one ? [`${one}: έχει πάλι ίντερνετ`, `${one}: internet is back`] : [`${k} συσκευές έχουν πάλι ίντερνετ`, `${k} devices are back online`])
-      : t(one ? [`${one}: έκλεισε${till[0]}`, `${one}: closed${till[1]}`] : [`Έκλεισαν ${k} συσκευές${till[0]}`, `${k} devices closed${till[1]}`])
+      : t(cutMsg)
     )}</span>${undoBtn()}</div>` +
     (minutes ? '' : on ? `<div class="later"><span>${esc(t(['Ή μόνο για λίγο:', 'Or only for a while:']))}</span>${LATER.slice(0, 3).map((l, i) => `<button type="button" data-o="${i}">${esc(t(l[0]))}</button>`).join('')}</div>` : `<div class="later"><span>${esc(t(['Ή να ανοίξει μόνο του:', 'Or open by itself:']))}</span>${LATER.map((l, i) => `<button type="button" data-l="${i}">${esc(t(l[2]))}</button>`).join('')}</div>`),
     on ? 9000 : 12000
@@ -456,11 +461,22 @@ async function runScene(id) {
   try {
     const res = await wire.act('runScene', { id });
     if (!res?.count) {
-      say(t([`${t(sc.name)}: είναι ήδη έτσι.`, `${t(sc.name)}: it is already so.`]));
+      say(t(res?.alreadyClosed
+        ? [`${t(sc.name)}: και οι ${res.alreadyClosed} είναι ήδη σε παύση.`, `${t(sc.name)}: all ${res.alreadyClosed} are already paused.`]
+        : [`${t(sc.name)}: είναι ήδη έτσι.`, `${t(sc.name)}: it is already so.`]));
       return;
     }
+    const till = res.minutes ? [` (ως ${clock(Date.now() + res.minutes * 60000)})`, ` (until ${clock(Date.now() + res.minutes * 60000)})`] : ['', ''];
+    const newly = res.newlyClosed ?? res.count, already = res.alreadyClosed || 0;
+    const msg = res.on
+      ? [`${t(sc.name)}: άνοιξ${res.count === 1 ? 'ε 1 συσκευή' : `αν ${res.count} συσκευές`}`, `${t(sc.name)}: opened ${res.count === 1 ? '1 device' : res.count + ' devices'}`]
+      : newly > 0 && already > 0
+        ? [`${t(sc.name)}: έκλεισαν ${newly === 1 ? '1 νέα' : `${newly} νέες`} · ${already === 1 ? '1 ήδη σε παύση' : `${already} ήδη σε παύση`}${till[0]}`, `${t(sc.name)}: paused ${newly} new · ${already} already paused${till[1]}`]
+      : newly === 0 && already > 0
+        ? [`${t(sc.name)}: ενημερώθηκε η παύση (${already} ήδη σε παύση)${till[0]}`, `${t(sc.name)}: updated pause (${already} already paused)${till[1]}`]
+        : [`${t(sc.name)}: έκλεισ${res.count === 1 ? 'ε 1 συσκευή' : `αν ${res.count} συσκευές`}${till[0]}`, `${t(sc.name)}: closed ${res.count === 1 ? '1 device' : res.count + ' devices'}${till[1]}`];
     const el = toast(
-      `<div class="top"><span>${esc(t([`${t(sc.name)}: ${(res.on ? 'άνοιξ' : 'έκλεισ') + (res.count === 1 ? 'ε 1 συσκευή' : `αν ${res.count} συσκευές`)}${res.minutes ? ` (ως ${clock(Date.now() + res.minutes * 60000)})` : ''}`, `${t(sc.name)}: ${res.on ? 'opened' : 'closed'} ${res.count === 1 ? '1 device' : res.count + ' devices'}${res.minutes ? ` (until ${clock(Date.now() + res.minutes * 60000)})` : ''}`]))}</span><button class="undo" type="button">${esc(t(T.undo))}</button></div>`,
+      `<div class="top"><span>${esc(t(msg))}</span><button class="undo" type="button">${esc(t(T.undo))}</button></div>`,
       9000
     );
     undo(el, was.filter(x => res.ids.includes(x.id)), res);
@@ -509,8 +525,16 @@ function rowModel(d, max) {
         : d.via === 'mesh' && view?.router?.dualActive
           ? `<span class="bdg b-mesh">Deco</span>`
           : '';
+  const reasonBdg = d.blocked && !d.guardBlocked
+    ? (String(d.schedBy || '').startsWith('limit:')
+      ? `<span class="bdg b-lim">${esc(t(['Όριο χρόνου', 'Time limit']))}</span>`
+      : d.schedBy
+        ? `<span class="bdg b-sched">${esc(t(['Πρόγραμμα', 'Schedule']))}</span>`
+        : `<span class="bdg b-man">${esc(t(['Χειροκίνητα', 'Manual']))}</span>`)
+    : '';
   const bdgs = [
     d.guardBlocked ? `<span class="bdg b-new">${esc(t(['ΑΓΝΩΣΤΗ', 'UNKNOWN']))}</span>` : d.isNew ? `<span class="bdg b-new">${esc(t(['ΝΕΑ', 'NEW']))}</span>` : '',
+    reasonBdg,
     d.protected ? `<span class="bdg b-prot" role="img" aria-label="${esc(t(['Προστατευμένη', 'Protected']))}" title="${esc(t(['Προστατευμένη', 'Protected']))}">${I.shield}</span>` : '',
     own ? `<span class="bdg b-own">${esc(own.name)}</span>` : '',
     !use() && !own && netBadge,
@@ -608,6 +632,7 @@ function paintNow() {
   $('#langBtn').textContent = t(T.lang); $('#langBtn').lang = L ? 'el' : 'en';
   put1($('#phoneBtn'), `${I.phone}<span>${esc(t(T.phone))}</span>`);
   $('#phoneBtn').hidden = v.local === false || !!v.demo;
+  put1($('#demoBanner'), v.demo ? `<div class="demo-banner" role="note"><span><b>${esc(t(['Εικονικό σπίτι (Demo)', 'Sample house (Demo)']))}</b> · ${esc(t(['Προσομοίωση — δεν επηρεάζει το πραγματικό σου Wi-Fi.', 'Simulated data — does not touch your real Wi-Fi.']))}</span><a class="demo-link" href="../#install">${esc(t(['Εγκατάσταση', 'Install']))}</a></div>` : '');
 
   // Top Router Status Pill
   const pill = $('#routerPill');
@@ -676,7 +701,7 @@ function paintNow() {
         nearly(v.router.detected) || ['Βλέπω ποιος είναι στο Wi-Fi και κλείνω τηλεοράσεις. Για να κλείνω και το ίντερνετ των συσκευών, χρειάζεται ένα από τα router που ξέρω.', 'I can see who is on the Wi-Fi and switch TVs off. To close the internet of devices I need one of the routers I know.'],
         `<div class="makes">${SUPPORTED.map(n => `<span>${esc(n)}</span>`).join('')}</div><details class="away"><summary>${esc(t(['Τι μπορώ να κάνω;', 'What can I do?']))}</summary><ol class="why"><li>${esc(t(['Έχεις και δεύτερο router από τη λίστα; Γράψε τη διεύθυνσή του.', 'Do you have a second router from the list? Type its address.']))}</li><li>${esc(t(['Ένα router της λίστας πίσω από αυτό του παρόχου αρκεί, αν όλοι μπαίνουν στο δικό του Wi-Fi.', 'A router from the list behind the provider’s box is enough, if everyone joins its Wi-Fi.']))}</li><li>${esc(t(['Ζήτησε να μπει το δικό σου. Στέλνεις μόνο το μοντέλο.', 'Ask for yours to be added. You send only the model.']))}</li></ol></details><div class="hub-acts">${v.local && !v.demo ? `<button class="mini-btn" type="button" data-do="router-ip">${I.edit} ${esc(t(['Γράψε διεύθυνση', 'Type an address']))}</button>` : ''}${v.router.page ? `<a class="mini-btn" href="${esc(v.router.page)}" target="_blank" rel="noreferrer">${I.router} ${esc(t(['Σελίδα router', 'Router page']))}</a>` : ''}<a class="mini-btn" href="${REPO}/issues/new?title=${encodeURIComponent('Router: ' + (v.router.detected || '?'))}" target="_blank" rel="noreferrer">${I.plus} ${esc(t(['Ζήτησέ το', 'Ask for it']))}</a></div>`
       ),
-      nonet: box(['Ο υπολογιστής δεν είναι στο Wi-Fi', 'This computer is not on the Wi-Fi'], ['Σύνδεσέ τον στο δίκτυο του σπιτιού και άνοιξε ξανά τον Διακόπτη.', 'Connect it to the home network and open Homeswitch again.']),
+      nonet: box(['Δεν βρέθηκε ενεργή σύνδεση δικτύου', 'Network is currently unavailable'], ['Ο υπολογιστής δεν φαίνεται συνδεδεμένος στο τοπικό δίκτυο (ή το περιβάλλον περιορίζει τις διεπαφές δικτύου). Σύνδεσέ τον στο Wi-Fi του σπιτιού και δοκίμασε ξανά — ο Διακόπτης ξαναπροσπαθεί και αυτόματα.', 'This computer does not appear connected to a local network (or network interfaces are restricted). Connect to your home Wi-Fi and try again — Homeswitch also retries automatically.'], `<button class="btn" type="button" data-retry-net>${I.refresh} ${esc(t(['Δοκίμασε ξανά', 'Try again']))}</button>`),
       noblock: box(['Το router δεν δέχεται να κλείσει συσκευές', 'The router does not cut devices'], ['Βλέπω ποιος είναι στο σπίτι, αλλά δεν βρήκα λίστα αποκλεισμού σε αυτό το router.', 'I can see who is home, but found no block list on this router.']),
       behind: !/deco/i.test(v.router.between || 'deco') ? box([`Το ${v.router.between} κρύβει τις συσκευές`, `${v.router.between} hides the devices`], ['Συνδέθηκα στο κεντρικό router, αλλά ανάμεσα υπάρχει δεύτερο. Στη σελίδα του βάλε το σε λειτουργία Access Point (ή Bridge), και θα φανούν όλες.', 'I am connected to the main router, but there is a second one in between. On its page switch it to Access Point (or Bridge) mode and every device will show up.']) : box([`Το ${v.router.between || 'δεύτερο router'} κρύβει τις συσκευές`, `The ${v.router.between || 'second router'} hides the devices`], ['Συνδέθηκα στο κεντρικό router. Για να κλείνει κάθε συσκευή, βάλε το Deco σε λειτουργία Access Point:', 'Connected to the main router. Switch your Deco to Access Point mode so every device is visible:'], `<ol class="why"><li>${esc(t(['Άνοιξε την εφαρμογή Deco στο κινητό.', 'Open the Deco app on your phone.']))}</li><li>${esc(t(['Πάτα', 'Tap']))} <b>More</b> → <b>Advanced</b> → <b>Operation Mode</b>.</li><li>${esc(t(['Διάλεξε', 'Choose']))} <b>Access Point</b> ${esc(t(['και πάτα', 'and tap']))} <b>Save</b>.</li></ol>`),
       'down-home': box(['Το σπίτι δεν απαντά', 'The home is not answering'], ['Ο υπολογιστής του σπιτιού είναι κλειστός ή χωρίς ίντερνετ. Μόλις γυρίσει, συνδέομαι μόνος μου. Ό,τι είναι κλειστό στο router μένει κλειστό.', 'The home computer is off or has no internet. I connect by myself as soon as it is back. What is closed on the router stays closed.']),
@@ -738,10 +763,22 @@ function paintNow() {
       protCount ? t([protCount === 1 ? '1 προστατευμένη' : `${protCount} προστατευμένες`, `${protCount} protected`]) : ''].filter(Boolean).join(' · ')
     : dev.length ? t(['Πάτησε μία συσκευή στο σπίτι ή στη λίστα.', 'Tap any device in the house or list.']) : '';
 
+  const manCut = cut.filter(d => !d.schedBy && !d.guardBlocked).length, schCut = cut.filter(d => !!d.schedBy).length;
+  const nextItems = whole ? comes(v) : [], firstNext = nextItems[0];
+  const nextBadge = firstNext ? `${t(LINE[firstNext.kind](firstNext.names))} · ${clock(firstNext.at)}` : t(['Ήσυχο πρόγραμμα', 'Nothing scheduled soon']);
+  const famCount = (v.people || []).length, famCut = (v.people || []).filter(p => p.time?.out).length;
+  const famBadge = famCount ? t(famCut ? [`${famCount} μέλη · ${famCut} εκτός χρόνου`, `${famCount} members · ${famCut} time up`] : [`${famCount} ${famCount === 1 ? 'μέλος' : 'μέλη'}`, `${famCount} ${famCount === 1 ? 'member' : 'members'}`]) : t(['Πρόσθεσε μέλη', 'Add family']);
+  const nowSummary = c ? [manCut ? t([`${manCut} χειροκίνητα`, `${manCut} manual`]) : '', schCut ? t([`${schCut} από πρόγραμμα`, `${schCut} by schedule`]) : ''].filter(Boolean).join(' · ') : t(['Όλες ανοιχτές', 'All online']);
+
   put1($('#master'), `<div class="master-card ${quiet ? 'is-quiet' : ''}"><div class="master-top">
     <div><div class="master-kicker">${I.wifi} ${esc(t(T.all))}</div><h1 id="headline">${esc(headline)}</h1>
     <p class="master-sub">${esc(subParts)}</p></div>
     ${whole && switchable.length ? `<button class="rocker" type="button" role="switch" aria-checked="${!quiet}" aria-label="${esc(t(T.all))}" data-all><i></i></button>` : ''}</div>
+    ${whole ? `<div class="now-strip" aria-label="${esc(t(['Τώρα, Επόμενο, Οικογένεια', 'Now, Next, Family']))}">
+      <button class="ns-item" type="button" data-tab="devices"><em>${esc(t(['Τώρα', 'Now']))}</em><b>${esc(nowSummary)}</b></button>
+      <button class="ns-item" type="button" data-tab="schedules"><em>${esc(t(['Επόμενο', 'Next']))}</em><b>${esc(nextBadge)}</b></button>
+      <button class="ns-item" type="button" data-jump-fam><em>${esc(t(['Οικογένεια', 'Family']))}</em><b>${esc(famBadge)}</b></button>
+    </div>` : ''}
     ${whole && can.length ? `<div class="master-acts">
       <button type="button" data-batch>${I.devices} ${esc(t(['Επιλογή συσκευών', 'Select devices']))}</button>
       ${k ? `<button type="button" data-timers aria-expanded="${showTimers}">${I.clock} ${esc(t(['Παύση για λίγο', 'Timed pause']))}</button>` : ''}
@@ -950,7 +987,7 @@ function paintWorkspace(v, dev, can, near, far, whole) {
       { id: 'tpl-night', name: t(['Καληνύχτα όλο το σπίτι', 'Whole house sleep']), start: '23:30', end: '07:00', days: [0, 1, 2, 3, 4, 5, 6], target: { all: true }, shutTvs: true },
     ];
     paintWorkspace.templates = templates;
-    put1(ws, `${v.local && !v.demo && v.autostart === false && scheds.some(s => s.enabled) ? `<div class="note-run"><span>${esc(t(['Τα προγράμματα τρέχουν όσο ο Διακόπτης είναι ανοιχτός σε αυτόν τον υπολογιστή.', 'Schedules run while Homeswitch is open on this computer.']))}</span><button class="mini-btn" type="button" data-autostart>${esc(t(['Να ξεκινάει με τα Windows', 'Start with Windows']))}</button></div>` : ''}<div class="sec-head"><h2>${esc(t(['Ωράρια παύσης', 'Pause schedules']))}</h2><button class="sec-add" type="button" data-sched-new>${I.plus} ${esc(t(['Νέο πρόγραμμα', 'New schedule']))}</button></div>
+    put1(ws, `${v.local && !v.demo && v.autostart === false && scheds.some(s => s.enabled) ? `<div class="note-run"><span>${esc(t(['Τα προγράμματα τρέχουν όσο ο Διακόπτης είναι ανοιχτός σε αυτόν τον υπολογιστή.', 'Schedules run while Homeswitch is open on this computer.']))}</span><button class="mini-btn" type="button" data-autostart>${esc(t(['Να ξεκινάει με τα Windows', 'Start with Windows']))}</button></div>` : ''}${planner.rhythm(scheds, dev)}<div class="sec-head"><h2>${esc(t(['Ωράρια παύσης', 'Pause schedules']))}</h2><button class="sec-add" type="button" data-sched-new>${I.plus} ${esc(t(['Νέο πρόγραμμα', 'New schedule']))}</button></div>
       <div class="sched-list">${scheds.length ? scheds.map(s => planner.card(s, describeTarget(s.target), tonightRow(s))).join('') :
         `<div class="empty-state"><b>${esc(t(['Πότε να κάνει παύση το ίντερνετ;', 'When should the internet pause?']))}</b><span>${esc(t(['Διάλεξε ένα παράδειγμα και προσάρμοσέ το στο σπίτι σου.', 'Pick a template and adjust it for your home.']))}</span></div>`}</div>
       <div class="sec-head" style="margin-top:18px"><h2>${esc(t(['Ξεκίνα από ένα παράδειγμα', 'Start from a template']))}</h2></div>
@@ -1479,6 +1516,13 @@ document.addEventListener('click', async e => {
     if (next && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
     return wire.act('prefs', { pcNotes: next }).catch(x => say(wrong(x)));
   }
+  if ('retryNet' in s) {
+    b.disabled = true; b.textContent = t(['Ελέγχω…', 'Checking…']);
+    try { const r = await wire.act('retryNet'); say(t(r?.ok ? ['Βρέθηκε σύνδεση δικτύου!', 'Network connection found!'] : ['Δεν βρέθηκε ακόμα τοπικό δίκτυο.', 'Still no local network found.'])); } catch (x) { say(wrong(x)); }
+    if (b.isConnected) { b.disabled = false; b.innerHTML = `${I.refresh} ${esc(t(['Δοκίμασε ξανά', 'Try again']))}`; }
+    return;
+  }
+  if ('jumpFam' in s) { const f = $('#family'); if (f?.children.length) f.scrollIntoView({ behavior: 'smooth', block: 'center' }); else fam.manage(); return; }
   if ('unlock' in s) { shut(); closePop(); return gate(); }
   if ('autostart' in s) { const on = !view.autostart; try { view.autostart = await wire.act('autostart', { on }); paint(); say(t(on ? ['Θα ξεκινάει μόνο του με τα Windows.', 'It will start with Windows.'] : ['Δεν θα ξεκινάει πια μόνο του.', 'It will no longer start by itself.'])); } catch (x) { say(wrong(x)); } return; }
   if ('popX' in s) return closePop();

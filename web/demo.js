@@ -311,9 +311,15 @@ export class Demo {
       const end = !on && mins ? now + mins * 60000 : 0;
       const named = new Set(sc.target?.ids || []);
       const longer = d => d.blocked && !d.schedBy && (!d.until || (end > 0 && d.until >= end));
-      const targets = this.#resolveTarget(sc.target, { includeProtected: on, includeOffline: on })
-        .filter(d => on ? d.blocked && (!d.guardBlocked || named.has(d.id)) : !longer(d));
-      if (!targets.length) { this.activeScene = sc.id; this.tick(); return { ids: [], count: 0, already: true }; }
+      const pool = this.#resolveTarget(sc.target, { includeProtected: on, includeOffline: on });
+      const alreadyCut = on ? [] : pool.filter(d => d.blocked);
+      const keptLonger = on ? [] : pool.filter(longer);
+      const targets = pool.filter(d => on ? d.blocked && (!d.guardBlocked || named.has(d.id)) : !longer(d));
+      const newlyChanged = on ? targets : targets.filter(d => !d.blocked);
+      if (!targets.length) {
+        this.activeScene = sc.id; this.tick();
+        return { ids: [], count: 0, newlyClosed: 0, alreadyClosed: alreadyCut.length, keptLonger: keptLonger.length, already: true };
+      }
       for (const d of targets) {
         if (!on && sc.shutTvs && d.power) d.power.state = 'off';
         this.#turn(d, on); d.end = null; if (on) this.#allow(d);
@@ -322,9 +328,15 @@ export class Demo {
       }
       const stamped = this.#stamp(targets);
       this.activeScene = sc.id;
-      this.#addLog('scene', `Σενάριο «${sc.name[0]}» (${targets.length})`, `Scene “${sc.name[1]}” (${targets.length})`, targets.map(d => d.id));
+      const logEl = !on && alreadyCut.length && newlyChanged.length
+        ? `Σενάριο «${sc.name[0]}» (${newlyChanged.length} νέες, ${alreadyCut.length} ήδη σε παύση)`
+        : `Σενάριο «${sc.name[0]}» (${targets.length})`;
+      const logEn = !on && alreadyCut.length && newlyChanged.length
+        ? `Scene “${sc.name[1]}” (${newlyChanged.length} new, ${alreadyCut.length} already paused)`
+        : `Scene “${sc.name[1]}” (${targets.length})`;
+      this.#addLog('scene', logEl, logEn, targets.map(d => d.id));
       this.tick();
-      return { ids: targets.map(d => d.id), count: targets.length, on, minutes: mins, actionId: stamped.actionId, revs: stamped.revs };
+      return { ids: targets.map(d => d.id), count: targets.length, newlyClosed: on ? 0 : newlyChanged.length, alreadyClosed: alreadyCut.length, keptLonger: keptLonger.length, on, minutes: mins, actionId: stamped.actionId, revs: stamped.revs };
     } else if (a === 'giveTime' || a === 'answerAsk') {
       const q = a === 'answerAsk' && this.asks.find(x => x.id === b.id), p = this.people.find(x => x.id === (q ? q.pid : b.id)), n = Number(b.minutes) || q?.minutes || 30, before = this.bonus[p?.id] || 0;
       if (a === 'answerAsk' && !q) { const done = this.grants.find(g => g.askId === b.id && !g.revoked); if (done) return { grantId: done.id, before: done.before, repeated: true }; }

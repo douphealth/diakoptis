@@ -107,13 +107,18 @@ await demo.act('importBackup', { data: b });
   let now = new Date('2026-12-29T21:00:00').getTime(), views = [];
   const d2 = new Demo(v => views.push(v), { clock: () => new Date(now), autoTick: false, delay: 0 });
   const dev = id => views.at(-1).devices.find(x => x.id === id);
-  // Longer pause (240m) on PlayStation must NOT be shortened to 120m by Study scene
+  // Longer pause (240m) on PlayStation must NOT be shortened to 120m by Study scene,
+  // and Study reports honest newlyClosed vs alreadyClosed split (2 already paused -> 3 newly paused, never "5 closed").
   await d2.act('net', { ids: ['ps'], on: false, minutes: 240, force: true });
+  await d2.act('net', { ids: ['tab'], on: false, minutes: 30, force: true });
   const until240 = dev('ps').until;
   const st = await d2.act('runScene', { id: 'study' });
   assert.ok(!st.ids.includes('ps'), 'PlayStation already paused longer than Study is left untouched');
   assert.equal(dev('ps').until, until240, '240m pause is NOT shortened to 120m');
   assert.equal(dev('tab').blocked, true, 'other study target still paused');
+  assert.equal(st.newlyClosed, 3, 'demo Study reports 3 newly paused devices');
+  assert.equal(st.alreadyClosed, 2, 'demo Study reports 2 already paused devices');
+  assert.equal(st.keptLonger, 1, 'demo Study reports 1 longer pause kept');
   // Timer expires right when schedule (22:00-07:00) is active: hands over silently without flashing open
   await d2.act('runScene', { id: 'open-all' });
   await d2.act('net', { ids: ['ps'], on: false, minutes: 60, force: true }); // until 22:00

@@ -394,3 +394,48 @@ button.link {background:none;border:0;padding:6px 2px;font:inherit;font-weight:7
 /* the home does not answer: what would not work looks like it */
 .panel > [inert], .stage > [inert] { opacity: .5; filter: saturate(.4); }
 .ph-links { display: flex; flex-wrap: wrap; gap: 4px 22px; margin: 0; }
+
+/* ---- 2.5.0: unmistakable demo banner, Now/Next/Family strip, pause reasons, rhythm calendar & router capabilities ---- */
+#demoBanner:empty {display:none}
+.demo-banner {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 14px;border-radius:16px;background:color-mix(in srgb,var(--gold) 18%,var(--card));border:1px solid color-mix(in srgb,var(--gold) 45%,var(--line));font-size:13.5px;line-height:1.35}
+.demo-banner b {color:var(--ink)}
+.demo-link {display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 14px;border-radius:12px;background:var(--sea);color:#fff;font-size:13.5px;font-weight:700;text-decoration:none;white-space:nowrap}
+
+.now-strip {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:4px}
+.ns-item {display:grid;gap:2px;text-align:left;min-height:52px;padding:8px 11px;border-radius:14px;background:var(--card2);border:1px solid var(--line);cursor:pointer;min-width:0;transition:border-color .15s,background .15s}
+.ns-item:hover {border-color:var(--sea);background:var(--sea-soft)}
+.ns-item em {font-style:normal;font-size:13px;font-weight:700;color:var(--sea);text-transform:none}
+.ns-item b {font-size:13.5px;font-weight:650;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:520px) { .now-strip {grid-template-columns:minmax(0,1fr)} }
+
+.bdg.b-man {background:color-mix(in srgb,var(--shut) 16%,var(--card));color:var(--shut);font-size:13px}
+.bdg.b-sched {background:var(--sea-soft);color:var(--sea);font-size:13px}
+.bdg.b-lim {background:var(--gold-soft);color:var(--ink);font-size:13px}
+
+.rhythm-card {background:var(--card);border:1px solid var(--line);border-radius:20px;padding:16px;display:grid;gap:10px;margin-bottom:16px}
+.rhy-head {display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:15px}
+.rhy-head span {font-size:13px;color:var(--soft);font-weight:600}
+.rhy-grid {display:grid;gap:6px}
+.rhy-row {display:grid;grid-template-columns:42px minmax(0,1fr);gap:8px;align-items:center}
+.rhy-day {font-size:13px;font-weight:680;color:var(--soft)}
+.rhy-track {position:relative;height:12px;border-radius:6px;background:var(--card2);overflow:hidden}
+.rhy-track i {position:absolute;top:0;bottom:0;border-radius:4px;opacity:.85}
+.rhy-track i.c0,.rhy-leg i.c0 {background:var(--sea)}
+.rhy-track i.c1,.rhy-leg i.c1 {background:var(--shut)}
+.rhy-track i.c2,.rhy-leg i.c2 {background:var(--gold)}
+.rhy-track i.c3,.rhy-leg i.c3 {background:var(--mint)}
+.rhy-axis {display:flex;justify-content:space-between;padding-left:50px;font-size:13px;color:var(--soft);font-variant-numeric:tabular-nums}
+.rhy-legs {display:flex;flex-wrap:wrap;gap:6px 12px}
+.rhy-leg {display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:620}
+.rhy-leg i {display:inline-block;width:10px;height:10px;border-radius:3px}
+.rhy-leg small {color:var(--soft);font-weight:500;font-size:13px}
+.rhy-warn,.rhy-prot {display:grid;grid-template-columns:18px minmax(0,1fr);gap:8px;align-items:start;padding:9px 12px;border-radius:12px;font-size:13.5px;line-height:1.35}
+.rhy-warn {background:color-mix(in srgb,var(--shut) 12%,var(--card));color:var(--ink)}
+.rhy-prot {background:var(--card2);color:var(--soft)}
+.rhy-prot b {color:var(--ink)}
+.rhy-warn svg,.rhy-prot svg {width:18px;height:18px;margin-top:1px}
+
+.cap-grid {display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.cap-chip {display:inline-flex;align-items:center;padding:5px 10px;border-radius:10px;font-size:13px;font-weight:630;background:var(--card2);color:var(--soft)}
+.cap-chip.is-yes {background:var(--sea-soft);color:var(--sea)}
+.cap-chip.is-no {background:var(--card2);color:var(--soft)}
