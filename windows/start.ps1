@@ -25,9 +25,19 @@ $same = $from.TrimEnd('\') -eq $To.TrimEnd('\')
 $gone = Get-Missing $from
 if ($gone) { Write-Both "Λείπει το αρχείο $gone από τον φάκελο που κατέβασες. Αποσυμπίεσε ξανά όλο το αρχείο. Δεν άλλαξα τίποτα." "The file $gone is missing from the downloaded folder. Please unzip the whole file again. Nothing was changed."; Write-Guard; exit 1 }
 
-# An older copy that is running has to stop first, only that one.
-$ran = $null
-Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains((Join-Path $To 'src\server.mjs')) } | ForEach-Object { $ran = $_.ExecutablePath; Stop-Process -Id $_.ProcessId; Wait-Process -Id $_.ProcessId -Timeout 10 -ErrorAction SilentlyContinue }
+# An older copy that is running has to stop first, only that one. Try clean HTTP quit first before touching process lists.
+$ran = $null; $port = if ($env:PORT) { $env:PORT } else { '8795' }
+$oldProcs = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains((Join-Path $To 'src\server.mjs')) })
+if ($oldProcs.Count -gt 0) {
+  $ran = $oldProcs[0].ExecutablePath
+  try { Invoke-RestMethod "http://127.0.0.1:$port/api/do" -Method Post -Headers @{ 'X-Home' = '1'; 'Content-Type' = 'application/json' } -Body '{"act":"quit"}' -TimeoutSec 2 | Out-Null } catch {}
+  foreach ($proc in $oldProcs) {
+    Wait-Process -Id $proc.ProcessId -Timeout 4 -ErrorAction SilentlyContinue
+    if (-not (Get-Process -Id $proc.ProcessId -ErrorAction SilentlyContinue)) { continue }
+    Stop-Process -Id $proc.ProcessId -ErrorAction SilentlyContinue
+    Wait-Process -Id $proc.ProcessId -Timeout 6 -ErrorAction SilentlyContinue
+  }
+}
 
 # All of it or nothing: the copy that works waits in .old until every new file is in place and the same as the one it came from.
 # start.mjs throws .old away once the new version has answered, or brings it back.
@@ -81,22 +91,15 @@ if (-not ((Test-Path -LiteralPath $node) -and (Test-Node $node))) {
   }
 }
 
-# The icon. Windows' older way of making shortcuts turns Greek folder names into question marks, so this asks the shell directly.
-Add-Type @'
-using System; using System.Text; using System.Runtime.InteropServices; using System.Runtime.InteropServices.ComTypes;
-[ComImport, Guid("00021401-0000-0000-C000-000000000046")] class LinkObject {}
-[ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("000214F9-0000-0000-C000-000000000046")]
-interface ILink { void GetPath(StringBuilder f, int n, IntPtr d, uint k); void GetIDList(out IntPtr p); void SetIDList(IntPtr p); void GetDescription(StringBuilder s, int n); void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string s); void GetWorkingDirectory(StringBuilder s, int n); void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string s); void GetArguments(StringBuilder s, int n); void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string s); void GetHotkey(out short k); void SetHotkey(short k); void GetShowCmd(out int c); void SetShowCmd(int c); void GetIconLocation(StringBuilder s, int n, out int i); void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string s, int i); void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string s, uint r); void Resolve(IntPtr h, uint f); void SetPath([MarshalAs(UnmanagedType.LPWStr)] string s); }
-public static class Icon0 { public static void Make(string file, string target, string args, string dir, string icon) { ILink l = (ILink)new LinkObject(); l.SetPath(target); l.SetArguments(args); l.SetWorkingDirectory(dir); l.SetIconLocation(icon, 0); l.SetShowCmd(7); ((IPersistFile)l).Save(file, true); } }
-'@
+# The icon. Pure Node.js [MS-SHLLINK] writer handles Greek folder names directly with zero C# compilation (csc.exe) or COM.
 $title, $also = if ($el) { 'Διακόπτης', 'Homeswitch' } else { 'Homeswitch', 'Διακόπτης' }
-# The text inside an icon may begin at an odd place, so both are read.
-function Test-Twin($f) { if (-not (Test-Path -LiteralPath $f)) { return $false }; $b = [IO.File]::ReadAllBytes($f); $s = Join-Path $To 'start.mjs'; [Text.Encoding]::Unicode.GetString($b).Contains($s) -or [Text.Encoding]::Unicode.GetString($b, 1, $b.Length - 1).Contains($s) }
 function New-Icon($folder, $more) {
-  if (Test-Path -LiteralPath $folder) { [Icon0]::Make((Join-Path $folder "$title.lnk"), $node, '"' + (Join-Path $To 'start.mjs') + '"' + $more, $To, (Join-Path $To 'icon.ico'))
-    # One icon, not two: the other name goes, only if it is this same program.
-    $twin = Join-Path $folder "$also.lnk"
-    if (Test-Twin $twin) { Remove-Item -LiteralPath $twin -Force }
+  if (Test-Path -LiteralPath $folder) {
+    $startJs = Join-Path $To 'start.mjs'
+    $sArgs = @((Join-Path $To 'src\shortcut.mjs'), '--file', (Join-Path $folder "$title.lnk"), '--target', $node, '--script', $startJs, '--dir', $To, '--icon', (Join-Path $To 'icon.ico'), '--show', '7', '--twin', (Join-Path $folder "$also.lnk"), '--match', $startJs)
+    if ($more.Trim()) { $sArgs += @('--extra', $more.Trim()) }
+    & $node @sArgs
+    if ($LASTEXITCODE) { throw 'shortcut failed' }
   }
 }
 if ($Icons) { New-Icon $Icons '' } else { New-Icon ([Environment]::GetFolderPath('Desktop')) ''; New-Icon ([Environment]::GetFolderPath('Programs')) ''; if ($WithWindows) { New-Icon ([Environment]::GetFolderPath('Startup')) ' --quiet' } }

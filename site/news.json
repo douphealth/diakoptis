@@ -1,4 +1,8 @@
 {
+  "2.4.0": [
+    "Πλήρης συμβατότητα με antivirus (χωρίς PowerShell, cmd.exe, rundll32, reg.exe ή μεταγλώττιση C# κατά τη λειτουργία): ειδοποιήσεις υπολογιστή native μέσα από τον browser, κρυπτογραφημένη αποθήκευση κωδικών σε καθαρό Node.js (AES-256-GCM), καθαρές συντομεύσεις Windows και πιο ήπια αναγνώριση δικτύου.",
+    "Full antivirus-friendly architecture (zero PowerShell, cmd.exe, rundll32, reg.exe or C# compilation at runtime): browser-native desktop notifications, pure-Node AES-256-GCM password vault, pure-JS Windows shortcuts and gentler local network discovery."
+  ],
   "2.3.1": [
     "Αξιόπιστη αναίρεση και χρόνος οικογένειας: μια αναίρεση δεν ακυρώνει πια νεότερη απόφαση άλλου γονέα, οι εγκρίσεις χρόνου πιστώνονται μία φορά ακόμα και με δύο γονείς ή αποτυχία router, και η αναίρεση μπόνους αφαιρεί μόνο τη συγκεκριμένη πίστωση. Πιο ακριβείς έλεγχοι φίλτρου, ταχύτητας, ενημερώσεων και εγκατάστασης Windows.",
     "Reliable undo and family time: an undo no longer overrides another parent’s newer decision, time approvals are credited once even with concurrent parents or router retries, and undoing extra time removes only that grant. More honest adult-filter checks, speed ratings, updates and Windows installer consent."

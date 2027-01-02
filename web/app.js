@@ -1474,7 +1474,11 @@ document.addEventListener('click', async e => {
   if (s.scheduleDevice) return scheduleModal(null, { target: { ids: [s.scheduleDevice] }, shutTvs: false });
   if (s.theme) return setTheme(s.theme);
   if (s.lang) return setLang(+s.lang);
-  if ('pcnotes' in s) return wire.act('prefs', { pcNotes: view.prefs?.pcNotes === false }).catch(x => say(wrong(x)));
+  if ('pcnotes' in s) {
+    const next = view.prefs?.pcNotes === false;
+    if (next && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+    return wire.act('prefs', { pcNotes: next }).catch(x => say(wrong(x)));
+  }
   if ('unlock' in s) { shut(); closePop(); return gate(); }
   if ('autostart' in s) { const on = !view.autostart; try { view.autostart = await wire.act('autostart', { on }); paint(); say(t(on ? ['Θα ξεκινάει μόνο του με τα Windows.', 'It will start with Windows.'] : ['Δεν θα ξεκινάει πια μόνο του.', 'It will no longer start by itself.'])); } catch (x) { say(wrong(x)); } return; }
   if ('popX' in s) return closePop();
@@ -1657,12 +1661,24 @@ setInterval(() => {
 }, 1000);
 
 /* ---- wire up live SSE or Demo ---- */
+let seenNoteId = 0, noteReady = false;
+const showDesktopNote = n => {
+  if (!n || !n.id || n.id === seenNoteId) return;
+  seenNoteId = n.id;
+  if (view?.prefs?.pcNotes === false) return;
+  if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+    try { const k = new Notification(n.title || t(['Διακόπτης', 'Homeswitch']), { body: n.body || '', icon: 'icon.svg', tag: 'diakoptis-' + (n.type || 'info') }); k.onclick = () => { window.focus(); k.close(); }; } catch {}
+  } else if (!sheet.open && n.type !== 'ask') {
+    say(n.body ? `${n.title} · ${n.body}` : n.title, 7000);
+  }
+};
 const got = v => {
   // The program was updated underneath an open page: take the new page too, once no dialog or unsaved form is open.
   if (v.version && got.version && v.version !== got.version) {
     if (!hasUnsavedWork()) return location.reload();
     pendingReload = true;
   }
+  if (!noteReady) { noteReady = true; seenNoteId = v.lastNote?.id || 0; }
   got.version = v.version; down = null; view = v; takeRooms(v.rooms);
   if (v.prefs?.theme && !store.get('theme')) { themeMode = v.prefs.theme; sky(); }
   if (v.prefs?.lang && !store.get('lang') && !DEMO) L = v.prefs.lang === 'en' ? 1 : 0;
@@ -1671,6 +1687,7 @@ const got = v => {
   }
   traffic.track(v);
   paint(); phones.live();
+  if (v.lastNote) showDesktopNote(v.lastNote);
   hunting();
 };
 

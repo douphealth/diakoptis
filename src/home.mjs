@@ -407,16 +407,24 @@ export class Home extends EventEmitter {
 
   // Did the computer drift to the Wi-Fi from where the Deco cannot be reached? Then nothing on the Deco can be closed or counted: say so, and know the way back.
   async checkWifi() {
-    const now = Date.now(), away = !!this.#detectNatMesh() && !this.mesh.found; if (!away) { this.awayFrom = 0; this.awayTold = false; this.wifiBack = []; }
-    if (!this.me || now - (this.wifiAt || 0) < (away ? 20000 : 120000)) return; this.wifiAt = now;
+    const now = Date.now(), away = !!this.#detectNatMesh() && !this.mesh.found; if (!away) { this.awayFrom = 0; this.awayTold = false; this.wifiBack = []; this.driftSaved = null; }
+    if (!this.me || now - (this.wifiAt || 0) < (away ? 60000 : 300000)) return; this.wifiAt = now;
     if (!away) {
       if (this.wifi && this.mesh.ready && this.router.doubleNat && subnet3(this.me.ip) === subnet3(this.mesh.host)) { const n = await this.wifi.now(); if (n && n !== this.keep.d.meshWifi) { this.keep.d.meshWifi = n; this.keep.save(); } }
       return;
     }
     this.awayFrom ||= now;
     if (this.wifi) {
-      const [cur, saved] = await Promise.all([this.wifi.now(), this.wifi.saved()]), known = this.keep.d.meshWifi, others = saved.filter(n => n !== cur);
-      const back = !cur ? [] : others.includes(known) ? [known] : others.length <= 3 ? others : []; // wired, or too many to guess from: only words
+      const cur = await this.wifi.now(), known = this.keep.d.meshWifi;
+      let back = [];
+      if (cur) {
+        if (known && known !== cur) back = [known];
+        else if (!known) {
+          this.driftSaved ||= await this.wifi.saved();
+          const others = (this.driftSaved || []).filter(n => n !== cur);
+          back = others.length <= 3 ? others : []; // wired, or too many to guess from: only words
+        }
+      }
       if (JSON.stringify(back) !== JSON.stringify(this.wifiBack || [])) { this.wifiBack = back; this.push(); }
     }
     if (!this.awayTold && this.keep.d.meshHost && this.keep.d.gate === this.me.router && now - this.awayFrom > 60000) {
@@ -457,13 +465,14 @@ export class Home extends EventEmitter {
       if (news) this.push();
     } catch {}
   }
-  watch(n) { this.watchers = Math.max(0, this.watchers + n); if (n > 0) { this.refresh(); this.#loop(); if (Date.now() - (this.looked || 0) > 300000) this.look(); } }
+  watch(n) { this.watchers = Math.max(0, this.watchers + n); if (n > 0) { this.refresh(); this.#loop(); if (!this.looked || (!this.router.ready && !this.mesh.ready && Date.now() - this.looked > 300000)) this.look(); } }
 
   /* ---- looking around + live AP-mode Deco discovery ---- */
   async look() {
     if (this.scanning || !this.me) return; this.scanning = true; this.push();
     try {
-      const f = await this.scan(this.me.ip), now = Date.now(); this.looked = now;
+      const knownIps = (this.router.ready || this.mesh.ready) ? [...new Set([...this.live.values(), ...this.meshLive.values()].map(c => c.ip).filter(Boolean))] : [];
+      const f = await this.scan(this.me.ip, { knownIps }), now = Date.now(); this.looked = now;
       let discoveredDeco = null;
       if (!this.given) {
         await Promise.all([...f.values()].filter(x => x.ip !== this.me.router && /tp-?link/i.test(this.maker(x.mac))).map(async x => {

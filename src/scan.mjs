@@ -67,12 +67,22 @@ function mdns(me, found) {
 
 const tag = (x, n) => (new RegExp(`<${n}>([^<]*)<`, 'i').exec(x) || [])[1]?.trim() || '';
 
-// One full look. Returns ip → { mac, hints }.
-export async function look(me) {
+// One full look. Returns ip → { mac, hints }. When routers already report known IPs, only probe those gently instead of sweeping the whole /24.
+export async function look(me, { knownIps = [] } = {}) {
   const said = new Map(), locs = new Map(), a = await ssdp(me, locs), b = await mdns(me, said), base = me.replace(/\d+$/, '');
-  // One small packet to every address makes the computer learn who is there. Phones and TVs that doze need to be asked more than once.
-  const knock = dgram.createSocket('udp4'), arp = new Map(); await new Promise((r, no) => { knock.on('error', e => no(e)); knock.bind(0, me, r); }).catch(e => { try { a.close(); b?.close(); } catch {} throw e; });
-  for (let round = 0; round < 4; round++) { for (let i = 1; i < 255; i++) { if (!arp.has(base + i)) knock.send(Buffer.alloc(1), 9, base + i, () => {}); if (i % 32 === 0) await wait(50); } await wait(round < 3 ? 900 : 1300); for (const [i, m] of await arpTable(me)) arp.set(i, m); }
+  const arp = new Map(await arpTable(me));
+  const targets = [...new Set(knownIps.filter(ip => ip && ip.startsWith(base) && ip !== me))];
+  const knock = dgram.createSocket('udp4'); await new Promise((r, no) => { knock.on('error', e => no(e)); knock.bind(0, me, r); }).catch(e => { try { a.close(); b?.close(); } catch {} throw e; });
+  if (targets.length) {
+    for (let round = 0; round < 2; round++) {
+      for (const ip of targets) if (!arp.has(ip)) knock.send(Buffer.alloc(1), 9, ip, () => {});
+      await wait(700);
+      for (const [i, m] of await arpTable(me)) arp.set(i, m);
+    }
+  } else {
+    // Only sweep the subnet when no router is connected yet to tell us who is home.
+    for (let round = 0; round < 3; round++) { for (let i = 1; i < 255; i++) { if (!arp.has(base + i)) knock.send(Buffer.alloc(1), 9, base + i, () => {}); if (i % 32 === 0) await wait(50); } await wait(round < 2 ? 900 : 1200); for (const [i, m] of await arpTable(me)) arp.set(i, m); }
+  }
   for (const x of [knock, a, b]) try { x?.close(); } catch {}
   const out = new Map();
   await Promise.all([...arp].map(async ([ip, m]) => {

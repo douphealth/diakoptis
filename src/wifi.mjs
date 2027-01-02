@@ -1,7 +1,8 @@
 // Which Wi-Fi this computer sits on. With two networks at home Windows may drift to the one from where the Deco cannot be reached.
 import { execFile } from 'node:child_process';
 
-const run = a => new Promise(r => execFile('cmd.exe', ['/d', '/c', `chcp 65001>nul&netsh wlan show ${a}`], { windowsHide: true, timeout: 8000, encoding: 'utf8' }, (e, o) => r(e ? '' : String(o))));
+// Calls netsh.exe directly (never cmd.exe /c chaining).
+const run = a => new Promise(r => execFile('netsh.exe', ['wlan', 'show', a], { windowsHide: true, timeout: 8000, encoding: 'utf8' }, (e, o) => r(e ? '' : String(o))));
 const netsh = a => new Promise(r => execFile('netsh.exe', ['wlan', ...a], { windowsHide: true, timeout: 10000 }, e => r(!e)));
 // The words of netsh follow the language of Windows, so only the shape of a line is trusted.
 export const readNow = o => /^\s*SSID\s*:\s*(.+?)\s*$/m.exec(o)?.[1] || '';

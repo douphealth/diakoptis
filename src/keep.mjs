@@ -3,12 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { execFile } from 'node:child_process';
 import { makeCert } from './tv/cert.mjs';
 import { cleanLimit } from './family.mjs';
 import { cleanRooms, firstRooms } from '../web/rooms.js';
-
-const ps = (script, input) => new Promise((ok, no) => { const c = execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 20000 }, (e, o) => e ? no(e) : ok(String(o).trim())); c.stdin.end(input); });
 
 export const DEFAULT_SCENES = () => ([
   { id: 'open-all', builtin: true, name: ['Όλα ανοιχτά', 'All online'], desc: ['Ανοίγει ξανά όλες τις συσκευές', 'Restore internet to all devices'], icon: 'sun', color: 'sea', mode: 'open', target: { all: true }, minutes: 0, shutTvs: false },
@@ -125,18 +122,36 @@ export class Keep {
     return true;
   }
 
-  // Router passwords are sealed by Windows DPAPI for this user account; elsewhere kept only in memory.
+  // Router passwords are encrypted locally with AES-256-GCM using a per-user key stored outside home.json (.vault).
+  // Works on Windows, macOS and Linux with zero PowerShell subprocesses.
+  #vaultKey(create = false) {
+    const f = path.join(this.dir, '.vault');
+    try {
+      const k = Buffer.from(fs.readFileSync(f, 'utf8').trim(), 'base64');
+      if (k.length === 32) return k;
+    } catch {}
+    if (!create) return null;
+    const k = crypto.randomBytes(32);
+    try { fs.writeFileSync(f, k.toString('base64'), { mode: 0o600 }); } catch { fs.writeFileSync(f, k.toString('base64')); }
+    return k;
+  }
   async #seal(field, p) {
     if (!p) { delete this.d[field]; this.saveNow(); return true; }
-    if (process.platform !== 'win32') return false;
-    this.d[field] = await ps('$t=[Console]::In.ReadToEnd().Trim(); ConvertTo-SecureString $t -AsPlainText -Force | ConvertFrom-SecureString', Buffer.from(p, 'utf8').toString('base64'));
+    const key = this.#vaultKey(true), iv = crypto.randomBytes(12);
+    const c = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const ct = Buffer.concat([c.update(String(p), 'utf8'), c.final()]), tag = c.getAuthTag();
+    this.d[field] = `v2:${iv.toString('base64')}:${tag.toString('base64')}:${ct.toString('base64')}`;
     this.saveNow(); return true;
   }
   async #unseal(field) {
-    if (!this.d[field]) return null;
+    const raw = this.d[field];
+    if (!raw || typeof raw !== 'string' || !raw.startsWith('v2:')) return null;
     try {
-      const b = await ps('$s=ConvertTo-SecureString ([Console]::In.ReadToEnd().Trim()); $p=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($s); [Runtime.InteropServices.Marshal]::PtrToStringBSTR($p)', this.d[field]);
-      return Buffer.from(b, 'base64').toString('utf8') || null;
+      const key = this.#vaultKey(false); if (!key) return null;
+      const [, iv, tag, ct] = raw.split(':');
+      const d = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'base64'));
+      d.setAuthTag(Buffer.from(tag, 'base64'));
+      return Buffer.concat([d.update(Buffer.from(ct, 'base64')), d.final()]).toString('utf8') || null;
     } catch { return null; }
   }
   setPassword(p) { return this.#seal('sealed', p); }

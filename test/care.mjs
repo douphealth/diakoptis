@@ -15,6 +15,8 @@ import { standGuard } from '../src/guard.mjs';
 import { Netgear } from '../src/router/netgear.mjs';
 import { probeTitle } from '../src/router/find.mjs';
 import { Updater } from '../src/update.mjs';
+import { writeShortcut, shortcutPointsTo } from '../src/shortcut.mjs';
+import { autostart, setAutostart } from '../src/autostart.mjs';
 import { zip } from '../build.mjs';
 import crypto from 'node:crypto';
 
@@ -255,6 +257,53 @@ try {
       assert.equal(afterRollback.view.state, 'rolled_back', 'rollback marker is surfaced honestly');
       await wait(350); assert.equal(restarted, true);
       await ask('api/do', { method: 'POST', body: '{"act":"quit"}' }); assert.ok(await until(async () => !await ask('api/version')));
+    })(),
+
+    // Antivirus-safe architecture: pure-Node AES-256-GCM vault, pure-JS Windows shortcuts, Startup-folder autostart, and zero LOLBins.
+    (async () => {
+      const vDir = path.join(dir, 'vault-test');
+      const k1 = new Keep(vDir);
+      assert.equal(await k1.setPassword('my-router-secret'), true);
+      assert.equal(await k1.setMeshPassword('my-deco-secret'), true);
+      const rawJson = fs.readFileSync(path.join(vDir, 'home.json'), 'utf8');
+      assert.ok(!rawJson.includes('my-router-secret') && !rawJson.includes('my-deco-secret'), 'plaintext never written to home.json');
+      assert.ok(k1.d.sealed.startsWith('v2:') && k1.d.sealedMesh.startsWith('v2:'), 'stored with v2 AES-256-GCM');
+      assert.ok(fs.existsSync(path.join(vDir, '.vault')), 'separate per-user vault key created');
+      assert.ok(!JSON.stringify(k1.exportSafe()).includes('sealed'), 'exportSafe never includes encrypted secrets');
+      const k2 = new Keep(vDir);
+      assert.equal(await k2.password(), 'my-router-secret');
+      assert.equal(await k2.meshPassword(), 'my-deco-secret');
+      k2.d.sealed = '01000000d08c9ddf0115d1118c7a00c04fc297eb'; // legacy DPAPI hex
+      assert.equal(await k2.password(), null, 'legacy DPAPI returns null without spawning PowerShell');
+      await k2.setPassword(null); assert.equal(await k2.password(), null);
+
+      const sDir = path.join(dir, 'Πρόγραμμα'), lnkFile = path.join(sDir, 'Διακόπτης.lnk');
+      writeShortcut(lnkFile, { target: 'C:\\Program Files\\nodejs\\node.exe', args: `"${path.join(sDir, 'start.mjs')}"`, dir: sDir, icon: path.join(sDir, 'icon.ico'), show: 7 });
+      assert.ok(shortcutPointsTo(lnkFile, path.join(sDir, 'start.mjs')), 'pure-JS shortcut preserves Greek UTF-16LE paths');
+      assert.ok(shortcutPointsTo(lnkFile, path.join(sDir, 'icon.ico')));
+      if (process.platform === 'win32') {
+        const prev = process.env.HOME_REMOTE_STARTUP;
+        process.env.HOME_REMOTE_STARTUP = path.join(dir, 'startup');
+        try {
+          assert.equal(await autostart(), false);
+          assert.equal(await setAutostart(true, { lang: 'el' }), true);
+          assert.equal(await autostart(), true);
+          assert.ok(fs.existsSync(path.join(process.env.HOME_REMOTE_STARTUP, 'Διακόπτης.lnk')));
+          assert.equal(await setAutostart(false), false);
+          assert.equal(await autostart(), false);
+        } finally { if (prev === undefined) delete process.env.HOME_REMOTE_STARTUP; else process.env.HOME_REMOTE_STARTUP = prev; }
+      }
+
+      // Guardrail: runtime files & installer must never re-introduce AV/EDR LOLBin triggers.
+      const forbidden = /\b(EncodedCommand|rundll32|reg\.exe|cmd\.exe|SecureStringToBSTR|AppUserModelId)\b|Add-Type\s+(?!-AssemblyName)/i;
+      for (const rel of ['start.mjs', 'src/notify.mjs', 'src/keep.mjs', 'src/autostart.mjs', 'src/wifi.mjs', 'windows/start.ps1']) {
+        const src = fs.readFileSync(path.join(root, rel), 'utf8');
+        const stripped = src.replace(/^\s*(?:\/\/|#).*$/gm, '');
+        assert.ok(!forbidden.test(stripped), `${rel} must not contain AV/EDR LOLBin trigger: ${stripped.match(forbidden)?.[0]}`);
+      }
+      // Verify windows/start.ps1 keeps its UTF-8 BOM for PowerShell 5.1 Greek literals.
+      const psRaw = fs.readFileSync(path.join(root, 'windows/start.ps1'));
+      assert.deepEqual([...psRaw.subarray(0, 3)], [0xef, 0xbb, 0xbf], 'windows/start.ps1 keeps UTF-8 BOM');
     })(),
   ]);
 } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {} }

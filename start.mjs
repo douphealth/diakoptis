@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import os from 'node:os';
-import { spawn, spawnSync, execFile } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url)), port = Number(process.env.PORT) || 8795, url = `http://127.0.0.1:${port}/`;
@@ -11,19 +11,13 @@ let mine = '0.0.0'; try { mine = JSON.parse(fs.readFileSync(path.join(here, 'pac
 const ask = (p, method = 'GET', body) => new Promise(r => { const q = http.request(url + p, { method, timeout: 1500, headers: { 'X-Home': '1', 'Content-Type': 'application/json' } }, s => { let t = ''; s.on('data', c => t += c); s.on('end', () => r({ code: s.statusCode, t })); }); q.on('error', () => r(null)); q.on('timeout', () => { q.destroy(); r(null); }); q.end(body); });
 const wait = ms => new Promise(r => setTimeout(r, ms)), up = async () => /Διακόπτης/.test((await ask(''))?.t || '');
 const older = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); return false; };
-const run = (f, a) => new Promise(r => execFile(f, a, { windowsHide: true, timeout: 8000 }, (e, o) => r(String(o || ''))));
 
 let on = await up();
 if (on) {
   const v = await ask('api/version'); let theirs = '0.0.0'; try { if (v.code === 200) theirs = JSON.parse(v.t).version; } catch {}
   if (older(theirs, mine)) {
     if (theirs !== '0.0.0') await ask('api/do', 'POST', JSON.stringify({ act: 'quit' }));
-    else if (process.platform === 'win32') {
-      // Older programs cannot be asked to leave. Only a Node program that is this one and holds this door is stopped.
-      const pid = new RegExp(`127\\.0\\.0\\.1:${port}\\s+\\S+\\s+LISTENING\\s+(\\d+)`).exec(await run('netstat', ['-ano', '-p', 'tcp']))?.[1];
-      if (pid) await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$p=Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}'; if ($p.Name -eq 'node.exe' -and $p.CommandLine -match 'server\\.mjs') { Stop-Process -Id ${pid} }`]);
-    }
-    for (let i = 0; i < 20 && (on = await up()); i++) await wait(150);
+    for (let i = 0; i < 25 && (on = await up()); i++) await wait(150);
   }
 }
 const old = path.join(here, '.old'), server = path.join(here, 'src', 'server.mjs');
@@ -32,7 +26,8 @@ const launch = async tries => {
   for (let i = 0; i < tries; i++) { if (await up()) return null; if (c.dead) break; await wait(120); }
   return await up() ? null : c;
 };
-const show = u => { const [c, a] = process.platform === 'win32' ? ['rundll32.exe', ['url.dll,FileProtocolHandler', u]] : process.platform === 'darwin' ? ['open', [u]] : ['xdg-open', [u]]; const p = spawn(c, a, { detached: true, stdio: 'ignore' }); p.on('error', () => {}); p.unref(); };
+// Opens the browser via the native desktop shell (explorer.exe on Windows, never rundll32.exe).
+const show = u => { const [c, a] = process.platform === 'win32' ? ['explorer.exe', [u]] : process.platform === 'darwin' ? ['open', [u]] : ['xdg-open', [u]]; const p = spawn(c, a, { detached: true, stdio: 'ignore' }); p.on('error', () => {}); p.unref(); };
 
 // It did not start. A page says what is wrong and what to do, in place of a browser that only says it cannot connect.
 function stuck(c) {
@@ -51,7 +46,7 @@ function stuck(c) {
   const html = `<!doctype html><html lang="${el ? 'el' : 'en'}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${el ? 'Διακόπτης' : 'Homeswitch'}</title><style>body{margin:0;background:#101a2c;color:#eaf0fa;font:18px/1.6 system-ui,"Segoe UI",sans-serif}main{max-width:640px;margin:auto;padding:56px 24px}h1{font-size:30px;line-height:1.25;margin:0 0 12px}section+section{margin-top:44px;padding-top:36px;border-top:1px solid #33425e;color:#b9c5da;font-size:16px}section+section h1{font-size:21px}li{margin:10px 0}a{color:#ffd27a}code{overflow-wrap:anywhere;background:#1d2a42;padding:2px 6px;border-radius:6px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#1d2a42;padding:14px;border-radius:10px;font-size:13px;margin-top:32px}</style><main>${both.join('')}${why === 'other' && said ? `<pre>${safe(said.slice(-1500))}</pre>` : ''}</main></html>`;
   const f = path.join(os.tmpdir(), 'homeswitch-help.html');
   try { fs.writeFileSync(f, html); } catch { return; }
-  console.error(`${why}: ${f}`); if (process.env.NO_OPEN !== '1') show(pathToFileURL(f).href);
+  console.error(`${why}: ${f}`); if (process.env.NO_OPEN !== '1') show(process.platform === 'win32' ? f : pathToFileURL(f).href);
 }
 const stateFile = path.join(here, '.update-state.json');
 const writeUpdateState = st => { try { fs.writeFileSync(stateFile, JSON.stringify({ ...st, at: Date.now() })); } catch {} };

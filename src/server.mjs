@@ -48,7 +48,8 @@ const tailnet = () => Object.entries(os.networkInterfaces()).filter(([n]) => /ta
 export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null, notes = null, updates = null, measure = undefined, relay = RELAY, Socket = undefined, firstWait = undefined, filter = filterReport, far = tailnet, lan = () => home.me?.ip } = {}) {
   const streams = new Set(); let phone = null, away = null, withWindows = null, cachedBase = null;
   const speed = new SpeedTest(() => broadcast(true), measure);
-  notes ||= new Notifier(keep, { link: () => `http://127.0.0.1:${port0() || port}/` });
+  notes ||= new Notifier(keep, { link: () => `http://127.0.0.1:${port0() || port}/`, onLocal: () => home.push() });
+  if (!notes.onLocal) notes.onLocal = () => home.push();
   updates ||= new Updater(keep, { version: VERSION, onChange: () => home.push() });
   home.on('note', n => { notes.tell(n).catch(() => {}); });
   const outside = new Away(keep, { relay, first: firstWait, ...(Socket ? { Socket } : {}), changed: () => home.push(), leave: me => drop(me),
@@ -65,7 +66,7 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
   const see = (s, base = null) => {
     if (s.kid) return { ...home.family.kidView(s.kid), version: VERSION, ...(s.phone ? { push: outside.pushView(s.phone) } : {}) };
     const v = base || home.view(s.ip), mine = base ? (v.devices?.find(d => d.ip && d.ip === s.ip)?.id || null) : v.mine;
-    return { ...v, mine, version: VERSION, speedTest: speed.view, shield, away: { ...outside.view(), pairing: s.local ? outside.pairView : undefined, me: s.phone || '' }, webPush: s.phone ? outside.pushView(s.phone) : undefined, update: s.local ? updates.view : undefined, push: s.local ? notes.phone : undefined, far: s.local ? { found: !!(away || far()), link: farLink() } : undefined, local: s.local, autostart: s.local ? withWindows : undefined, phone: s.local ? { on: !!phone, link: phoneLink() } : undefined };
+    return { ...v, mine, version: VERSION, speedTest: speed.view, shield, lastNote: s.local && keep.d.prefs.pcNotes !== false ? notes.last : undefined, away: { ...outside.view(), pairing: s.local ? outside.pairView : undefined, me: s.phone || '' }, webPush: s.phone ? outside.pushView(s.phone) : undefined, update: s.local ? updates.view : undefined, push: s.local ? notes.phone : undefined, far: s.local ? { found: !!(away || far()), link: farLink() } : undefined, local: s.local, autostart: s.local ? withWindows : undefined, phone: s.local ? { on: !!phone, link: phoneLink() } : undefined };
   };
   const broadcast = (speedOnly = false) => {
     if (!speedOnly) cachedBase = null;
@@ -146,7 +147,7 @@ export function serve(home, keep, { port = 8795, phonePort = 8796, onQuit = null
     startSpeed: () => speed.start(),
     stopSpeed: () => speed.stop(),
     joinWifi: (b, local) => { requireLocal(local); return home.joinWifi(String(b.name || '')); },
-    autostart: async (b, local) => { requireLocal(local); withWindows = await setAutostart(!!b.on); home.push(); return withWindows; },
+    autostart: async (b, local) => { requireLocal(local); withWindows = await setAutostart(!!b.on, { lang: keep.d.prefs.lang }); home.push(); return withWindows; },
     quit: (b, local) => { requireLocal(local); if (!onQuit) throw Object.assign(new Error(), { code: 'unsupported' }); setTimeout(onQuit, 120); return true; },
     prefs: (b, local) => {
       const clean = { ...b };
