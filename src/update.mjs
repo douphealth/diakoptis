@@ -89,18 +89,22 @@ export class Updater {
       if (crypto.createHash('sha256').update(b).digest('hex') !== f.sha256) throw bad('update', 'the file is not the right one');
       const files = unzip(b); for (const need of ['package.json', 'start.mjs', 'src/server.mjs', 'web/index.html']) if (!files.has(need)) throw bad('update', 'missing ' + need);
       if (JSON.parse(files.get('package.json').toString()).version !== f.version) throw bad('update', 'other version');
-      // Everything is verified and downloaded; now stage next to old files and swap atomically.
+      // Everything is verified. A copy of the version that works waits in .old, then only the files that differ are written:
+      // the antivirus may hold a file that did not even change, and that must not stop a new version.
       this.state = 'downloaded'; this.busy = 'place'; this.onChange();
-      const next = path.join(this.dir, '.next'), old = path.join(this.dir, '.old'), tops = [...new Set([...files.keys()].map(n => n.split('/')[0]))];
-      for (const d of [next, old]) fs.rmSync(d, { recursive: true, force: true, maxRetries: 3 });
-      for (const [n, body] of files) { const p = path.join(next, ...n.split('/')); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, body); }
-      fs.mkdirSync(old); const moved = [];
+      const old = path.join(this.dir, '.old'), at = (...n) => path.join(this.dir, ...n), tops = [...new Set([...files.keys()].map(n => n.split('/')[0]))], is = (p, body) => { try { return fs.readFileSync(p).equals(body); } catch { return false; } };
+      const names = (d, pre) => fs.existsSync(d) ? fs.statSync(d).isDirectory() ? fs.readdirSync(d).flatMap(n => names(path.join(d, n), `${pre}/${n}`)) : [pre] : [];
+      const fresh = [...files].filter(([n, body]) => !is(at(...n.split('/')), body)), gone = tops.flatMap(t => names(at(t), t)).filter(n => !files.has(n)), done = [];
+      for (const d of ['.next', '.old']) fs.rmSync(at(d), { recursive: true, force: true, maxRetries: 3 });
       try {
-        for (const t of tops) { const a = path.join(this.dir, t); if (fs.existsSync(a)) fs.renameSync(a, path.join(old, t)); moved.push(t); fs.renameSync(path.join(next, t), a); }
+        for (const n of [...fresh.map(x => x[0]), ...gone]) { const p = at(...n.split('/')); if (fs.existsSync(p)) fs.closeSync(fs.openSync(p, 'r+')); }
+        fs.mkdirSync(old); for (const t of tops) if (fs.existsSync(at(t))) fs.cpSync(at(t), path.join(old, t), { recursive: true });
+        for (const [n, body] of fresh) { const p = at(...n.split('/')); fs.mkdirSync(path.dirname(p), { recursive: true }); done.push(n); fs.writeFileSync(p, body); if (!is(p, body)) throw bad('update', 'not written ' + n); }
+        for (const n of gone) { done.push(n); fs.rmSync(at(...n.split('/')), { force: true }); }
       } catch (e) {
-        for (const t of moved.reverse()) { const a = path.join(this.dir, t), was = path.join(old, t); if (fs.existsSync(was)) { fs.rmSync(a, { recursive: true, force: true }); fs.renameSync(was, a); } }
-        throw bad('update', e.code || e.message);
-      } finally { try { fs.rmSync(next, { recursive: true, force: true }); } catch {} }
+        for (const n of done) { const p = at(...n.split('/')), was = path.join(old, ...n.split('/')); if (!fs.existsSync(was)) fs.rmSync(p, { force: true }); else { const body = fs.readFileSync(was); if (!is(p, body)) fs.writeFileSync(p, body); } }
+        fs.rmSync(old, { recursive: true, force: true }); throw bad('update', e.code || e.message);
+      }
       // The old files wait in .old. start.mjs throws them away once the new version has answered, or puts them back if it does not.
       try { fs.writeFileSync(this.#stateFile(), JSON.stringify({ state: 'restarting', target: f.version, from: this.version, at: Date.now() })); } catch {}
       this.state = 'restarting'; this.busy = 'restart'; restarting = true; this.onChange();

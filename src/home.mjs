@@ -1387,7 +1387,8 @@ export class Home extends EventEmitter {
   #decoModel(m) { return this.hints.get(m)?.upnp?.model || this.keep.d.devices[m]?.hints?.upnp?.model || ''; }
   #decoName(m) {
     const model = this.#decoModel(m) || Object.keys(this.keep.d.devices).filter(x => this.#deco(x)).map(x => this.#decoModel(x)).find(Boolean) || '';
-    return 'TP-Link Deco' + (model ? ' ' + model : '');
+    // Some of them call themselves only "TP-LINK router": that is no model.
+    return 'TP-Link Deco' + (/^[a-z]{1,3}\d/i.test(model) ? ' ' + model : '');
   }
   #meshName() {
     if (!this.mesh.found || /Deco \S/.test(this.mesh.name)) return this.mesh.name;

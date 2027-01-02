@@ -21,21 +21,39 @@ export function makeSettings(x) {
       <div class="dual-row">${box(r.primaryReady, main, r.host, r.primaryReady ? yes(h?.routerMs) : r.found ? t(['Θέλει κωδικό', 'Needs password']) : t(['Χωρίς έλεγχο συσκευών', 'Cannot control devices']))}${deco ? box(m.ready, m.name || m.natDetected?.name || 'TP-Link Deco', m.host || m.natDetected?.ip, m.ready ? yes(h?.meshMs) : m.found ? t(['Θέλει κωδικό', 'Needs password']) : t(['Δεν φαίνεται από εδώ', 'Not visible from here'])) : ''}</div>
       <div class="stats-grid"><div class="stat-box ${h?.routerOk === false ? 'bad' : 'ok'}"><small>Router</small><strong>${h?.routerMs != null ? `${h.routerMs} ms` : r.ready ? 'OK' : '–'}</strong></div><div class="stat-box ${h ? (h.wanOk ? 'ok' : 'bad') : ''}"><small>${esc(t(['Ίντερνετ', 'Internet']))}</small><strong>${h ? (h.wanOk ? `${h.wanMs} ms` : esc(t(['Έπεσε', 'Down']))) : '–'}</strong></div><div class="stat-box"><small>${esc(t(['Συσκευές', 'Devices']))}</small><strong>${on.length} / ${dev.length}</strong></div></div>
       <p class="small">${esc(t([`${n(d => d.band === '5g' || d.band === '6g')} στα 5 GHz · ${n(d => d.band === '2.4g')} στα 2,4 GHz · ${n(d => d.wired || d.band === 'wired')} με καλώδιο`, `${n(d => d.band === '5g' || d.band === '6g')} on 5 GHz · ${n(d => d.band === '2.4g')} on 2.4 GHz · ${n(d => d.wired || d.band === 'wired')} wired`]))}</p>
-      <div class="cap-grid" aria-label="${esc(t(['Δυνατότητες router', 'Router capabilities']))}">
-        <span class="cap-chip ${r.canBlock !== false && (r.ready || m.ready) ? 'is-yes' : 'is-no'}">${esc(t(['Παύση συσκευών: ', 'Device pause: ']) + t(r.canBlock !== false && (r.ready || m.ready) ? ['Ναι', 'Yes'] : ['Όχι', 'No']))}</span>
-        <span class="cap-chip ${r.flow || m.ready ? 'is-yes' : 'is-no'}">${esc(t(['Ζωντανή κίνηση Mbps: ', 'Live Mbps: ']) + t(r.flow || m.ready ? ['Ναι', 'Yes'] : ['Όχι από αυτό το router', 'Not from this router']))}</span>
-        <span class="cap-chip ${r.canRestart ? 'is-yes' : 'is-no'}">${esc(t(['Επανεκκίνηση: ', 'Restart: ']) + t(r.canRestart ? ['Ναι', 'Yes'] : ['Όχι', 'No']))}</span>
-        <span class="cap-chip is-yes">${esc(t(['Λειτουργία: Τοπικά, χωρίς λογαριασμό', 'Mode: Local-first, no account']))}</span>
-      </div>
+      <ul class="caps" aria-label="${esc(t(['Τι μπορεί το router', 'What the router can do']))}">${[[r.canBlock !== false && (r.ready || m.ready), ['Παύση συσκευών', 'Pause devices']], [r.flow || m.ready, ['Mbps ανά συσκευή', 'Mbps per device']], [r.canRestart, ['Επανεκκίνηση', 'Restart']]].map(([ok, n]) => `<li class="${ok ? 'is-yes' : 'is-no'}">${ok ? I.check : I.x}<span>${esc(t(n))}<span class="sr">: ${esc(t(ok ? ['ναι', 'yes'] : ['όχι', 'no']))}</span></span></li>`).join('')}</ul>
       ${nodes.length ? `<div class="mini-rows">${nodes.map(o => `<div><span><span class="dot ${o.online === false ? 'bad' : ''}"></span> <b>${esc(o.name)}</b>${o.main ? ` <span class="small">${esc(t(['κύριο', 'main']))}</span>` : ''}</span><span class="small">${esc([o.model, o.ip].filter(Boolean).join(' · '))}</span></div>`).join('')}</div>` : ''}
       <div class="hub-acts"><button class="mini-btn" type="button" data-do="health">${I.activity} ${esc(t(['Έλεγχος τώρα', 'Check now']))}</button>${r.page && r.name ? `<a class="mini-btn" href="${esc(r.page)}" target="_blank" rel="noreferrer">${I.router} ${esc(t(['Σελίδα router', 'Router page']))}</a>` : ''}${m.page ? `<a class="mini-btn" href="${esc(m.page)}" target="_blank" rel="noreferrer">${I.wifi} ${esc(t(['Σελίδα Deco', 'Deco page']))}</a>` : ''}${r.canRestart ? `<button class="mini-btn" type="button" data-set="restart">${I.refresh} ${esc(t(['Επανεκκίνηση', 'Restart']))}</button>` : ''}${mine ? `<button class="mini-btn" type="button" data-do="router-ip">${I.edit} ${esc(t(['Διεύθυνση', 'Address']))}</button>` : ''}${mine && r.primaryReady ? `<button class="mini-btn" type="button" data-do="forget">${esc(t(['Ξέχασε τον κωδικό', 'Forget the password']))}</button>` : ''}${mine && m.ready ? `<button class="mini-btn" type="button" data-do="forget-mesh">${esc(t(['Ξέχασε τον κωδικό του Deco', 'Forget the Deco password']))}</button>` : ''}</div>
     </div></section>`;
   }
 
+  // What a home needs to run by itself. Each line that is missing has the one button that puts it right.
+  function steps(v) {
+    if (v.local === false || v.demo) return [];
+    const r = v.router, m = v.mesh || {}, phones = v.away?.phones?.length || 0, left = v.devices.filter(d => x.usable(d) && !d.twin && x.lives(d) && !d.still && !d.owner && !d.sorted).length, open = r.primaryReady || m.ready;
+    return [
+      (r.found || r.primaryReady) && [!!r.primaryReady, I.router, [r.name || 'Router', r.name || 'Router'], r.primaryReady ? ['Συνδεδεμένο', 'Connected'] : ['Θέλει τον κωδικό του, μία φορά', 'Needs its password, once'], ['Σύνδεση', 'Connect'], 'data-unlock'],
+      m.found && r.kind !== 'deco' && [!!m.ready, I.wifi, [m.name || 'TP-Link Deco', m.name || 'TP-Link Deco'], m.ready ? ['Συνδεδεμένο', 'Connected'] : ['Θέλει τον κωδικό του, μία φορά', 'Needs its password, once'], ['Σύνδεση', 'Connect'], 'data-unlock'],
+      open && [!!v.people?.length && !left, I.users, ['Ποιανού είναι τι', 'Whose is what'], !v.people?.length ? ['Πες μου ποιοι μένουν εδώ', 'Tell me who lives here'] : left ? [left === 1 ? 'Μένει 1 συσκευή' : `Μένουν ${left} συσκευές`, left === 1 ? '1 device left' : `${left} devices left`] : ['Κάθε συσκευή στη θέση της', 'Every device in its place'], ['Ξεκινάμε', 'Start'], 'data-guide="go"'],
+      v.away?.can !== false && [!!phones, I.phone, ['Το κινητό σου', 'Your phone'], phones ? [phones === 1 ? '1 συσκευή ελέγχει το σπίτι από παντού' : `${phones} συσκευές ελέγχουν το σπίτι από παντού`, phones === 1 ? '1 device controls the home from anywhere' : `${phones} devices control the home from anywhere`] : ['Έλεγξε το σπίτι από όπου κι αν είσαι', 'Control the home from wherever you are'], ['Σύνδεση', 'Connect'], 'data-do="phone"'],
+      typeof v.autostart === 'boolean' && [v.autostart, I.power, ['Ξεκινάει με τα Windows', 'Starts with Windows'], v.autostart ? ['Ναι. Τα προγράμματα τρέχουν πάντα', 'Yes. Schedules always run'] : ['Αλλιώς τα προγράμματα σταματούν όταν κλείσει ο υπολογιστής', 'Otherwise schedules stop after the computer restarts'], ['Άνοιξέ το', 'Turn on'], 'data-autostart'],
+    ].filter(Boolean);
+  }
+  function readyList(v) {
+    const l = steps(v), done = l.filter(s => s[0]).length; if (!l.length) return '';
+    return `<section class="set ready" id="readyList"><h3>${esc(t(done === l.length ? ['Όλα είναι έτοιμα', 'Everything is ready'] : ['Είναι όλα έτοιμα;', 'Is everything ready?']))} <span>${done} / ${l.length}</span></h3><div class="set-box">${l.map(([ok, ico, name, line, btn, attr]) => `<div class="set-row ${ok ? 'is-done' : 'is-todo'}"><span class="set-ico">${ok ? I.check : ico}</span><span class="set-txt"><b>${esc(t(name))}</b><small>${esc(t(line))}</small></span>${ok ? '' : `<button class="mini-btn" type="button" ${attr}>${esc(t(btn))}</button>`}</div>`).join('')}</div></section>`;
+  }
+  // On the first screen only one line, and only while something is missing.
+  function readyLine(v) {
+    const l = steps(v), miss = l.filter(s => !s[0]); if (!miss.length || hideReady()) return '';
+    return `<div class="ready-line"><button type="button" data-tab="router" data-ready><span class="ready-dots" aria-hidden="true">${l.map(s => `<i class="${s[0] ? 'on' : ''}"></i>`).join('')}</span><span><b>${esc(t([`Έτοιμα ${l.length - miss.length} από ${l.length}`, `${l.length - miss.length} of ${l.length} ready`]))}</b><small>${esc(t(['Λείπει: ', 'Missing: ']) + miss.map(s => t(s[2])).join(', '))}</small></span>${I.next}</button><button type="button" class="x" data-ready-hide aria-label="${esc(t(['Να μη φαίνεται εδώ', 'Hide it here']))}">${I.x}</button></div>`;
+  }
+  const hideReady = set => { try { if (set) localStorage.setItem('diakoptis.ready', '1'); return localStorage.getItem('diakoptis.ready') === '1'; } catch { return !!set; } };
+
   function html(v, dev, ready) {
     const mine = v.local && !v.demo, p = v.prefs || {}, up = v.update, n = v.people?.length || 0, logs = v.log || [];
     const HELP = { guard: ['Κλείδωσε έξω άγνωστες συσκευές', 'Lock unknown devices out'], alert: ['Πες μου για νέες συσκευές', 'Tell me about new devices'], pc: ['Μηνύματα στον υπολογιστή', 'Messages on this computer'], win: ['Ξεκίνα μαζί με τα Windows', 'Start with Windows'], here: ['Ειδοποιήσεις σε αυτή τη συσκευή', 'Messages on this device'], week: ['Η εβδομάδα των παιδιών', 'The children’s week'], up: ['Να κοιτάζει μόνο του για νέα έκδοση', 'Look for a new version by itself'] };
-    return `<div class="set-page">${network(v, dev)}
+    return `<div class="set-page">${readyList(v)}${network(v, dev)}
     ${group(['Το σπίτι', 'The home'], [
       row(I.users, ['Μέλη οικογένειας', 'Family members'], n ? [`${n} ${n === 1 ? 'μέλος' : 'μέλη'}`, `${n} ${n === 1 ? 'member' : 'members'}`] : ['Κανένα ακόμα', 'None yet'], '', 'data-person-manage'),
       row(I.home, ['Δωμάτια', 'Rooms'], [`${v.rooms?.length === 1 ? '1 δωμάτιο' : `${v.rooms?.length || 0} δωμάτια`}. Άλλαξε ονόματα, πρόσθεσε ή βγάλε`, `${v.rooms?.length === 1 ? '1 room' : `${v.rooms?.length || 0} rooms`}. Rename, add or remove`], '', 'data-set="rooms"'),
@@ -163,5 +181,5 @@ export function makeSettings(x) {
       } catch { sawDown = true; }
     }
   }
-  return { html, click, rooms: () => { edit = null; rooms(); }, closed() { edit = null; } };
+  return { readyLine, hideReady, html, click, rooms: () => { edit = null; rooms(); }, closed() { edit = null; } };
 }

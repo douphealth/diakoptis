@@ -632,7 +632,7 @@ function paintNow() {
   $('#langBtn').textContent = t(T.lang); $('#langBtn').lang = L ? 'el' : 'en';
   put1($('#phoneBtn'), `${I.phone}<span>${esc(t(T.phone))}</span>`);
   $('#phoneBtn').hidden = v.local === false || !!v.demo;
-  put1($('#demoBanner'), v.demo ? `<div class="demo-banner" role="note"><span><b>${esc(t(['Εικονικό σπίτι (Demo)', 'Sample house (Demo)']))}</b> · ${esc(t(['Προσομοίωση — δεν επηρεάζει το πραγματικό σου Wi-Fi.', 'Simulated data — does not touch your real Wi-Fi.']))}</span><a class="demo-link" href="../#install">${esc(t(['Εγκατάσταση', 'Install']))}</a></div>` : '');
+  put1($('#demoBanner'), v.demo ? `<div class="demo-banner" role="note"><span><b>${esc(t(['Εικονικό σπίτι (Demo)', 'Sample house (Demo)']))}</b> · ${esc(t(['δεν αγγίζει το Wi-Fi σου', 'does not touch your Wi-Fi']))}</span><a class="demo-link" href="../#install">${esc(t(['Εγκατάσταση', 'Install']))}</a></div>` : '');
 
   // Top Router Status Pill
   const pill = $('#routerPill');
@@ -677,12 +677,12 @@ function paintNow() {
     : v.router.error === 'nonet' ? 'nonet'
     : v.router.ready && v.router.behind && !v.mesh?.found ? 'behind'
     : v.router.ready && v.router.canBlock === false ? 'noblock' : '';
-  const nTag = kind + v.router.kind + v.router.name + v.router.between + v.router.detected + (v.mesh?.host || '') + (v.mesh?.name || '') + L, make = makeOf(v.router.kind);
+  const nTag = kind + v.router.kind + v.router.name + v.router.between + v.router.detected + (v.mesh?.host || '') + (v.mesh?.name || '') + meshNeedsLogin + primaryNeedsLogin + L, make = makeOf(v.router.kind);
   if (no.__t !== nTag) {
     no.__t = nTag;
     const box = (h, p, more = '') => `<div class="note"><h2>${esc(t(h))}</h2><p>${esc(t(p))}</p>${more}</div>`;
     const nameField = m => { const f = `<div class="field"><label for="user">${esc(t(['Όνομα χρήστη', 'User name']))}</label><input id="user" value="${esc(m.blank ? '' : v.router.user || '')}" autocomplete="username" autocapitalize="none" spellcheck="false" ${m.name === 'ask' ? 'required' : ''}>${m.user ? `<small>${esc(t(m.user))}</small>` : ''}</div>`; return m.name === 'none' ? '' : m.name === 'ask' ? f : `<details class="away"><summary>${esc(t(['Έχω άλλο όνομα χρήστη', 'I use another user name']))}</summary>${f}</details>`; };
-    const loginForm = (target, heading, body, m) => `<form class="note" id="login" data-target="${target}"><h2>${esc(t(heading))}</h2><p>${esc(t(body))}</p>${m.first ? `<p class="first"><b>${esc(t(['Πριν από αυτό:', 'Before that:']))}</b> ${esc(t(m.first))}</p>` : ''}${m.name === 'ask' ? nameField(m) : ''}<div class="field"><label for="pw">${esc(t(['Κωδικός', 'Password']))}</label><div class="pass"><input id="pw" type="password" autocomplete="current-password" required><button type="button" id="eye">${esc(t(['Δείξε', 'Show']))}</button></div></div>${m.name === 'ask' ? '' : nameField(m)}<label class="check"><input type="checkbox" id="keep" checked>${esc(t(['Να τον θυμάται, κλειδωμένο σε αυτόν τον υπολογιστή', 'Remember it, locked on this computer']))}</label><p class="err" id="loginErr" role="alert"></p><div id="loginHelp" hidden></div><button class="btn">${esc(t(['Σύνδεση', 'Connect']))}</button>${m.tried ? '' : `<p class="small">${esc(t(['Αυτή η μάρκα είναι καινούρια εδώ και δεν έχει δοκιμαστεί ακόμα σε αληθινό router.', 'This make is new here and has not been tried on a real router yet.']))} <a href="${REPO}/issues" target="_blank" rel="noreferrer">${esc(t(['Πες μας πώς πήγε', 'Tell us how it went']))}</a></p>`}</form>`;
+    const loginForm = (target, heading, body, m) => `<form class="note" id="login" data-target="${target}">${meshNeedsLogin && primaryNeedsLogin ? `<p class="two-steps"><i class="on"></i><i></i>${esc(t(['Βήμα 1 από 2', 'Step 1 of 2']))}</p>` : kind.endsWith('-extra') ? `<p class="two-steps"><i class="on"></i><i class="on"></i>${esc(t(['Βήμα 2 από 2', 'Step 2 of 2']))}</p>` : ''}<h2>${esc(t(heading))}</h2><p>${esc(t(body))}</p>${m.first ? `<p class="first"><b>${esc(t(['Πριν από αυτό:', 'Before that:']))}</b> ${esc(t(m.first))}</p>` : ''}${m.name === 'ask' ? nameField(m) : ''}<div class="field"><label for="pw">${esc(t(['Κωδικός', 'Password']))}</label><div class="pass"><input id="pw" type="password" autocomplete="current-password" required><button type="button" id="eye">${esc(t(['Δείξε', 'Show']))}</button></div></div>${m.name === 'ask' ? '' : nameField(m)}<label class="check"><input type="checkbox" id="keep" checked>${esc(t(['Να τον θυμάται, κλειδωμένο σε αυτόν τον υπολογιστή', 'Remember it, locked on this computer']))}</label><p class="err" id="loginErr" role="alert"></p><div id="loginHelp" hidden></div><button class="btn">${esc(t(['Σύνδεση', 'Connect']))}</button>${m.tried ? '' : `<p class="small">${esc(t(['Αυτή η μάρκα είναι καινούρια εδώ και δεν έχει δοκιμαστεί ακόμα σε αληθινό router.', 'This make is new here and has not been tried on a real router yet.']))} <a href="${REPO}/issues" target="_blank" rel="noreferrer">${esc(t(['Πες μας πώς πήγε', 'Tell us how it went']))}</a></p>`}</form>`;
     const DECO_ASK = [`Οι περισσότερες συσκευές του σπιτιού είναι στο Wi-Fi του ${v.mesh?.name || 'Deco'}. Γράψε μία φορά τον κωδικό με τον οποίο μπαίνεις στην εφαρμογή Deco στο κινητό. Δεν είναι ο κωδικός του Wi-Fi.`, `Most devices at home are on the Wi-Fi of ${v.mesh?.name || 'the Deco'}. Type once the password you use in the Deco app on your phone. It is not the Wi-Fi password.`];
     no.innerHTML = {
       password: loginForm('primary', [`Βρήκα το ${v.router.name}`, `Found ${v.router.name}`], [`Γράψε τον κωδικό του μία φορά. ${make.where[0]}`, `Type its password once. ${make.where[1]}`], make),
@@ -786,7 +786,7 @@ function paintNow() {
     ${whole && k && showTimers ? `<div class="master-timers"><span>${esc(t(['Παύση για όλο το σπίτι', 'Pause the whole house']))}</span>${[30,60,120,'morning'].map((m,i) => `<button class="mt-pill" type="button" data-all-m="${m}">${esc(t([['30λ','30m'],['1 ώρα','1h'],['2 ώρες','2h'],['Ως 07:00','Until 07:00']][i]))}</button>`).join('')}</div>` : ''}</div>`);
 
   put1($('#next'), whole ? nextCard(v) : '');
-  put1($('#guide'), guide.card(whole)); guide.live();
+  { const g = guide.card(whole); put1($('#guide'), g || (whole ? settings.readyLine(v) : '')); } guide.live();
   fam.paint(whole);
 
   // Rooms: the switch of a room closes everyone in it, also those who are out right now, until it is opened again.
@@ -1524,6 +1524,7 @@ document.addEventListener('click', async e => {
   }
   if ('jumpFam' in s) { const f = $('#family'); if (f?.children.length) f.scrollIntoView({ behavior: 'smooth', block: 'center' }); else fam.manage(); return; }
   if ('unlock' in s) { shut(); closePop(); return gate(); }
+  if ('readyHide' in s) { settings.hideReady(true); return paint(); }
   if ('autostart' in s) { const on = !view.autostart; try { view.autostart = await wire.act('autostart', { on }); paint(); say(t(on ? ['Θα ξεκινάει μόνο του με τα Windows.', 'It will start with Windows.'] : ['Δεν θα ξεκινάει πια μόνο του.', 'It will no longer start by itself.'])); } catch (x) { say(wrong(x)); } return; }
   if ('popX' in s) return closePop();
   if (s.popNet) { const d = view.devices.find(x => x.id === s.popNet); closePop(); return put([s.popNet], !isOn(d), { force: true }); }

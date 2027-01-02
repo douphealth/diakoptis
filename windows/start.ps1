@@ -25,9 +25,25 @@ $same = $from.TrimEnd('\') -eq $To.TrimEnd('\')
 $gone = Get-Missing $from
 if ($gone) { Write-Both "Λείπει το αρχείο $gone από τον φάκελο που κατέβασες. Αποσυμπίεσε ξανά όλο το αρχείο. Δεν άλλαξα τίποτα." "The file $gone is missing from the downloaded folder. Please unzip the whole file again. Nothing was changed."; Write-Guard; exit 1 }
 
+# What is really new? A file that is already the same is never written again: nothing to gain, and the antivirus may be watching it.
+$old = Join-Path $To '.old'; $files = @(); $fresh = @(); $extra = @(); $has = -not $same -and -not (Get-Missing $To); $now = ''
+function Get-Names($d) { foreach ($p in $parts) { $q = Join-Path $d $p; if (Test-Path -LiteralPath $q) { Get-ChildItem -LiteralPath $q -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($d.TrimEnd('\').Length + 1) } } } }
+function Test-Same($n) { $t = Join-Path $To $n; (Test-Path -LiteralPath $t) -and (Get-FileHash -LiteralPath $t).Hash -eq (Get-FileHash -LiteralPath (Join-Path $from $n)).Hash }
+function Stop-Here($n) { Write-Both "Το αρχείο $n δεν μπόρεσε να μπει στη θέση του, και σταμάτησα." "The file $n could not be put in place, so this stopped." }
+if (-not $same) {
+  try {
+    $files = @(Get-Names $from); foreach ($now in $files) { if (-not (Test-Same $now)) { $fresh += $now } }
+    if ($has) { $extra = @(Get-Names $To | Where-Object { $files -notcontains $_ }) }
+    # Asked before anything is stopped or moved, so that a refusal costs nothing and the program keeps running.
+    foreach ($now in $fresh) { $t = Join-Path $To $now; if (Test-Path -LiteralPath $t) { [IO.File]::Open($t, 'Open', 'ReadWrite', 'ReadWrite').Dispose() } }
+  } catch { Stop-Here $now; if ($has) { Write-Both 'Η προηγούμενη έκδοση έμεινε όπως ήταν.' 'The version you had is still there, as it was.' }; Write-Guard; exit 1 }
+}
+$change = $fresh.Count + $extra.Count -gt 0
+if ($has -and -not $change) { $v = (Get-Content -LiteralPath (Join-Path $To 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version; Write-Both "Έχεις ήδη την έκδοση $v, ολόκληρη. Δεν χρειάζεται να αλλάξει τίποτα." "You already have version $v, complete. Nothing needs to change." }
+
 # An older copy that is running has to stop first, only that one. Try clean HTTP quit first before touching process lists.
 $ran = $null; $port = if ($env:PORT) { $env:PORT } else { '8795' }
-$oldProcs = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains((Join-Path $To 'src\server.mjs')) })
+$oldProcs = if ($change) { @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains((Join-Path $To 'src\server.mjs')) }) } else { @() }
 if ($oldProcs.Count -gt 0) {
   $ran = $oldProcs[0].ExecutablePath
   try { Invoke-RestMethod "http://127.0.0.1:$port/api/do" -Method Post -Headers @{ 'X-Home' = '1'; 'Content-Type' = 'application/json' } -Body '{"act":"quit"}' -TimeoutSec 2 | Out-Null } catch {}
@@ -39,26 +55,22 @@ if ($oldProcs.Count -gt 0) {
   }
 }
 
-# All of it or nothing: the copy that works waits in .old until every new file is in place and the same as the one it came from.
+# All of it or nothing: a copy of the one that works waits in .old until every new file is in place and the same as the one it came from.
 # start.mjs throws .old away once the new version has answered, or brings it back.
-if (-not $same) {
-  $old = Join-Path $To '.old'; $moved = @(); $now = ''; $keeps = $false
+if ($change) {
+  $done = @()
   try {
     New-Item -ItemType Directory -Force -Path $To | Out-Null
-    if (-not (Get-Missing $To)) {
-      $keeps = $true
-      if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force }
-      New-Item -ItemType Directory -Path $old | Out-Null
-      foreach ($p in $parts) { $now = $p; if (Test-Path -LiteralPath (Join-Path $To $p)) { Move-Item -LiteralPath (Join-Path $To $p) -Destination (Join-Path $old $p); $moved += $p } }
-    }
-    $files = foreach ($p in $parts) { Get-ChildItem -LiteralPath (Join-Path $from $p) -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($from.TrimEnd('\').Length + 1) } }
-    foreach ($now in $files) { $t = Join-Path $To $now; [void][IO.Directory]::CreateDirectory((Split-Path -Parent $t)); [IO.File]::Copy((Join-Path $from $now), $t, $true) }
-    foreach ($now in $files) { if ((Get-FileHash -LiteralPath (Join-Path $To $now)).Hash -ne (Get-FileHash -LiteralPath (Join-Path $from $now)).Hash) { throw 'not the same' } }
+    if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force }
+    if ($has) { New-Item -ItemType Directory -Path $old | Out-Null; foreach ($p in $parts) { $now = $p; $q = Join-Path $To $p; if (Test-Path -LiteralPath $q) { Copy-Item -LiteralPath $q -Destination (Join-Path $old $p) -Recurse -Force } } }
+    foreach ($now in $fresh) { $t = Join-Path $To $now; [void][IO.Directory]::CreateDirectory((Split-Path -Parent $t)); $done += $now; [IO.File]::Copy((Join-Path $from $now), $t, $true) }
+    foreach ($now in $extra) { $done += $now; Remove-Item -LiteralPath (Join-Path $To $now) -Force }
+    foreach ($now in $files) { if (-not (Test-Same $now)) { throw 'not the same' } }
   } catch {
-    Write-Both "Το αρχείο $now δεν μπόρεσε να μπει στη θέση του, και σταμάτησα." "The file $now could not be put in place, so this stopped."
-    if ($keeps) {
+    Stop-Here $now
+    if ($has) {
       try {
-        foreach ($p in $moved) { $t = Join-Path $To $p; if (Test-Path -LiteralPath $t) { Remove-Item -LiteralPath $t -Recurse -Force }; Move-Item -LiteralPath (Join-Path $old $p) -Destination $t }
+        foreach ($n in $done) { $t = Join-Path $To $n; $w = Join-Path $old $n; if (Test-Path -LiteralPath $w) { if (-not (Test-Path -LiteralPath $t) -or (Get-FileHash -LiteralPath $t).Hash -ne (Get-FileHash -LiteralPath $w).Hash) { [IO.File]::Copy($w, $t, $true) } } elseif (Test-Path -LiteralPath $t) { Remove-Item -LiteralPath $t -Force } }
         Remove-Item -LiteralPath $old -Recurse -Force
         Write-Both 'Η προηγούμενη έκδοση έμεινε όπως ήταν.' 'The version you had is still there, as it was.'
         if ($ran -and -not $NoStart) { & $ran (Join-Path $To 'start.mjs') --quiet }
@@ -93,13 +105,14 @@ if (-not ((Test-Path -LiteralPath $node) -and (Test-Node $node))) {
 
 # The icon. Pure Node.js [MS-SHLLINK] writer handles Greek folder names directly with zero C# compilation (csc.exe) or COM.
 $title, $also = if ($el) { 'Διακόπτης', 'Homeswitch' } else { 'Homeswitch', 'Διακόπτης' }
+$noIcon = $false
 function New-Icon($folder, $more) {
   if (Test-Path -LiteralPath $folder) {
     $startJs = Join-Path $To 'start.mjs'
     $sArgs = @((Join-Path $To 'src\shortcut.mjs'), '--file', (Join-Path $folder "$title.lnk"), '--target', $node, '--script', $startJs, '--dir', $To, '--icon', (Join-Path $To 'icon.ico'), '--show', '7', '--twin', (Join-Path $folder "$also.lnk"), '--match', $startJs)
     if ($more.Trim()) { $sArgs += @('--extra', $more.Trim()) }
-    & $node @sArgs
-    if ($LASTEXITCODE) { throw 'shortcut failed' }
+    $was = $ErrorActionPreference; $ErrorActionPreference = 'Continue'; & $node @sArgs 2>$null; $ErrorActionPreference = $was
+    if ($LASTEXITCODE) { $script:noIcon = $true }
   }
 }
 if ($Icons) { New-Icon $Icons '' } else { New-Icon ([Environment]::GetFolderPath('Desktop')) ''; New-Icon ([Environment]::GetFolderPath('Programs')) ''; if ($WithWindows) { New-Icon ([Environment]::GetFolderPath('Startup')) ' --quiet' } }
@@ -107,6 +120,11 @@ if (-not $NoStart) {
   & $node (Join-Path $To 'start.mjs')
   if ($LASTEXITCODE -eq 2) { Write-Both 'Η νέα έκδοση δεν ξεκίνησε, και γύρισε η προηγούμενη. Δουλεύει όπως πριν.' 'The new version did not start, so the one before it is back. It works as before.'; exit 1 }
   if ($LASTEXITCODE) { Write-Both 'Τα αρχεία μπήκαν, αλλά το πρόγραμμα δεν ξεκίνησε. Η σελίδα που άνοιξε λέει γιατί.' 'The files are in place, but the program did not start. The page that opened says why.'; exit 1 }
+}
+if ($noIcon) {
+  Write-Both 'Το πρόγραμμα είναι έτοιμο και δουλεύει. Μόνο το εικονίδιο δεν μπήκε, γιατί το κρατάει το antivirus.' 'The program is ready and works. Only the icon is missing, because the antivirus holds it.'
+  Write-Both 'Κάνε επανεκκίνηση στα Windows όταν μπορείς και άνοιξε ξανά το Start. Ως τότε θα το βρίσκεις στον browser:' 'Restart Windows when you can and open Start again. Until then you find it in the browser:'
+  Write-Host "  http://127.0.0.1:$port/"; exit 3
 }
 Write-Both 'Έτοιμο. Το εικονίδιο είναι στην επιφάνεια εργασίας.' 'Done. The icon is on your desktop.'
 exit 0

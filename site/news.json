@@ -1,4 +1,8 @@
 {
+  "2.6.0": [
+    "Η εγκατάσταση δεν σταματάει πια επειδή το antivirus κρατάει ένα αρχείο που δεν άλλαξε: γράφονται μόνο όσα είναι καινούρια, και το πρόγραμμα δεν κλείνει αν κάτι δεν επιτρέπεται. Λίστα «Είναι όλα έτοιμα;» στις Ρυθμίσεις, με ένα κουμπί για ό,τι λείπει. Σύνδεση με δύο router σε δύο καθαρά βήματα.",
+    "Setup no longer stops because the antivirus holds a file that did not change: only what is new is written, and the program keeps running if something is refused. “Is everything ready?” in Settings, with one button for whatever is missing. Connecting two routers in two clear steps."
+  ],
   "2.5.0": [
     "Ακριβέστερα μηνύματα σκηνών (πόσες συσκευές έκλεισαν νέες vs ήδη σε παύση), ασφαλής λειτουργία όταν δεν υπάρχουν διαθέσιμες διεπαφές δικτύου + Retry, εβδομαδιαίο ημερολόγιο Family Rhythm με έλεγχο συγκρούσεων, σαφείς ενδείξεις αιτίας παύσης (Χειροκίνητα / Πρόγραμμα / Όριο), κάρτα δυνατοτήτων router, ξεκάθαρη σήμανση Demo και διαδραστικός έλεγχος συμβατότητας router.",
     "Honest scene cut counts (newly paused vs already paused), graceful network-unavailable mode with retry, shared weekly Family Rhythm calendar with overlap checks, clear pause-reason badges (Manual / Schedule / Time limit), router capabilities card, unmistakable Demo banner and interactive router compatibility checker."

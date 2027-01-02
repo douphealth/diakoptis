@@ -70,7 +70,10 @@ assert.equal(await up.daily(), false); assert.deepEqual(asked, [], 'asks nobody 
 const good = told.sha256; told.sha256 = '0'.repeat(64); await assert.rejects(up.apply(), e => e.code === 'update'); assert.equal(get1('start.mjs'), 'old', 'a wrong file changes nothing'); told.sha256 = good;
 for (const name of ['../evil.js', 'src/../../evil.js', 'C:/evil.js', 'src\\evil.js']) { file = pack([[name, 'x']]); told.sha256 = sha(file); await assert.rejects(up.apply(), e => e.code === 'update', name); } assert.ok(!fs.existsSync(path.join(dir, '..', 'evil.js')));
 file = pack().subarray(0, 200); told.sha256 = sha(file); await assert.rejects(up.apply()); assert.equal(get1('src/server.mjs'), 'old');
+// A file that is held and does change: nothing is touched. A file that is held and stays the same is no reason to stop.
+fs.chmodSync(path.join(dir, 'web/index.html'), 0o444); file = pack(); told.sha256 = sha(file); await assert.rejects(up.apply()); assert.deepEqual([get1('start.mjs'), get1('src/gone.mjs'), fs.existsSync(path.join(dir, '.old'))], ['old', 'old', false]); fs.chmodSync(path.join(dir, 'web/index.html'), 0o666);
+put('web/index.html', 'new'); fs.chmodSync(path.join(dir, 'web/index.html'), 0o444);
 file = pack(); told.sha256 = sha(file); assert.equal((await up.apply()).version, '9.0.0'); assert.deepEqual([get1('start.mjs'), get1('src/server.mjs'), get1('runtime/node.exe'), fs.existsSync(path.join(dir, 'src/gone.mjs')), fs.existsSync(path.join(dir, '.old')), fs.existsSync(path.join(dir, '.next'))], ['new', 'new', 'mine', false, true, false]); await new Promise(r => setTimeout(r, 400)); assert.equal(restarts, 1);
 told.version = '1.0.0'; await up.check(); assert.equal(up.view.found, null); fs.mkdirSync(path.join(dir, '.git')); assert.equal(up.can, false, 'a copy someone works on is left alone'); assert.equal(unzip(pack()).size, 4);
 assert.throws(() => unzip(Buffer.from('PK\x05\x06' + '\0'.repeat(18), 'latin1')), e => e.code === 'update');
-fs.rmSync(dir, { recursive: true, force: true }); console.log('words, rooms and update tests passed'); process.exit(0);
+fs.chmodSync(path.join(dir, 'web/index.html'), 0o666); fs.rmSync(dir, { recursive: true, force: true }); console.log('words, rooms and update tests passed'); process.exit(0);

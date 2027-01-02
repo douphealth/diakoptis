@@ -397,16 +397,18 @@ button.link {background:none;border:0;padding:6px 2px;font:inherit;font-weight:7
 
 /* ---- 2.5.0: unmistakable demo banner, Now/Next/Family strip, pause reasons, rhythm calendar & router capabilities ---- */
 #demoBanner:empty {display:none}
-.demo-banner {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 14px;border-radius:16px;background:color-mix(in srgb,var(--gold) 18%,var(--card));border:1px solid color-mix(in srgb,var(--gold) 45%,var(--line));font-size:13.5px;line-height:1.35}
+.demo-banner {display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;padding:0 4px 0 2px;font-size:14.5px;line-height:1.3;color:var(--soft)}
+.demo-banner span {min-width:0}
 .demo-banner b {color:var(--ink)}
-.demo-link {display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 14px;border-radius:12px;background:var(--sea);color:#fff;font-size:13.5px;font-weight:700;text-decoration:none;white-space:nowrap}
+.demo-link {display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 14px;border-radius:12px;background:var(--sea);color:var(--paper);font-size:13.5px;font-weight:700;text-decoration:none;white-space:nowrap}
 
 .now-strip {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:4px}
 .ns-item {display:grid;gap:2px;text-align:left;min-height:52px;padding:8px 11px;border-radius:14px;background:var(--card2);border:1px solid var(--line);cursor:pointer;min-width:0;transition:border-color .15s,background .15s}
 .ns-item:hover {border-color:var(--sea);background:var(--sea-soft)}
 .ns-item em {font-style:normal;font-size:13px;font-weight:700;color:var(--sea);text-transform:none}
-.ns-item b {font-size:13.5px;font-weight:650;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media(max-width:520px) { .now-strip {grid-template-columns:minmax(0,1fr)} }
+.ns-item b {font-size:14px;font-weight:650;line-height:1.25;color:var(--ink);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+/* On a phone the headline says what is now and the family has its own place: only what comes next is left. */
+@media(max-width:520px) { .now-strip {grid-template-columns:minmax(0,1fr)} .ns-item {display:none} .ns-item[data-tab=schedules] {display:flex;align-items:center;gap:10px;min-height:46px} .ns-item[data-tab=schedules] b {display:block;white-space:nowrap;text-overflow:ellipsis} }
 
 .bdg.b-man {background:color-mix(in srgb,var(--shut) 16%,var(--card));color:var(--shut);font-size:13px}
 .bdg.b-sched {background:var(--sea-soft);color:var(--sea);font-size:13px}
@@ -435,7 +437,17 @@ button.link {background:none;border:0;padding:6px 2px;font:inherit;font-weight:7
 .rhy-prot b {color:var(--ink)}
 .rhy-warn svg,.rhy-prot svg {width:18px;height:18px;margin-top:1px}
 
-.cap-grid {display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
-.cap-chip {display:inline-flex;align-items:center;padding:5px 10px;border-radius:10px;font-size:13px;font-weight:630;background:var(--card2);color:var(--soft)}
-.cap-chip.is-yes {background:var(--sea-soft);color:var(--sea)}
-.cap-chip.is-no {background:var(--card2);color:var(--soft)}
+.caps {list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14.5px;font-weight:620}
+.caps li {display:inline-flex;align-items:center;gap:7px;color:var(--ink)}.caps svg {width:17px;height:17px;color:var(--mint)}.caps .is-no {color:var(--soft)}.caps .is-no svg {color:var(--soft)}
+
+/* Is everything ready? */
+.ready h3 {display:flex;justify-content:space-between;gap:10px}.ready h3 span {color:var(--sea);font-variant-numeric:tabular-nums}
+.ready .is-done .set-ico {background:var(--mint-soft);color:var(--mint)}.ready .is-todo .set-ico {background:var(--gold-soft);color:var(--gold)}
+.ready .is-todo .mini-btn {background:var(--sea);color:var(--paper);border-color:transparent;min-height:44px;padding-inline:16px}
+.ready-line {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px;border:1px solid var(--line);border-radius:18px;background:var(--card);padding-right:6px}
+.ready-line>button:first-child {display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:14px;align-items:center;text-align:left;min-height:60px;padding:8px 6px 8px 16px;border-radius:18px}
+.ready-line svg {width:18px;height:18px;color:var(--soft)}.ready-line b {display:block;font-size:15.5px}.ready-line small {display:block;font-size:14px;color:var(--soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ready-dots {display:flex;gap:4px}.ready-dots i {width:9px;height:22px;border-radius:5px;background:var(--line)}.ready-dots i.on {background:var(--mint)}
+.note .two-steps {display:flex;align-items:center;gap:6px;font-size:14.5px;font-weight:700;color:var(--ink)}.two-steps i {width:30px;height:7px;border-radius:4px;background:var(--line)}.two-steps i.on {background:var(--gold)}.two-steps i:last-of-type {margin-right:6px}
+/* The tabs paint the strip above them while they stick; the line of the demo stays clear of it. */
+@media(min-width:640px) { #demoBanner {margin-bottom:14px} }

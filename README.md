@@ -96,7 +96,7 @@ It works at the router, so it sees devices, not apps. It cannot close one specif
 
 ## Privacy
 
-Passwords, names and devices stay on your computer. Router passwords are encrypted locally with AES-256-GCM using a per-user key stored outside `home.json` (zero PowerShell, `cmd.exe`, `rundll32`, `reg.exe`, or cloud account required). Nothing goes out unless you switch it on:
+Passwords, names and devices stay on your computer. Router passwords are encrypted locally with AES-256-GCM using a key kept in its own file in the same settings folder, which protects a copied `home.json` but not against someone who already has access to your account (zero PowerShell, `cmd.exe`, `rundll32`, `reg.exe`, or cloud account required). Nothing goes out unless you switch it on:
 
 | Option, off at first | What goes out |
 |---|---|
