@@ -27,7 +27,8 @@ if ($gone) { Write-Both "Λείπει το αρχείο $gone από τον φά
 
 # What is really new? A file that is already the same is never written again: nothing to gain, and the antivirus may be watching it.
 $old = Join-Path $To '.old'; $files = @(); $fresh = @(); $extra = @(); $has = -not $same -and -not (Get-Missing $To); $now = ''
-function Get-Names($d) { foreach ($p in $parts) { $q = Join-Path $d $p; if (Test-Path -LiteralPath $q) { Get-ChildItem -LiteralPath $q -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($d.TrimEnd('\').Length + 1) } } } }
+# GetFiles keeps the folder as it was given. Get-ChildItem would answer with the long name of a folder given as RUNNER~1, and the cut would be wrong.
+function Get-Names($d) { foreach ($p in $parts) { $q = Join-Path $d $p; if (Test-Path -LiteralPath $q -PathType Leaf) { $p } elseif (Test-Path -LiteralPath $q) { foreach ($f in [IO.Directory]::GetFiles($q, '*', 'AllDirectories')) { Join-Path $p $f.Substring($q.Length + 1) } } } }
 function Test-Same($n) { $t = Join-Path $To $n; (Test-Path -LiteralPath $t) -and (Get-FileHash -LiteralPath $t).Hash -eq (Get-FileHash -LiteralPath (Join-Path $from $n)).Hash }
 function Stop-Here($n) { Write-Both "Το αρχείο $n δεν μπόρεσε να μπει στη θέση του, και σταμάτησα." "The file $n could not be put in place, so this stopped." }
 if (-not $same) {

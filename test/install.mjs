@@ -40,8 +40,10 @@ async function refused() {
 }
 // The same version again, with one file that the antivirus holds: nothing is written, nothing stops, and it still says so.
 // Then a newer version whose held file did not change: it goes in around it. Then one where it did: refused before anything stops.
+// All of it in a folder that Windows gives by its short name (RUNNER~1), as it does for many people with a Greek user name.
+const short = async d => (await run('powershell.exe', ['-NoProfile', '-Command', `(New-Object -ComObject Scripting.FileSystemObject).GetFolder('${d}').ShortPath`], {})).out.trim() || d;
 async function held() {
-  const s = story('held', DOORS[3]), who = os.userInfo().username, lock = path.join(s.to, 'src/server.mjs'), pj = path.join(s.from, 'package.json'), newer = fs.readFileSync(pj);
+  fs.mkdirSync(path.join(tmp, 'held with a long name')); const s = story(path.basename(await short(path.join(tmp, 'held with a long name'))), DOORS[3]), who = os.userInfo().username, lock = path.join(s.to, 'src/server.mjs'), pj = path.join(s.from, 'package.json'), newer = fs.readFileSync(pj);
   fs.writeFileSync(pj, fs.readFileSync(path.join(s.to, 'package.json'))); await s.icon(); const first = await fetch(`http://127.0.0.1:${DOORS[3]}/api/version`, { headers: { 'X-Home': '1' } }).then(q => q.ok, () => false), pid = async () => (await run('powershell.exe', ['-NoProfile', '-Command', `(Get-NetTCPConnection -LocalPort ${DOORS[3]} -State Listen).OwningProcess`], {})).out.trim(), was = await pid();
   await run('icacls.exe', [lock, '/deny', `${who}:(WD,AD,DE)`]);
   const again = await s.install(s.to); is('the same version again: nothing is written over, and the program never stops', [first, again.code, /server\.mjs/.test(again.out), await pid() === was, fs.existsSync(s.old)], [true, 0, false, true, false]);
